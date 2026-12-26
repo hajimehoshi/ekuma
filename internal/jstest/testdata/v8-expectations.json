@@ -26,13 +26,6 @@
   },
   {
     "outcome": "fail",
-    "reason": "Ekuma follows TC39's decision to ignore islamic-rgsa in Intl.DateTimeFormat. ECMA-402 ResolveLocale omits the unsupported calendar from the resolved locale. V8 expects both en and ar to retain the -u-ca-islamic-rgsa extension. https://github.com/tc39/proposal-intl-era-monthcode/pull/99",
-    "paths": [
-      "test/intl/date-format/check-ca-option.js"
-    ]
-  },
-  {
-    "outcome": "fail",
     "reason": "Ekuma follows CreateDateTimeFormat as amended by Temporal and preserves the supplied IANA identifier in resolvedOptions(). V8 expects UTC for GMT and Zulu.",
     "paths": [
       "test/intl/date-format/timezone.js",
@@ -83,13 +76,6 @@
     "paths": [
       "test/intl/regress-1427932.js",
       "test/intl/regress-412149700.js"
-    ]
-  },
-  {
-    "outcome": "fail",
-    "reason": "ECMA-402 uses IANA Zone and Link names. Ekuma rejects US/Pacific-New, which is absent from its time zone database. V8 expects the name to be accepted.",
-    "paths": [
-      "test/intl/regress-364374.js"
     ]
   },
   {
@@ -231,6 +217,7 @@
       "test/mjsunit/harmony/shadowrealm-skip-3-throw-object.mjs",
       "test/mjsunit/harmony/shadowrealm-skip-4-throw-string.mjs",
       "test/mjsunit/huge-typedarrays-helpers.js",
+      "test/mjsunit/maglev/test-in-helpers.js",
       "test/mjsunit/modules-skip-1.mjs",
       "test/mjsunit/modules-skip-2.mjs",
       "test/mjsunit/modules-skip-3.mjs",
@@ -294,6 +281,8 @@
     "paths": [
       "test/mjsunit/lower_limits_mode/regress/regress-580241084.js",
       "test/mjsunit/lower_limits_mode/regress/regress-585919665.js",
+      "test/mjsunit/lower_limits_mode/regress/regress-586978794.js",
+      "test/mjsunit/lower_limits_mode/regress/regress-596125846.js",
       "test/mjsunit/lower_limits_mode/regress/regress-crbug-405910175-map.js",
       "test/mjsunit/lower_limits_mode/regress/regress-crbug-405910175-set.js"
     ]
@@ -431,6 +420,7 @@
       "test/mjsunit/harmony/set-is-superset-of.js",
       "test/mjsunit/harmony/shadowrealm-evaluate.js",
       "test/mjsunit/harmony/shadowrealm-wrapped-function.js",
+      "test/mjsunit/harmony/sharedarraybuffer-slice-zero-length.js",
       "test/mjsunit/json-errors.js",
       "test/mjsunit/object-create.js",
       "test/mjsunit/object-define-property-length.js",
@@ -443,6 +433,10 @@
       "test/mjsunit/regress/regress-1980.js",
       "test/mjsunit/regress/regress-375748220.js",
       "test/mjsunit/regress/regress-559408989.js",
+      "test/mjsunit/regress/regress-577650539.js",
+      "test/mjsunit/regress/regress-585328142.js",
+      "test/mjsunit/regress/regress-593764464.js",
+      "test/mjsunit/regress/regress-594649981.js",
       "test/mjsunit/regress/regress-6142.js",
       "test/mjsunit/regress/regress-633998.js",
       "test/mjsunit/regress/regress-852765.js",
@@ -453,6 +447,7 @@
       "test/mjsunit/regress/regress-crbug-1339722-7.js",
       "test/mjsunit/regress/regress-crbug-1467028.js",
       "test/mjsunit/regress/regress-crbug-1500898.js",
+      "test/mjsunit/regress/regress-module-namespace-tdz-element-exports.mjs",
       "test/mjsunit/regress/regress-v8-11360.js",
       "test/mjsunit/regress/regress-v8-12122.js",
       "test/mjsunit/regress/regress-v8-12421.js",
@@ -701,12 +696,28 @@
   },
   {
     "outcome": "fail",
+    "reason": "Uint8Array.prototype.setFromBase64 stops once the target buffer is full per ECMA-262. V8's test pins simdutf's behavior of consuming trailing whitespace and rejecting trailing garbage past an exact-fit target.",
+    "paths": [
+      "test/mjsunit/harmony/base64-streaming-chunk-boundaries.js"
+    ]
+  },
+  {
+    "outcome": "fail",
+    "reason": "Ekuma's for-in enumeration yields own properties before walking to the deferred module namespace prototype, so deleting an already-visited own property during deferred evaluation does not remove it from the first enumeration. V8 collects prototype keys before yielding.",
+    "paths": [
+      "test/mjsunit/regress/regress-import-defer-for-in-prototype-cache.js"
+    ]
+  },
+  {
+    "outcome": "fail",
     "reason": "These tests require V8's stack trace API.",
     "paths": [
+      "test/mjsunit/compiler/regress-593928546.mjs",
       "test/mjsunit/cross-realm-callsite.js",
       "test/mjsunit/error-constructors.js",
       "test/mjsunit/eval-origin.js",
       "test/mjsunit/eval-stack-trace.js",
+      "test/mjsunit/harmony/regress/regress-590286146.js",
       "test/mjsunit/harmony/shadowrealm-callsite-throw.js",
       "test/mjsunit/harmony/shadowrealm-type-error-copy.js",
       "test/mjsunit/harmony/shadowrealm-type-error-prepare-stack-trace.js",
@@ -715,11 +726,14 @@
       "test/mjsunit/regress/regress-3404.js",
       "test/mjsunit/regress/regress-3718.js",
       "test/mjsunit/regress/regress-450328966.js",
+      "test/mjsunit/regress/regress-513302107.js",
       "test/mjsunit/regress/regress-5245.js",
       "test/mjsunit/regress/regress-5342.js",
       "test/mjsunit/regress/regress-547027738.js",
       "test/mjsunit/regress/regress-561672123.js",
       "test/mjsunit/regress/regress-576225189.js",
+      "test/mjsunit/regress/regress-587212481.js",
+      "test/mjsunit/regress/regress-592046877.js",
       "test/mjsunit/regress/regress-596718.js",
       "test/mjsunit/regress/regress-693500.js",
       "test/mjsunit/regress/regress-crbug-109362.js",
@@ -757,6 +771,13 @@
     ]
   },
   {
+    "outcome": "fail",
+    "reason": "This test requires per-realm queueMicrotask and global onerror exception reporting.",
+    "paths": [
+      "test/mjsunit/queue-microtask-cross-realm-callback-report-exception.js"
+    ]
+  },
+  {
     "skip": true,
     "reason": "Ekuma does not support WebAssembly",
     "paths": [
@@ -780,6 +801,7 @@
       "test/mjsunit/d8/regress-511626668.js",
       "test/mjsunit/d8/regress-517967108.js",
       "test/mjsunit/d8/regress-564550564.js",
+      "test/mjsunit/d8/regress-588352765.js",
       "test/mjsunit/harmony/atomics-value-check.js",
       "test/mjsunit/harmony/atomics-waitasync-1thread-2timeout.js",
       "test/mjsunit/harmony/atomics-waitasync-1thread-buffer-out-of-scope-timeout.js",
@@ -787,6 +809,7 @@
       "test/mjsunit/harmony/atomics-waitasync-1thread-timeouts-and-no-timeouts.js",
       "test/mjsunit/harmony/error-cause.js",
       "test/mjsunit/harmony/sharedarraybuffer-worker-gc-stress.js",
+      "test/mjsunit/math-sum-precise/regress-585058219.js",
       "test/mjsunit/rab-gsab-transfer-to-worker.js",
       "test/mjsunit/regress/regress-1006629.js",
       "test/mjsunit/regress/regress-1205290.js",
@@ -820,7 +843,8 @@
     "reason": "These tests require d8.test.createAccessCheckedObject and Realm.shared. d8-test-access-check also changes policies with d8.test.setAccessPolicy.",
     "paths": [
       "test/mjsunit/d8/d8-test-access-check.js",
-      "test/mjsunit/regress/regress-580533679.js"
+      "test/mjsunit/regress/regress-580533679.js",
+      "test/mjsunit/regress/regress-591829089.js"
     ]
   },
   {
@@ -892,7 +916,8 @@
     "reason": "These tests require performance.measureMemory(). regress-371237560 also depends on asynchronous promise resolution.",
     "paths": [
       "test/mjsunit/regress/regress-1494164.js",
-      "test/mjsunit/regress/regress-371237560.js"
+      "test/mjsunit/regress/regress-371237560.js",
+      "test/mjsunit/regress/regress-592266249.js"
     ]
   },
   {
