@@ -1528,7 +1528,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 					m.steps -= pos2 - pos
 				}
 			}
-			if int32(pc) == prog.parkPC && pos2 > pos {
+			if int32(pc) == prog.parkPC && pos == m.caps[0] && pos2 > pos {
 				m.parkPos = pos2
 			}
 			if !ok {
@@ -2016,7 +2016,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 						}
 					}
 				}
-				if int32(pc) == prog.parkPC && pos2 > pos {
+				if int32(pc) == prog.parkPC && pos == caps[0] && pos2 > pos {
 					m.parkPos = pos2
 				}
 				if !ok {
@@ -2038,7 +2038,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 					steps = m.steps
 				}
 			}
-			if int32(pc) == prog.parkPC && hi > pos {
+			if int32(pc) == prog.parkPC && pos == caps[0] && hi > pos {
 				m.parkPos = hi
 			}
 			if hi-pos < minCount {

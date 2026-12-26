@@ -31,3 +31,23 @@ func TestBuiltInClassSetsFoldClosed(t *testing.T) {
 		}
 	}
 }
+
+func TestIsASCIIWordStarMatchesWordASCII(t *testing.T) {
+	for b := range byte(0x80) {
+		want := regexp.IsWordASCIIForTest(b)
+		if got := regexp.IsASCIIWordStarCharForTest(rune(b)); got != want {
+			t.Errorf("char %q (0x%02x): got %v, want %v", b, b, got, want)
+		}
+		if got := regexp.IsASCIIWordStarClassForTest(rune(b)); got != want {
+			t.Errorf("class [%q] (0x%02x): got %v, want %v", b, b, got, want)
+		}
+	}
+	for _, r := range []rune{0x80, 'α', '😀'} {
+		if regexp.IsASCIIWordStarCharForTest(r) {
+			t.Errorf("char %U: got true, want false", r)
+		}
+		if regexp.IsASCIIWordStarClassForTest(r) {
+			t.Errorf("class [%U]: got true, want false", r)
+		}
+	}
+}

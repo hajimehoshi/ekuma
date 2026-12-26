@@ -325,26 +325,17 @@ func compile(poller poll.Poller, ver unicodeversion.Version, t *tree, pattern wt
 	return c.prog
 }
 
-// ASCII word character bitmasks ([0-9A-Za-z_]) matching class.ascii layout.
-const (
-	asciiWordMask0 = uint64(0x3FF) << 48
-	asciiWordMask1 = uint64(0x07FFFFFE) | (1 << 31) | (uint64(0x07FFFFFE) << 33)
-)
-
 func isASCIIWordStar(in *inst) bool {
 	if in.cls != nil {
 		return !in.cls.nonASCII &&
-			in.cls.ascii[0]&^asciiWordMask0 == 0 &&
-			in.cls.ascii[1]&^asciiWordMask1 == 0
+			in.cls.ascii[0]&^wordASCII[0] == 0 &&
+			in.cls.ascii[1]&^wordASCII[1] == 0
 	}
 	r := rune(in.n)
 	if r < 0 || r >= 0x80 {
 		return false
 	}
-	if r < 64 {
-		return asciiWordMask0&(1<<uint(r)) != 0
-	}
-	return asciiWordMask1&(1<<uint(r-64)) != 0
+	return wordASCII[r>>6]&(1<<(r&63)) != 0
 }
 
 func starDisjointFromRune(in *inst, r rune) bool {
@@ -579,6 +570,7 @@ func (c *compiler) findParkPC() int32 {
 	insts := c.prog.insts
 	cur := 1
 	var openedCaps []int32
+	var skipJumps []int32
 	hasLeadingWordB := false
 	for range 32 {
 		c.step(1)
@@ -595,9 +587,14 @@ func (c *compiler) findParkPC() int32 {
 		case iJmp:
 			cur = int(in.x)
 		case iSplit:
-			if hasLeadingWordB || !c.isStartAnchoredBranch(int(in.x), 0) {
+			if hasLeadingWordB || int(in.x) != cur+1 || int(in.y) <= int(in.x) || int(in.y) > len(insts) {
 				return -1
 			}
+			end := &insts[in.y-1]
+			if end.op != iJmp || !c.isStartAnchoredBranch(int(in.x), 0) {
+				return -1
+			}
+			skipJumps = append(skipJumps, end.x)
 			cur = int(in.y)
 		case iWordB:
 			if in.neg || hasLeadingWordB {
@@ -611,6 +608,14 @@ func (c *compiler) findParkPC() int32 {
 			}
 			if hasLeadingWordB && (in.x < 1 || !isASCIIWordStar(in)) {
 				return -1
+			}
+			// Every skipped start-anchored branch must jump past parkPC so it cannot
+			// flow into the parked loop after consuming input.
+			//ekuma:bounded-loop skipJumps holds at most 32 entries from the outer loop
+			for _, dst := range skipJumps {
+				if int(dst) <= cur {
+					return -1
+				}
 			}
 			if len(openedCaps) > 0 && c.hasBackrefToAny(openedCaps) {
 				return -1

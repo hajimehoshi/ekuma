@@ -52,3 +52,21 @@ var (
 func FoldClosure(s CharSet, unicodeMode bool) CharSet {
 	return foldClosure(poll.Bounded, unicodeversion.Default(), s, unicodeMode)
 }
+
+func IsASCIIWordStarCharForTest(r rune) bool {
+	return isASCIIWordStar(&inst{
+		op: iStar,
+		n:  int32(r),
+	})
+}
+
+func IsASCIIWordStarClassForTest(r rune) bool {
+	return isASCIIWordStar(&inst{
+		op:  iStar,
+		cls: newClass(charSet{r, r}),
+	})
+}
+
+func IsWordASCIIForTest(b byte) bool {
+	return wordASCII[b>>6]&(1<<(b&63)) != 0
+}
