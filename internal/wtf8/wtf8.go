@@ -1337,6 +1337,11 @@ func (b *Builder) grow(n int) {
 	b.sb.Grow(n)
 }
 
+// Cap returns the capacity of the builder's underlying byte slice.
+func (b *Builder) Cap() int {
+	return b.sb.Cap()
+}
+
 // Len returns the number of bytes written so far.
 func (b *Builder) Len() int {
 	if b.hasHigh {

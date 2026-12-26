@@ -15,8 +15,3 @@ func (b *Buffer) Cap() int {
 func (b *Builder) Grow(n int) {
 	b.grow(n)
 }
-
-// Cap returns the capacity of the builder's underlying byte slice.
-func (b *Builder) Cap() int {
-	return b.sb.Cap()
-}

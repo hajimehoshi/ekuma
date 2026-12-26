@@ -2274,6 +2274,7 @@ func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
 	collN := 100000
 	listN := 100000
 	uriN := 2 << 20
+	uriDecodeN := 8 << 20
 	binN := 3 << 20
 	jsonN := 40000
 	valN := 120000
@@ -2281,6 +2282,7 @@ func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
 		collN = 40000
 		listN = 40000
 		uriN = 512 << 10
+		uriDecodeN = 512 << 10
 		binN = 512 << 10
 		jsonN = 15000
 		valN = 70000
@@ -2378,9 +2380,19 @@ func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
 			code:  `encodeURI(s).length`,
 		},
 		{
+			name:  "DecodeURIComponent",
+			setup: fmt.Sprintf(`const s = "%%20" + "a".repeat(%d);`, uriDecodeN),
+			code:  `decodeURIComponent(s).length`,
+		},
+		{
 			name:  "Escape",
 			setup: fmt.Sprintf(`const s = " ".repeat(%d);`, uriN),
 			code:  `escape(s).length`,
+		},
+		{
+			name:  "Unescape",
+			setup: fmt.Sprintf(`const s = "%%20" + "a".repeat(%d);`, uriDecodeN),
+			code:  `unescape(s).length`,
 		},
 		{
 			name:  "Uint8ArrayToBase64",

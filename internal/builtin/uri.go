@@ -115,6 +115,14 @@ func chargeBuilderGrowth(poller poll.Poller, b *strings.Builder, need int) {
 	}
 }
 
+// chargeWTF8BuilderGrowth accounts for a wtf8.Builder reallocation when need bytes exceed
+// its remaining capacity.
+func chargeWTF8BuilderGrowth(poller poll.Poller, b *wtf8.Builder, need int) {
+	if need > b.Cap()-b.Len() {
+		poll.BeforeAllocBytes(poller, int64(b.Cap())*2+int64(need))
+	}
+}
+
 // uriEncode implements Encode. The ASCII characters in extraUnescaped are not escaped.
 func uriEncode(cx *engine.ExecutionContext, s wtf8.String, extraUnescaped *[256]bool) (value.Value, bool) {
 	var i int
@@ -236,6 +244,7 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(growCap)
 	for i := 0; i < len(s); {
+		chargeWTF8BuilderGrowth(cx, &b.Builder, min(len(s)-i, uriRun+2*utf8.UTFMax))
 		i = uriDecodeRun(cx, &b.Builder, s, i, i+uriRun, preserveEscapeSet)
 		cx.Poll()
 	}
@@ -365,6 +374,7 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
 	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
 	b.Grow(growCap)
 	for i := 0; i < len(s); {
+		chargeWTF8BuilderGrowth(cx, &b.Builder, min(len(s)-i, uriRun+2*utf8.UTFMax))
 		i = unescapeRun(&b.Builder, s, i, i+uriRun)
 		cx.Poll()
 	}
