@@ -206,6 +206,9 @@ func (d *disassembler) appendFlags(flags InstrFlags) {
 	if flags&FlagSameProp != 0 {
 		add("sameprop")
 	}
+	if flags&FlagYieldDelegate != 0 {
+		add("delegate")
+	}
 	d.b = append(d.b, ']')
 }
 

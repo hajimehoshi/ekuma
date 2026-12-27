@@ -360,7 +360,7 @@ func (f *fn) asyncIterClose(it int32) {
 	r := f.newRegs(2)
 	f.emit(bytecode.OpIterReturn, r, it, 0)
 	skip := f.emit(bytecode.OpJumpIfNot, 0, r+1, 0)
-	f.emit(bytecode.OpAwait, r, r, 0)
+	f.emit(bytecode.OpAwait, r, r, mark)
 	f.emit(bytecode.OpIterCheckResult, r, 0, 0)
 	f.patch(skip)
 	f.free(mark)
@@ -408,7 +408,7 @@ func (f *fn) disposing(async bool, body func()) {
 	step := f.emit(bytecode.OpDisposeStep, v, sc.dispose, 0)
 	if async {
 		awaitStart := f.pc()
-		f.emit(bytecode.OpAwait, v, v, 0)
+		f.emit(bytecode.OpAwait, v, v, v)
 		awaitEnd := f.pc()
 		f.jumpTo(top)
 		f.addHandler(awaitStart, awaitEnd, f.pc(), v, false)
@@ -590,7 +590,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 			}
 			f.clearTails()
 			if awaits {
-				f.emit(bytecode.OpAwait, v, v, 0)
+				f.emit(bytecode.OpAwait, v, v, mark)
 			}
 		} else {
 			v = f.newReg()
@@ -1236,7 +1236,7 @@ func (f *fn) forAwaitOf(s *ast.ForOfStmt, labels []string, it int32) {
 	f.emit(bytecode.OpMove, call, it+1, 0)
 	f.emit(bytecode.OpMove, call+1, it, 0)
 	f.emit(bytecode.OpCall, call, call, 0)
-	f.emit(bytecode.OpAwait, call, call, 0)
+	f.emit(bytecode.OpAwait, call, call, call)
 	next := f.emit(bytecode.OpIterResultValue, v, call, 0)
 	f.free(call)
 	start := f.pc()

@@ -1771,12 +1771,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpYield, bytecode.OpAwait:
 			g := curFr.gen
 			v := regs[i.B]
+			if live := int(i.C); live < len(g.regs) {
+				poll.Clear(ag, g.regs[live:])
+			}
 			g.resumeReg = i.A
 			g.pc = pc
 			g.scopes = curFr.scopes
 			g.state = genSuspendedYield
 			g.awaiting = i.Op == bytecode.OpAwait
-			g.delegating = i.C != 0
+			g.delegating = i.Flags&bytecode.FlagYieldDelegate != 0
 			*curFr = frame{}
 			ag.frames.pop()
 			// A generator only ever runs as the frame its loop was started for.

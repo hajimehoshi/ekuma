@@ -447,9 +447,12 @@ func (v *validator) regs(pc int, in, x Instr, ops *operands, r Regs) error {
 
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
-	const knownFlags = FlagAccumulate | FlagUnusedResult | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound | FlagSameProp
+	const knownFlags = FlagAccumulate | FlagUnusedResult | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound | FlagSameProp | FlagYieldDelegate
 	if in.Flags&^knownFlags != 0 {
 		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint16(in.Flags&^knownFlags))
+	}
+	if in.Flags&FlagYieldDelegate != 0 && in.Op != OpYield {
+		return v.errorf(pc, errValue, "yield-delegate flag is not allowed on %s", in.Op)
 	}
 	if in.Strict() && !in.Op.SupportsStrict() {
 		return v.errorf(pc, errValue, "strict flag is not allowed on %s", in.Op)
@@ -468,6 +471,10 @@ func (v *validator) special(pc int, in Instr) error {
 		return v.errorf(pc, errSequence, "same-property flag requires OpGetPropAdd and OpSetProp with the same key")
 	}
 	switch in.Op {
+	case OpYield, OpAwait:
+		if in.C < 0 || int(in.C) > v.f.NumRegs {
+			return v.errorf(pc, errRegister, "live register ceiling %d outside [0, %d]", in.C, v.f.NumRegs)
+		}
 	case OpLoadHome:
 		if !v.f.NeedsHome {
 			return v.errorf(pc, errValue, "OpLoadHome requires NeedsHome")

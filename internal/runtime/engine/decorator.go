@@ -494,6 +494,9 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 // initializers of the static methods, the static fields and blocks, and the initializers of the
 // class.
 func (cx *ExecutionContext) finishClass(st *classDecoration, f heap.Value) {
+	defer func() {
+		*st = classDecoration{}
+	}()
 	for i, init := range st.staticMethodInitializers {
 		cx.PollAt(int64(i))
 		cx.Call(init, f)

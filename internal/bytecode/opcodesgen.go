@@ -203,8 +203,8 @@ const (
 	OpThrow                             // throw a
 	OpRethrow                           // throw a again, as the completion of a finally block; when a makes a generator return and b is not -1, throw b instead
 	OpInitialYield                      // suspend a generator before its body
-	OpYield                             // suspend the generator with the value b; a receives the value sent on resume. The flag c, set for yield*, leaves every resume kind to the code that follows and passes the result b through
-	OpAwait                             // suspend until the value b, as a promise, settles; a receives its value
+	OpYield                             // suspend the generator with the value b; a receives the value sent on resume; c is the live register ceiling. FlagYieldDelegate, set for yield*, leaves every resume kind to the code that follows and passes the result b through
+	OpAwait                             // suspend until the value b, as a promise, settles; a receives its value; c is the live register ceiling
 	OpYieldDelegateResult               // a = the value of the iterator result b; jump to c when it is not done, yielding b as it is
 	OpGenResumeMode                     // a = the Resume kind with which the generator was resumed
 	OpGenFinally                        // enter a finally handler with the exception in a+1: a = 1 for a throw, or a = the integer b and a+1 = the returned value for a generator return
@@ -1807,16 +1807,22 @@ var opcodes = [NumOpcodes]struct {
 		operands: operands{
 			A:      operandReg,
 			B:      operandReg,
-			C:      operandFlag,
+			C:      operandInt,
 			Reads:  regB,
 			Writes: regA,
 		},
 		flow: flowNext,
 	},
 	OpAwait: {
-		name:     "OpAwait",
-		operands: unaryOperands,
-		flow:     flowNext,
+		name: "OpAwait",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      operandInt,
+			Reads:  regB,
+			Writes: regA,
+		},
+		flow: flowNext,
 	},
 	OpYieldDelegateResult: {
 		name:     "OpYieldDelegateResult",

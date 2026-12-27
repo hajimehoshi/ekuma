@@ -1462,14 +1462,14 @@ var Specs = []Spec{
 	},
 	{
 		Name:     "OpYield",
-		Doc:      "suspend the generator with the value b; a receives the value sent on resume. The flag c, set for yield*, leaves every resume kind to the code that follows and passes the result b through",
-		Operands: "operands{\n\tA:\toperandReg,\n\tB:\toperandReg,\n\tC:\toperandFlag,\n\tReads:\tregB,\n\tWrites:\tregA,\n}",
+		Doc:      "suspend the generator with the value b; a receives the value sent on resume; c is the live register ceiling. FlagYieldDelegate, set for yield*, leaves every resume kind to the code that follows and passes the result b through",
+		Operands: "operands{\n\tA:\toperandReg,\n\tB:\toperandReg,\n\tC:\toperandInt,\n\tReads:\tregB,\n\tWrites:\tregA,\n}",
 		Flow:     "flowNext",
 	},
 	{
 		Name:     "OpAwait",
-		Doc:      "suspend until the value b, as a promise, settles; a receives its value",
-		Operands: "unaryOperands",
+		Doc:      "suspend until the value b, as a promise, settles; a receives its value; c is the live register ceiling",
+		Operands: "operands{\n\tA:\toperandReg,\n\tB:\toperandReg,\n\tC:\toperandInt,\n\tReads:\tregB,\n\tWrites:\tregA,\n}",
 		Flow:     "flowNext",
 	},
 	{

@@ -159,6 +159,10 @@ const (
 
 	// FlagSameProp says that an OpGetPropAdd reads and its paired OpSetProp writes the same property key.
 	FlagSameProp
+
+	// FlagYieldDelegate marks an OpYield emitted for yield*, leaving every resume kind to the code
+	// that follows and passing the yielded result through.
+	FlagYieldDelegate
 )
 
 // Instr is one instruction.

@@ -453,7 +453,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 	case *ast.AwaitExpr:
 		mark := f.top
 		v := f.immediateOperand(e.Arg)
-		f.emit(bytecode.OpAwait, dst, v, 0)
+		f.emit(bytecode.OpAwait, dst, v, mark)
 		f.free(mark)
 	case *ast.SuperExpr:
 		f.c.fail(e, "'super' keyword unexpected here")
@@ -3277,9 +3277,9 @@ func (f *fn) yield(n *ast.YieldExpr, dst int32) {
 		f.emit(bytecode.OpLoadUndef, v, 0, 0)
 	}
 	if f.f.IsAsync {
-		f.emit(bytecode.OpAwait, v, v, 0)
+		f.emit(bytecode.OpAwait, v, v, mark)
 	}
-	f.emit(bytecode.OpYield, dst, v, 0)
+	f.emit(bytecode.OpYield, dst, v, mark)
 }
 
 // yieldDelegate compiles yield*.
@@ -3306,7 +3306,7 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 	f.emit(bytecode.OpMove, callBase+2, recv, 0)
 	if f.f.IsAsync {
 		f.emit(bytecode.OpCall, callBase, callBase, 1)
-		f.emit(bytecode.OpAwait, res, callBase, 0)
+		f.emit(bytecode.OpAwait, res, callBase, callBase)
 	} else {
 		f.emit(bytecode.OpCall, res, callBase, 1)
 	}
@@ -3330,11 +3330,14 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 	}
 	f.emit(bytecode.OpThrowError, bytecode.ThrowTypeError, f.constStr("the iterator does not provide a 'throw' method"), 0)
 	f.patch(hasThrow)
-	resultOp := bytecode.OpMove
-	if f.f.IsAsync {
-		resultOp = bytecode.OpAwait
+	emitResult := func() {
+		if f.f.IsAsync {
+			f.emit(bytecode.OpAwait, res, recv, f.top)
+		} else {
+			f.emit(bytecode.OpMove, res, recv, 0)
+		}
 	}
-	f.emit(resultOp, res, recv, 0)
+	emitResult()
 	afterThrow := f.jump()
 
 	// Save the received value for the return if the iterator has no return method.
@@ -3344,11 +3347,11 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 	f.emit(bytecode.OpIterCall, recv, it, f.key("return"))
 	hasReturn := f.emit(bytecode.OpJumpIf, 0, recv+1, 0)
 	if f.f.IsAsync {
-		f.emit(bytecode.OpAwait, ret, ret, 0)
+		f.emit(bytecode.OpAwait, ret, ret, ret)
 	}
 	f.exit(exitReturn, nil, ret)
 	f.patch(hasReturn)
-	f.emit(resultOp, res, recv, 0)
+	emitResult()
 	// A finished inner iterator makes the generator return its value.
 	returnNotDone := f.emit(bytecode.OpYieldDelegateResult, ret, res, 0)
 	f.exit(exitReturn, nil, ret)
@@ -3365,7 +3368,8 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 		f.emitGetProp(recv, res, f.site("value"))
 		yielded = recv
 	}
-	f.emit(bytecode.OpYield, recv, yielded, 1)
+	ypc := f.emit(bytecode.OpYield, recv, yielded, f.top)
+	f.f.Code[ypc].Flags |= bytecode.FlagYieldDelegate
 	f.jumpTo(resume)
 	f.patch(end)
 }
