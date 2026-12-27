@@ -110,6 +110,7 @@ func (cx *ExecutionContext) getGlobal(key *heap.Object, c *heap.GlobalCache, orU
 		heap.RealmMaterializePendingGlobalSlot(r, id, key)
 		return cx.getGlobal(key, c, orUndef, strict)
 	}
+	heap.RealmClearGlobalCache(r, c)
 	switch l := quiet.ContextOf(r).LookupNamed(g, key); l.Kind() {
 	case heap.LookupAbsent, heap.LookupNumericMiss:
 		if orUndef {
@@ -152,6 +153,7 @@ func (cx *ExecutionContext) getGlobalLexical(key *heap.Object, c *heap.GlobalCac
 	}
 	v := heap.ObjectSlotValue(heap.RealmGlobalLex(r), p)
 	if heap.ValueRawObject(v) == tdzObject {
+		heap.RealmClearGlobalCache(r, c)
 		cx.throwTDZ(key)
 	}
 	// Only initialized bindings enter the cache, and they stay initialized.
@@ -161,13 +163,15 @@ func (cx *ExecutionContext) getGlobalLexical(key *heap.Object, c *heap.GlobalCac
 
 // resolveGlobal returns undefined for a global binding and null for an unresolvable name.
 func (cx *ExecutionContext) resolveGlobal(key *heap.Object, c *heap.GlobalCache) heap.Value {
-	g := heap.RealmGlobal(&cx.realm.realmPart)
-	_, lex := heap.ObjectShape(heap.RealmGlobalLex(&cx.realm.realmPart)).Lookup(key)
+	r := cx.realmPart
+	g := heap.RealmGlobal(r)
+	_, lex := heap.ObjectShape(heap.RealmGlobalLex(r)).Lookup(key)
 	if _, own := heap.ObjectShape(g).Lookup(key); lex || own {
-		heap.RealmCacheGlobal(cx.realmPart, c, g, heap.ObjectShape(g))
+		heap.RealmCacheGlobal(r, c, g, heap.ObjectShape(g))
 		return heap.Undefined
 	}
-	if _, _, ok := heap.RealmPendingBuiltinGlobal(cx.realmPart, key); ok {
+	heap.RealmClearGlobalCache(r, c)
+	if _, _, ok := heap.RealmPendingBuiltinGlobal(r, key); ok {
 		return heap.Undefined
 	}
 	if cx.HasProperty(g, heap.NamedKey(key)) {
@@ -178,42 +182,46 @@ func (cx *ExecutionContext) resolveGlobal(key *heap.Object, c *heap.GlobalCache)
 
 // setGlobal writes a resolved binding in the global environment.
 func (cx *ExecutionContext) setGlobal(key *heap.Object, val heap.Value, c *heap.GlobalCache, strict bool) {
-	r := cx.realm
-	g := heap.RealmGlobal(&r.realmPart)
-	if p, ok := heap.ObjectShape(heap.RealmGlobalLex(&r.realmPart)).Lookup(key); ok {
-		if heap.ValueRawObject(heap.ObjectSlotValue(heap.RealmGlobalLex(&r.realmPart), p)) == tdzObject {
+	r := cx.realmPart
+	g := heap.RealmGlobal(r)
+	if p, ok := heap.ObjectShape(heap.RealmGlobalLex(r)).Lookup(key); ok {
+		if heap.ValueRawObject(heap.ObjectSlotValue(heap.RealmGlobalLex(r), p)) == tdzObject {
+			heap.RealmClearGlobalCache(r, c)
 			cx.throwTDZ(key)
 		}
-		if !heap.ObjectStoreData(heap.RealmGlobalLex(&r.realmPart), p, val) {
+		if !heap.ObjectStoreData(heap.RealmGlobalLex(r), p, val) {
+			heap.RealmClearGlobalCache(r, c)
 			cx.ThrowTypeError("assignment to constant variable '" + wtf8.DisplayUTF8(heap.ObjectRawString(key)) + "'")
 		}
 		// As in getGlobal, c refers only to initialized bindings.
-		heap.RealmCacheGlobalSlot(&r.realmPart, c, g, heap.RealmGlobalLex(&r.realmPart), p)
+		heap.RealmCacheGlobalSlot(r, c, g, heap.RealmGlobalLex(r), p)
 		return
 	}
 	if p, ok := heap.ObjectShape(g).Lookup(key); ok {
 		if heap.ObjectStoreData(g, p, val) {
-			heap.RealmCacheGlobalSlot(&r.realmPart, c, g, g, p)
+			heap.RealmCacheGlobalSlot(r, c, g, g, p)
 			return
 		}
-	} else if spec, id, pending := heap.RealmPendingBuiltinGlobal(cx.realmPart, key); pending {
+	} else if spec, id, pending := heap.RealmPendingBuiltinGlobal(r, key); pending {
+		heap.RealmClearGlobalCache(r, c)
 		if spec.Flags&heap.FlagWritable == 0 {
 			if strict {
 				cx.throwReadOnly(heap.RawObjectValue(g), heap.NamedKey(key))
 			}
 			return
 		}
-		heap.RealmClearPendingGlobal(cx.realmPart, id)
+		heap.RealmClearPendingGlobal(r, id)
 		heap.SpaceAdd(cx.space, g, key, val, spec.Flags)
 		return
 	}
+	heap.RealmClearGlobalCache(r, c)
 	k := heap.NamedKey(key)
 	// SetMutableBinding checks whether the binding still exists. A proxy can observe
 	// the check even in sloppy code.
 	if !cx.HasProperty(g, k) && strict {
 		cx.ThrowReferenceError(wtf8.DisplayUTF8(heap.ObjectRawString(key)) + " is not defined")
 	}
-	if !cx.setProp(g, k, val, heap.RawObjectValue(heap.RealmGlobalThis(&r.realmPart))) && strict {
+	if !cx.setProp(g, k, val, heap.RawObjectValue(heap.RealmGlobalThis(r))) && strict {
 		cx.throwReadOnly(heap.RawObjectValue(g), k)
 	}
 }
@@ -221,6 +229,7 @@ func (cx *ExecutionContext) setGlobal(key *heap.Object, val heap.Value, c *heap.
 // putGlobal resolves the global variable key and assigns val to it, as PutValue does
 // right after ResolveBinding.
 func (cx *ExecutionContext) putGlobal(key *heap.Object, val heap.Value, c *heap.GlobalCache, strict bool) {
+	heap.RealmClearGlobalCache(cx.realmPart, c)
 	// The resolution does not fill c, which holds the slot only for the store.
 	if cx.resolveGlobal(key, nil).IsNull() {
 		cx.setScoped(heap.ValueRawObject(heap.Null), key, val, strict)
@@ -954,10 +963,44 @@ func (cx *ExecutionContext) step(x heap.Value, d int64) heap.Value {
 	return cx.addBigInts(x, heap.BigIntFromInt64(d))
 }
 
+const privateAccessorIndexThreshold = 16
+
 // appendPrivateAccessor merges a private getter/setter half into an existing [bytecode.ElemAccessor]
 // entry with the same private name at its first position, or appends a new entry.
-func (cx *ExecutionContext) appendPrivateAccessor(elems []heap.ClassElement, key heap.Value, getter, setter *heap.Object) []heap.ClassElement {
+func (cx *ExecutionContext) appendPrivateAccessor(elems []heap.ClassElement, index *map[*heap.Object]int, key heap.Value, getter, setter *heap.Object) []heap.ClassElement {
 	pk := heap.ValueRawObject(key)
+	if index != nil && *index == nil && len(elems) >= privateAccessorIndexThreshold {
+		m := poll.MakeMap[*heap.Object, int](cx, 0)
+		for i := range elems {
+			cx.PollAt(int64(i))
+			if elems[i].Kind == bytecode.ElemAccessor {
+				m[heap.ValueRawObject(elems[i].Key)] = i
+			}
+		}
+		cx.FinishPollAt(int64(len(elems)))
+		*index = m
+	}
+	if index != nil && *index != nil {
+		if idx, ok := (*index)[pk]; ok {
+			if getter != nil {
+				elems[idx].Val = getter
+			}
+			if setter != nil {
+				elems[idx].Setter = setter
+			}
+			return elems
+		}
+		if len(elems) == cap(elems) {
+			elems = GrowList(cx, elems, heap.MaxValueSliceLen())
+		}
+		(*index)[pk] = len(elems)
+		return append(elems, heap.ClassElement{
+			Kind:   bytecode.ElemAccessor,
+			Key:    key,
+			Val:    getter,
+			Setter: setter,
+		})
+	}
 	for i := range elems {
 		cx.PollAt(int64(i))
 		if elems[i].Kind == bytecode.ElemAccessor && heap.ValueRawObject(elems[i].Key) == pk {
@@ -972,6 +1015,9 @@ func (cx *ExecutionContext) appendPrivateAccessor(elems []heap.ClassElement, key
 		}
 	}
 	cx.FinishPollAt(int64(len(elems)))
+	if len(elems) == cap(elems) {
+		elems = GrowList(cx, elems, heap.MaxValueSliceLen())
+	}
 	return append(elems, heap.ClassElement{
 		Kind:   bytecode.ElemAccessor,
 		Key:    key,
@@ -1034,25 +1080,39 @@ func (cx *ExecutionContext) addClassElement(ctor *heap.Object, key, v, v2 heap.V
 		cx.defineClassElement(heap.RawObjectValue(ctor), &e)
 		return
 	}
+	fn := heap.ObjectOwnFunction(ctor)
 	if e.Kind == bytecode.ElemAccessor {
 		pk := heap.ValueRawObject(e.Key)
-		fields := heap.ObjectOwnFunction(ctor).Fields()
-		for i := range fields {
-			cx.PollAt(int64(i))
-			if fields[i].Kind == bytecode.ElemAccessor && heap.ValueRawObject(fields[i].Key) == pk {
+		fields := fn.Fields()
+		if len(fields) >= privateAccessorIndexThreshold {
+			idxMap := fn.EnsureAccessorIndex(cx)
+			if idx, ok := idxMap[pk]; ok {
 				if e.Val != nil {
-					fields[i].Val = e.Val
+					fields[idx].Val = e.Val
 				}
 				if e.Setter != nil {
-					fields[i].Setter = e.Setter
+					fields[idx].Setter = e.Setter
 				}
-				cx.FinishPollAt(int64(i + 1))
 				return
 			}
+		} else {
+			for i := range fields {
+				cx.PollAt(int64(i))
+				if fields[i].Kind == bytecode.ElemAccessor && heap.ValueRawObject(fields[i].Key) == pk {
+					if e.Val != nil {
+						fields[i].Val = e.Val
+					}
+					if e.Setter != nil {
+						fields[i].Setter = e.Setter
+					}
+					cx.FinishPollAt(int64(i + 1))
+					return
+				}
+			}
+			cx.FinishPollAt(int64(len(fields)))
 		}
-		cx.FinishPollAt(int64(len(fields)))
 	}
-	heap.ObjectOwnFunction(ctor).AddField(e)
+	fn.AddField(cx, e)
 }
 
 // initFields defines the instance elements of the class ctor on this.
@@ -1130,6 +1190,7 @@ func (cx *ExecutionContext) defineFieldK(o *heap.Object, key *heap.Object, val h
 			return
 		}
 	}
+	heap.RealmClearPropCache(cx.realmPart, c)
 	cx.CreateDataPropertyOrThrow(o, heap.NamedKey(key), val)
 }
 
@@ -1147,6 +1208,7 @@ func (cx *ExecutionContext) definePublicField(o *heap.Object, k, val heap.Value,
 		cx.defineFieldK(o, pk.Key(), val, c)
 		return
 	}
+	heap.RealmClearPropCache(cx.realmPart, c)
 	cx.defineField(o, k, val)
 }
 
@@ -1245,12 +1307,24 @@ func (cx *ExecutionContext) copyDataProperties(dst *heap.Object, src heap.Value,
 	if len(excluded) == 0 && (heap.ObjectTakeDataProperties(dst, from) || heap.RealmMergeDataProperties(cx.realmPart, dst, from)) {
 		return
 	}
+	const copyDataSkipSetThreshold = 16
 	var skip []heap.PropKey
-	for i, e := range excluded {
-		cx.PollAt(int64(i))
-		skip = append(skip, cx.ToPropertyKey(e))
+	var skipSet map[heap.PropKey]struct{}
+	if len(excluded) > copyDataSkipSetThreshold {
+		skipSet = poll.MakeMap[heap.PropKey, struct{}](cx, len(excluded))
+		for i, e := range excluded {
+			cx.PollAt(int64(i))
+			skipSet[cx.ToPropertyKey(e)] = struct{}{}
+		}
+		cx.FinishPollAt(int64(len(excluded)))
+	} else if len(excluded) > 0 {
+		skip = poll.MakeSliceCap[heap.PropKey](cx, 0, len(excluded))
+		for i, e := range excluded {
+			cx.PollAt(int64(i))
+			skip = append(skip, cx.ToPropertyKey(e))
+		}
+		cx.FinishPollAt(int64(len(excluded)))
 	}
-	cx.FinishPollAt(int64(len(excluded)))
 	ks := cx.OwnKeys(from)
 	reserved := false
 	if !heap.ObjectIsExotic(dst) {
@@ -1270,10 +1344,16 @@ func (cx *ExecutionContext) copyDataProperties(dst *heap.Object, src heap.Value,
 keys:
 	for _, k := range ks {
 		pacer.Step(cx)
-		for _, s := range skip {
-			pacer.Step(cx)
-			if s == k {
-				continue keys
+		if skipSet != nil {
+			if _, ok := skipSet[k]; ok {
+				continue
+			}
+		} else {
+			for _, s := range skip {
+				pacer.Step(cx)
+				if s == k {
+					continue keys
+				}
 			}
 		}
 		d, ok := cx.GetOwnProperty(from, k)

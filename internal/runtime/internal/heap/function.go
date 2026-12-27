@@ -4,8 +4,18 @@
 package heap
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
+
+type classFields struct {
+	//ekuma:retention-policy class constructor owns its instance elements for its lifetime
+	elems []ClassElement
+
+	//ekuma:retention-policy maps only private accessor keys already stored in elems; lifetime matches class constructor
+	accessors map[*Object]int
+}
 
 // Function is the state of a callable object.
 type Function struct {
@@ -26,7 +36,7 @@ type Function struct {
 
 	// fields are the elements that a class constructor adds to every instance, or nil when
 	// there are none.
-	fields *[]ClassElement
+	fields *classFields
 
 	// shared marks the initial state shared by closures of the same function.
 	shared bool
@@ -68,23 +78,67 @@ func (f *Function) Fields() []ClassElement {
 	if f.fields == nil {
 		return nil
 	}
-	return *f.fields
+	return f.fields.elems
 }
 
-func (f *Function) SetHome(home *Object)             { f.home = home }
-func (f *Function) SetConstructor(v bool)            { f.constructor = v }
-func (f *Function) Scopes() *[]*Object               { return f.scopes }
-func (f *Function) SetScopes(scopes *[]*Object)      { f.scopes = scopes }
-func (f *Function) SetFields(fields *[]ClassElement) { f.fields = fields }
-func (f *Function) SetScript(script any)             { f.script = script }
-
-// AddField appends e to the class elements of f.
-func (f *Function) AddField(e ClassElement) {
-	if f.fields == nil {
-		f.fields = &[]ClassElement{e}
+func (f *Function) SetHome(home *Object)        { f.home = home }
+func (f *Function) SetConstructor(v bool)       { f.constructor = v }
+func (f *Function) Scopes() *[]*Object          { return f.scopes }
+func (f *Function) SetScopes(scopes *[]*Object) { f.scopes = scopes }
+func (f *Function) SetFields(fields []ClassElement) {
+	if fields == nil {
+		f.fields = nil
 		return
 	}
-	*f.fields = append(*f.fields, e)
+	f.fields = &classFields{
+		elems: fields,
+	}
+}
+func (f *Function) SetScript(script any) { f.script = script }
+
+// EnsureAccessorIndex returns the private accessor index map for f's fields, building it on first use.
+func (f *Function) EnsureAccessorIndex(poller poll.Poller) map[*Object]int {
+	if f.fields == nil {
+		f.fields = &classFields{}
+	}
+	if f.fields.accessors == nil {
+		m := poll.MakeMap[*Object, int](poller, 0)
+		var pacer poll.Pacer
+		for i := range f.fields.elems {
+			pacer.Step(poller)
+			if f.fields.elems[i].Kind == bytecode.ElemAccessor {
+				m[ValueRawObject(f.fields.elems[i].Key)] = i
+			}
+		}
+		pacer.Flush(poller)
+		f.fields.accessors = m
+	}
+	return f.fields.accessors
+}
+
+// AddField appends e to the class elements of f.
+func (f *Function) AddField(poller poll.Poller, e ClassElement) {
+	if f.fields == nil {
+		f.fields = &classFields{
+			elems: []ClassElement{e},
+		}
+		return
+	}
+	elems := f.fields.elems
+	if len(elems) == cap(elems) {
+		newCap := max(1, cap(elems)*2)
+		if cap(elems) >= 8 {
+			newCap = cap(elems) + cap(elems)/2
+		}
+		grown := poll.MakeSliceCap[ClassElement](poller, len(elems), newCap)
+		poll.Copy(poller, grown, elems)
+		elems = grown
+	}
+	elems = append(elems, e)
+	f.fields.elems = elems
+	if f.fields.accessors != nil && e.Kind == bytecode.ElemAccessor {
+		f.fields.accessors[ValueRawObject(e.Key)] = len(elems) - 1
+	}
 }
 
 // NewProxyFunction returns the function state of a callable proxy.

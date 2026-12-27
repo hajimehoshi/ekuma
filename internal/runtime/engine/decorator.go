@@ -291,24 +291,26 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 		})
 	}
 	cx.FinishPollAt(int64(len(instanceMethodInitializers)))
+	var fieldAccessors map[*heap.Object]int
 	for i, e := range st.elements {
 		cx.PollAt(int64(i))
 		if !e.static {
-			fields = e.appendElements(cx, fields)
+			fields = e.appendElements(cx, fields, &fieldAccessors)
 		}
 	}
 	cx.FinishPollAt(int64(len(st.elements)))
 	if fields != nil {
-		heap.ObjectOwnFunction(f).SetFields(&fields)
+		heap.ObjectOwnFunction(f).SetFields(fields)
 	}
 
 	// Step 33: InitializePrivateMethods(F, staticPrivateMethods) runs on the original
 	// constructor F before class decorators can inspect or replace it.
 	var staticPrivate []heap.ClassElement
+	var staticAccessors map[*heap.Object]int
 	for i, e := range st.elements {
 		cx.PollAt(int64(i))
 		if e.static {
-			staticPrivate = e.appendPrivateElements(cx, staticPrivate)
+			staticPrivate = e.appendPrivateElements(cx, staticPrivate, &staticAccessors)
 		}
 	}
 	cx.FinishPollAt(int64(len(st.elements)))
@@ -329,7 +331,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 
 // appendPrivateElements appends the private methods and accessors that the element e adds to
 // elems, combining private getter/setter halves at the first position.
-func (e *elementDef) appendPrivateElements(cx *ExecutionContext, elems []heap.ClassElement) []heap.ClassElement {
+func (e *elementDef) appendPrivateElements(cx *ExecutionContext, elems []heap.ClassElement, index *map[*heap.Object]int) []heap.ClassElement {
 	if e.key.IsUndefined() || heap.ObjectClass(heap.ValueRawObject(e.key)) != heap.ClassPrivateName {
 		return elems
 	}
@@ -344,19 +346,19 @@ func (e *elementDef) appendPrivateElements(cx *ExecutionContext, elems []heap.Cl
 			Val:  e.value,
 		})
 	case bytecode.ElemGetter:
-		elems = cx.appendPrivateAccessor(elems, e.key, e.value, nil)
+		elems = cx.appendPrivateAccessor(elems, index, e.key, e.value, nil)
 	case bytecode.ElemSetter:
-		elems = cx.appendPrivateAccessor(elems, e.key, nil, e.value)
+		elems = cx.appendPrivateAccessor(elems, index, e.key, nil, e.value)
 	case bytecode.ElemAccessor:
-		elems = cx.appendPrivateAccessor(elems, e.key, e.getter, e.setter)
+		elems = cx.appendPrivateAccessor(elems, index, e.key, e.getter, e.setter)
 	}
 	return elems
 }
 
 // appendElements appends the elements that the element e adds to an object to elems: the
 // private methods and accessors and the fields, including the backing storage of an auto-accessor.
-func (e *elementDef) appendElements(cx *ExecutionContext, elems []heap.ClassElement) []heap.ClassElement {
-	elems = e.appendPrivateElements(cx, elems)
+func (e *elementDef) appendElements(cx *ExecutionContext, elems []heap.ClassElement, index *map[*heap.Object]int) []heap.ClassElement {
+	elems = e.appendPrivateElements(cx, elems, index)
 	switch e.kind {
 	case bytecode.ElemAccessor:
 		if len(elems) == cap(elems) {
@@ -537,7 +539,7 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f heap.Value) {
 		}
 		switch e.kind {
 		case bytecode.ElemField, bytecode.ElemAccessor:
-			elems := e.appendElements(cx, nil)
+			elems := e.appendElements(cx, nil, nil)
 			for j, c := range elems {
 				cx.PollAt(int64(j))
 				if c.Kind == bytecode.ElemField {

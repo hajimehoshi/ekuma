@@ -481,6 +481,14 @@ func (r *RealmPart) clearPropCache(c *PropCache) {
 	c.reads = nil
 }
 
+// clearGlobalCache resets c so stale global shapes and slots are not retained.
+func (r *RealmPart) clearGlobalCache(c *GlobalCache) {
+	if c == nil {
+		return
+	}
+	*c = GlobalCache{}
+}
+
 // writeGlobal validates global and s against r and stores the global cache entry in g.
 func (r *RealmPart) writeGlobal(g *GlobalCache, global *Object, s *Shape, ref *Value) {
 	if g == nil {
@@ -595,12 +603,17 @@ func RealmCacheAdd(r *RealmPart, c *PropCache, old, next *Shape) {
 
 // RealmCacheFieldAdd records a public field addition from old to next in c.
 func RealmCacheFieldAdd(r *RealmPart, c *PropCache, old, next *Shape) {
-	if c == nil || old.private || next.private {
+	if c == nil {
+		return
+	}
+	if old.private || next.private {
+		r.clearPropCache(c)
 		return
 	}
 	r.writeFirst(c, CacheEntry{
 		shape: old,
 		kind:  CacheAdd,
+		epoch: r.protoEpoch,
 		next:  next,
 	}, cacheWriteReplace)
 }
@@ -630,6 +643,11 @@ func RealmClearSimpleCtor(r *RealmPart, c *PropCache) {
 // RealmClearPropCache clears all entries in c.
 func RealmClearPropCache(r *RealmPart, c *PropCache) {
 	r.clearPropCache(c)
+}
+
+// RealmClearGlobalCache clears c.
+func RealmClearGlobalCache(r *RealmPart, c *GlobalCache) {
+	r.clearGlobalCache(c)
 }
 
 // RealmCacheInstanceShape records the prototype and initial instance shape on an own-prototype cache entry.

@@ -194,7 +194,7 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 				name: "RealmCacheFieldAdd",
 				set:  func(c *heap.PropCache) { heap.RealmCacheFieldAdd(r, c, shapeB, shapeBAdded) },
 				ok: func(e *heap.CacheEntry) bool {
-					return e.Shape() == shapeB && e.Kind() == heap.CacheAdd && e.AddedShape() == shapeBAdded && e.Epoch() == 0
+					return e.Shape() == shapeB && e.Kind() == heap.CacheAdd && e.AddedShape() == shapeBAdded && e.Epoch() == heap.SpaceProtoEpoch(r.Space)
 				},
 			},
 			{
