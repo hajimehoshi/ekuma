@@ -52,7 +52,7 @@ Supporting packages follow the same layering:
   defines TypedArray element descriptors; `internal/srcpos` maps UTF-8 source offsets to 1-based
   lines and either code-point columns (`Position`, used for `SyntaxError` and stack frames) or
   UTF-16 code-unit columns (`SourceLine`); `internal/localetag` parses BCP 47 locale tags;
-  `internal/unorm` implements Unicode 17.0.0 normalization; `internal/datetime` provides IANA time
+  `internal/unorm` implements Unicode 17.0.0 and 18.0.0 normalization; `internal/datetime` provides IANA time
   zone/link tables and host zone lookup; `internal/temporal` implements Temporal calendar and
   date-time math; `internal/regexp` implements the backtracking RegExp engine; `internal/waiterlist`
   tracks `Atomics.wait`/`waitAsync` waiters across VMs; `internal/xerrors` defines internal failure
