@@ -73,29 +73,30 @@ checkout is out of date, update it instead of changing the engine or an expected
 
 ## Verification
 
-Limit builds and tests to four cores total. Use `GOMAXPROCS=4` with `-p 1` or
-`GOMAXPROCS=1` with `-p 4`. Run the following from the repository root on hosts that
-can execute the target binaries. For `js/wasm`, put `go_js_wasm_exec` on `PATH` and keep
-the guest's `GOMAXPROCS` unset or at 1.
+Limit builds and tests to four cores total. Prefer `GOMAXPROCS=4` with `-p 1` (or
+`GOMAXPROCS=2` with `-p 2`) for native tests so internally parallel packages (`ekuma`,
+`internal/runtime/engine`, `internal/archtest`) can use the full four-core budget.
+For `js/wasm`, put `go_js_wasm_exec` on `PATH` and keep the guest's `GOMAXPROCS` unset
+or at 1 with `-p 4`. Run the following from the repository root on hosts that can
+execute the target binaries.
 
 ```sh
-export GOMAXPROCS=1
-go vet ./...
-go test -p 4 ./...
-GOOS=linux GOARCH=386 go vet ./...
-GOOS=linux GOARCH=386 go test -p 4 -short ./...
-GOOS=js GOARCH=wasm go vet ./...
-GOOS=js GOARCH=wasm go test -p 4 ./...
+GOMAXPROCS=4 go vet -p 1 ./...
+GOMAXPROCS=4 go test -p 1 ./...
+GOMAXPROCS=4 GOOS=linux GOARCH=386 go vet -p 1 ./...
+GOMAXPROCS=4 GOOS=linux GOARCH=386 go test -p 1 -short ./...
+GOMAXPROCS=1 GOOS=js GOARCH=wasm go vet -p 4 ./...
+GOMAXPROCS=1 GOOS=js GOARCH=wasm go test -p 4 ./...
 ```
 
 Validate bytecode and execution only in touched packages. Substitute the affected package
 in this example. Never run `-tags=ekumavalidate` across `./...`. It can take tens of minutes.
 
 ```sh
-go test -p 4 -short -tags=ekumavalidate ./internal/runtime/engine
+GOMAXPROCS=4 go test -p 1 -short -tags=ekumavalidate ./internal/runtime/engine
 ```
 
-For `execFast`, `execQuiet` or fusion changes, run `go test -p 4 ./internal/runtime/engine`
+For `execFast`, `execQuiet` or fusion changes, run `GOMAXPROCS=4 go test -p 1 ./internal/runtime/engine`
 without `-short` on amd64 or arm64. Confirm that `TestExecFastPathsCallNothing` passes for
 both cross-built binaries (`linux/amd64` and `linux/arm64`) and that `TestTierDispatchSSOT`
 matches the dispatch switches to the generated metadata.
@@ -111,8 +112,8 @@ covers V8 benchmark suite v7 and QuickJS microbench in about three minutes. Ekum
 always scores `1.00` against itself, so compare both pairs of raw Go benchmark files.
 
 ```sh
-GOMAXPROCS=2 go run ./cmd/jsbench -engine '^ekuma$' -rounds 1 -results /tmp/ekuma-before
-GOMAXPROCS=2 go run ./cmd/jsbench -engine '^ekuma$' -rounds 1 -results /tmp/ekuma-after
+GOMAXPROCS=4 go run ./cmd/jsbench -engine '^ekuma$' -rounds 1 -results /tmp/ekuma-before
+GOMAXPROCS=4 go run ./cmd/jsbench -engine '^ekuma$' -rounds 1 -results /tmp/ekuma-after
 benchstat /tmp/ekuma-before/v8.txt /tmp/ekuma-after/v8.txt
 benchstat /tmp/ekuma-before/micro.txt /tmp/ekuma-after/micro.txt
 ```
