@@ -820,10 +820,10 @@ func (x *nfcText) fill(p poll.Poller) {
 		var pace poll.Pacer
 		for x.marks.HasMarks() && b.Len() < nfcChunk {
 			pace.Step(p)
-			b.WriteRune(x.marks.Mark(p))
+			b.WriteRune(p, x.marks.Mark(p))
 		}
 		pace.Flush(p)
-		x.text = b.String()
+		x.text = b.String(p)
 	}
 }
 

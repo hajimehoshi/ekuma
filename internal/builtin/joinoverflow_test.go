@@ -18,9 +18,9 @@ func TestTypedArrayJoinOverflows(t *testing.T) {
 	sep1K := wtf8.String(strings.Repeat("x", 1024))
 	sep1M := wtf8.String(strings.Repeat("y", 1<<20))
 	var joinPairBuf wtf8.Buffer
-	joinPairBuf.WriteRune(0xDC00)
-	joinPairBuf.WriteRune(0xD800)
-	joinPairSep := joinPairBuf.String()
+	joinPairBuf.WriteRune(nil, 0xDC00)
+	joinPairBuf.WriteRune(nil, 0xD800)
+	joinPairSep := joinPairBuf.String(nil)
 
 	maxSep1M := limits.MaxStringLength / len(sep1M)
 	maxSep1K := limits.MaxStringLength / len(sep1K)
@@ -79,9 +79,9 @@ func TestTypedArrayJoinOverflows(t *testing.T) {
 func TestJoinSeparatorsOverflow(t *testing.T) {
 	sep1M := wtf8.String(strings.Repeat("y", 1<<20))
 	var joinPairBuf wtf8.Buffer
-	joinPairBuf.WriteRune(0xDC00)
-	joinPairBuf.WriteRune(0xD800)
-	joinPairSep := joinPairBuf.String()
+	joinPairBuf.WriteRune(nil, 0xDC00)
+	joinPairBuf.WriteRune(nil, 0xD800)
+	joinPairSep := joinPairBuf.String(nil)
 
 	maxSep1M := int64(limits.MaxStringLength / len(sep1M))
 	cases := []struct {

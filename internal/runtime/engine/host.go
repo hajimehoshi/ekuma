@@ -86,9 +86,9 @@ func functionDescription(cx *ExecutionContext, f *heap.Object) wtf8.String {
 			r2, s2 := wtf8.DecodeLastRune(raw[:len(raw)-s1])
 			if r2 >= 0x10000 {
 				var sb wtf8.Buffer
-				sb.WriteRune(0xDC00 + ((r2 - 0x10000) & 0x3FF))
-				sb.WriteString(raw[len(raw)-s1:])
-				suffix = sb.String()
+				sb.WriteRune(poll.Bounded, 0xDC00+((r2-0x10000)&0x3FF))
+				sb.WriteString(poll.Bounded, raw[len(raw)-s1:])
+				suffix = sb.String(poll.Bounded)
 			} else {
 				suffix = raw[len(raw)-s1-s2:]
 			}
@@ -202,11 +202,10 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 func diagnosticFunctionName(fn *heap.Function) wtf8.String {
 	const limit = 1000
 	var prefix wtf8.Buffer
-	//ekuma:bounded-loop prefix length capped by const limit = 1000 (at most 167 iterations)
 	for fn.Bound() != nil {
-		prefix.WriteString("bound ")
+		prefix.WriteString(poll.Bounded, "bound ")
 		if prefix.Len() >= limit {
-			return prefix.String()[:limit]
+			return prefix.String(poll.Bounded)[:limit]
 		}
 		fn = heap.ObjectFn(fn.Bound().Target())
 	}
@@ -216,7 +215,7 @@ func diagnosticFunctionName(fn *heap.Function) wtf8.String {
 	}
 	end := wtf8.Seek(name, wtf8.Pos{}, limit-prefix.Len())
 	sub, _ := wtf8.Slice(poll.Bounded, name, wtf8.Pos{}, end)
-	return prefix.String() + sub
+	return prefix.String(poll.Bounded) + sub
 }
 
 // NewFunction returns a function implemented by f. name is UTF-8.

@@ -25,9 +25,9 @@ func MapWellFormed(p poll.Poller, s String, f func(p poll.Poller, s string) stri
 		return String(f(p, string(s)))
 	}
 	var b Buffer
-	b.Grow(min(len(s), pollChunk))
+	b.Grow(p, min(len(s), pollChunk))
 	if i > 0 {
-		b.WriteString(String(f(p, string(s[:i]))))
+		b.WriteString(p, String(f(p, string(s[:i]))))
 	}
 	s = s[i:]
 	var runs int
@@ -37,18 +37,18 @@ func MapWellFormed(p poll.Poller, s String, f func(p poll.Poller, s string) stri
 			p.Poll()
 		}
 		r, size := DecodeRune(s)
-		b.WriteRune(r)
+		b.WriteRune(p, r)
 		s = s[size:]
 		if len(s) == 0 {
 			break
 		}
 		i = loneSurrogateIndex(p, s)
 		if i > 0 {
-			b.WriteString(String(f(p, string(s[:i]))))
+			b.WriteString(p, String(f(p, string(s[:i]))))
 		}
 		s = s[i:]
 	}
-	return b.String()
+	return b.String(p)
 }
 
 // MapWellFormedLimited is [MapWellFormed] bounded to at most limit output bytes.

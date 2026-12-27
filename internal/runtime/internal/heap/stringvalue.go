@@ -149,11 +149,6 @@ func (r *RealmPart) NewOwnedString(s wtf8.String) Value {
 	return v
 }
 
-// RealmNewBufferString returns b's text as a string value whose backing text is owned at its own length.
-func RealmNewBufferString(r *RealmPart, b *wtf8.Buffer) Value {
-	return r.NewOwnedString(b.String())
-}
-
 // NewBuilderString returns b's text as a string value.
 func (r *RealmPart) NewBuilderString(b *wtf8.Builder) Value {
 	var poller poll.Poller
@@ -293,14 +288,17 @@ func (r *RealmPart) UnitString(u uint16) Value {
 func (r *RealmPart) StringFromCodeUnits(units []uint16) Value {
 	// Every code unit takes at least one byte.
 	if len(units) > shortstrings.MaxBytes {
-		var b wtf8.Buffer
-		b.Grow(len(units))
-		for i, u := range units {
-			PollerPollAtIndex(&r.Space.Poller, int64(i))
-			b.WriteUnit(u)
+		poller := &r.Space.Poller
+		b := wtf8.LimitedBuilder{
+			Limit: math.MaxInt,
 		}
-		PollerFinishPollAt(&r.Space.Poller, int64(len(units)))
-		return RealmNewBufferString(r, &b)
+		b.Grow(poller, min(len(units), poll.Chunk))
+		for i, u := range units {
+			PollerPollAtIndex(poller, int64(i))
+			b.TryWriteUnit(poller, u)
+		}
+		PollerFinishPollAt(poller, int64(len(units)))
+		return r.NewBuilderString(&b.Builder)
 	}
 	var b shortstrings.Builder
 	for _, u := range units {
@@ -313,14 +311,17 @@ func (r *RealmPart) StringFromCodeUnits(units []uint16) Value {
 func (r *RealmPart) CodePointsToString(points []rune) Value {
 	// Every code point takes at least one byte.
 	if len(points) > shortstrings.MaxBytes {
-		var b wtf8.Buffer
-		b.Grow(len(points))
-		for i, c := range points {
-			PollerPollAtIndex(&r.Space.Poller, int64(i))
-			b.WriteRune(c)
+		poller := &r.Space.Poller
+		b := wtf8.LimitedBuilder{
+			Limit: math.MaxInt,
 		}
-		PollerFinishPollAt(&r.Space.Poller, int64(len(points)))
-		return RealmNewBufferString(r, &b)
+		b.Grow(poller, min(len(points), poll.Chunk))
+		for i, c := range points {
+			PollerPollAtIndex(poller, int64(i))
+			b.TryWriteRune(poller, c)
+		}
+		PollerFinishPollAt(poller, int64(len(points)))
+		return r.NewBuilderString(&b.Builder)
 	}
 	var b shortstrings.Builder
 	for _, c := range points {

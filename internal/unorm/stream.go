@@ -262,9 +262,9 @@ func (l *longRun) next(p poll.Poller, form Form, pace *poll.Pacer) (Span, bool) 
 		}
 		if starter >= 0 {
 			var b wtf8.Buffer
-			b.WriteRune(starter)
+			b.WriteRune(poll.Bounded, starter)
 			return Span{
-				text: b.String(),
+				text: b.String(poll.Bounded),
 			}, true
 		}
 	}

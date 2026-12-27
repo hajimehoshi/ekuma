@@ -30,9 +30,9 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 
 	t.Run("deque_string", func(t *testing.T) {
 		var buf wtf8.Buffer
-		buf.WriteRune(0xDC00)
-		buf.WriteString("aaaaaaaaa")
-		content := buf.String()
+		buf.WriteRune(nil, 0xDC00)
+		buf.WriteString(nil, "aaaaaaaaa")
+		content := buf.String(nil)
 
 		d := heap.NewPrependBuf(nil, len(content))
 		d.Prepend(nil, content)

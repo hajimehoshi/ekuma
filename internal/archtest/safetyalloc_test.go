@@ -1158,7 +1158,6 @@ func TestLimitedFormattersAndNormalizers(t *testing.T) {
 // RealmPart.NewOwnedString or RealmPart.newOwnedASCIIString directly on an exact-sized
 // backing allocation.
 var ownedStringAllowlist = map[string]string{
-	"runtime/internal/heap.RealmNewBufferString":          "wtf8.Buffer.String allocates an exact-sized copy",
 	"runtime/internal/heap.RealmPart.NewBuilderString":    "wtf8.Clone allocates an exact-sized detached copy",
 	"runtime/internal/heap.RealmPart.NewASCIIStringBytes": "string([]byte) allocates an exact-sized copy",
 	"runtime/internal/heap.RealmPart.NewStringBytes":      "string([]byte) allocates an exact-sized copy",

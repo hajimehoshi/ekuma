@@ -100,9 +100,9 @@ func runOrderedCollation(t *testing.T, path string, shifted bool, v ekuma.Unicod
 			if err != nil || cp > utf8.MaxRune {
 				t.Fatalf("%s:%d: invalid code point %q", path, line, field)
 			}
-			buf.WriteRune(rune(cp))
+			buf.WriteRune(nil, rune(cp))
 		}
-		curr := buf.String()
+		curr := buf.String(nil)
 		a, b := prev, curr
 		leftLine := prevLine
 		prev, prevLine = curr, line
@@ -189,9 +189,9 @@ func parseCollationString(s string) (wtf8.String, error) {
 				return "", fmt.Errorf("unknown escape \\%c", escape)
 			}
 		}
-		buf.WriteRune(r)
+		buf.WriteRune(nil, r)
 	}
-	return buf.String(), nil
+	return buf.String(nil), nil
 }
 
 func newCollationResults(t *testing.T, fixture string, failures map[int]string) *collationResults {

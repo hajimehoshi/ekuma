@@ -159,9 +159,9 @@ func FuzzWTF8(f *testing.F) {
 		}
 
 		var buf wtf8.Buffer
-		buf.WriteString(a)
-		buf.WriteString(b)
-		if got := buf.String(); got != joined {
+		buf.WriteString(nil, a)
+		buf.WriteString(nil, b)
+		if got := buf.String(nil); got != joined {
 			t.Errorf("Buffer concat = %x, want %x", string(got), string(joined))
 		}
 		var bld wtf8.Builder

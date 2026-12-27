@@ -1069,14 +1069,20 @@ func (p *parser) expect(c rune) {
 
 // parseGroupName parses a RegExpIdentifierName followed by '>'.
 func (p *parser) parseGroupName() wtf8.String {
-	var b wtf8.Buffer
+	b := wtf8.LimitedBuilder{
+		Limit: math.MaxInt,
+	}
 	first := true
 	for {
 		p.step(1)
 		c := p.peek()
 		if c == '>' && !first {
 			p.pos++
-			return b.String()
+			s, c := b.OwnString(p.poller)
+			if limits.ShouldDetach(len(s), c) {
+				return wtf8.Clone(p.poller, s)
+			}
+			return s
 		}
 		if c < 0 {
 			p.fail("invalid capture group name")
@@ -1099,7 +1105,7 @@ func (p *parser) parseGroupName() wtf8.String {
 		if first && !isIDStart(p.ver, c) || !first && !isIDContinue(p.ver, c) {
 			p.fail("invalid capture group name")
 		}
-		b.WriteRune(c)
+		b.TryWriteRune(p.poller, c)
 		first = false
 	}
 }

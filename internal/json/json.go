@@ -201,7 +201,7 @@ escaped:
 	b.Reset()
 	writePolled := func(chunk wtf8.String) {
 		for part := range wtf8.Chunks(poller, chunk, scanStep) {
-			b.WriteString(part)
+			b.WriteString(poller, part)
 		}
 	}
 	writePolled(s[start:i])
@@ -219,7 +219,7 @@ escaped:
 		writePolled(s[run:i])
 		if s[i] == '"' {
 			pace.Flush(poller)
-			return b.String(), i + 1, false, true
+			return b.String(poller), i + 1, false, true
 		}
 		escape := i
 		i++
@@ -230,17 +230,17 @@ escaped:
 		c := s[i]
 		switch c {
 		case '"', '\\', '/':
-			b.WriteByte(c)
+			b.AppendByte(poller, c)
 		case 'b':
-			b.WriteByte('\b')
+			b.AppendByte(poller, '\b')
 		case 'f':
-			b.WriteByte('\f')
+			b.AppendByte(poller, '\f')
 		case 'n':
-			b.WriteByte('\n')
+			b.AppendByte(poller, '\n')
 		case 'r':
-			b.WriteByte('\r')
+			b.AppendByte(poller, '\r')
 		case 't':
-			b.WriteByte('\t')
+			b.AppendByte(poller, '\t')
 		case 'u':
 			var u uint16
 			for range 4 {
@@ -256,7 +256,7 @@ escaped:
 				}
 				u = u<<4 | uint16(d)
 			}
-			b.WriteUnit(u)
+			b.WriteUnit(poller, u)
 		default:
 			pace.Flush(poller)
 			return "", i, false, false

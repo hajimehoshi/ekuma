@@ -1098,14 +1098,17 @@ type Buffer struct {
 }
 
 // Grow reserves room for n more bytes.
-func (b *Buffer) Grow(n int) {
+func (b *Buffer) Grow(poller poll.Poller, n int) {
 	if cap(b.buf)-len(b.buf) < n {
-		//ekuma:bounded-alloc Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
-		buf := make([]byte, len(b.buf), 2*cap(b.buf)+n)
-		//ekuma:bounded-bulk low-level unpolled WTF-8 buffer growth; callers enforce size limits
-		copy(buf, b.buf)
-		b.buf = buf
+		b.growSlow(poller, n)
 	}
+}
+
+//go:noinline
+func (b *Buffer) growSlow(poller poll.Poller, n int) {
+	buf := poll.MakeSliceCap[byte](poller, len(b.buf), 2*cap(b.buf)+n)
+	poll.Copy(poller, buf, b.buf)
+	b.buf = buf
 }
 
 // Len returns the number of bytes written so far.
@@ -1142,62 +1145,133 @@ func (b *Buffer) completePair(hi, lo rune) {
 		0xF0|byte(r>>18), 0x80|byte(r>>12)&0x3F, 0x80|byte(r>>6)&0x3F, 0x80|byte(r)&0x3F)
 }
 
-// WriteByte appends the ASCII character c.
-func (b *Buffer) WriteByte(c byte) error {
+// AppendByte appends the ASCII character c.
+func (b *Buffer) AppendByte(poller poll.Poller, c byte) {
+	if len(b.buf) == cap(b.buf) {
+		b.growSlow(poller, 1)
+	}
 	b.buf = append(b.buf, c)
-	return nil
 }
 
 // WriteRune appends the code point r, which may be a surrogate.
-func (b *Buffer) WriteRune(r rune) {
+func (b *Buffer) WriteRune(poller poll.Poller, r rune) {
 	if IsLowSurrogate(r) {
 		if hi, ok := b.endsWithHigh(); ok {
+			if cap(b.buf)-len(b.buf) < 1 {
+				b.growSlow(poller, 1)
+			}
 			b.completePair(hi, r)
 			return
 		}
+	}
+	if cap(b.buf)-len(b.buf) < utf8.UTFMax {
+		b.growSlow(poller, utf8.UTFMax)
 	}
 	b.buf = AppendRune(b.buf, r)
 }
 
 // WriteUnit appends the code unit u.
-func (b *Buffer) WriteUnit(u uint16) {
+func (b *Buffer) WriteUnit(poller poll.Poller, u uint16) {
 	if u < 0x80 {
+		if len(b.buf) == cap(b.buf) {
+			b.growSlow(poller, 1)
+		}
 		b.buf = append(b.buf, byte(u))
 		return
 	}
-	b.WriteRune(rune(u))
+	b.WriteRune(poller, rune(u))
 }
 
 // WriteString appends the JavaScript string s.
-func (b *Buffer) WriteString(s String) {
+func (b *Buffer) WriteString(poller poll.Poller, s String) {
 	checkCanonical(s)
 	if startsWithLow(s) {
 		if hi, ok := b.endsWithHigh(); ok {
+			if cap(b.buf)-len(b.buf) < 1 {
+				b.growSlow(poller, 1)
+			}
 			lo := decodeSurrogate(s[1], s[2])
 			b.completePair(hi, lo)
 			s = s[3:]
 		}
+	}
+	if len(s) == 0 {
+		return
+	}
+	if len(s) > poll.Chunk && poller != nil && poller != poll.Bounded {
+		for len(s) > poll.Chunk {
+			if cap(b.buf)-len(b.buf) < poll.Chunk {
+				b.growSlow(poller, poll.Chunk)
+			}
+			b.buf = append(b.buf, s[:poll.Chunk]...)
+			s = s[poll.Chunk:]
+			poller.Poll()
+		}
+	}
+	if cap(b.buf)-len(b.buf) < len(s) {
+		b.growSlow(poller, len(s))
 	}
 	b.buf = append(b.buf, s...)
 }
 
 // WriteStringBytes appends a JavaScript string encoded in WTF-8.
-func (b *Buffer) WriteStringBytes(s []byte) {
+func (b *Buffer) WriteStringBytes(poller poll.Poller, s []byte) {
 	checkCanonicalBytes(s)
 	if startsWithLow(s) {
 		if hi, ok := b.endsWithHigh(); ok {
+			if cap(b.buf)-len(b.buf) < 1 {
+				b.growSlow(poller, 1)
+			}
 			lo := decodeSurrogate(s[1], s[2])
 			b.completePair(hi, lo)
 			s = s[3:]
 		}
 	}
+	if len(s) == 0 {
+		return
+	}
+	if len(s) > poll.Chunk && poller != nil && poller != poll.Bounded {
+		for len(s) > poll.Chunk {
+			if cap(b.buf)-len(b.buf) < poll.Chunk {
+				b.growSlow(poller, poll.Chunk)
+			}
+			b.buf = append(b.buf, s[:poll.Chunk]...)
+			s = s[poll.Chunk:]
+			poller.Poll()
+		}
+	}
+	if cap(b.buf)-len(b.buf) < len(s) {
+		b.growSlow(poller, len(s))
+	}
 	b.buf = append(b.buf, s...)
 }
 
 // String returns the built string.
-func (b *Buffer) String() String {
+func (b *Buffer) String(poller poll.Poller) String {
 	checkCanonicalBytes(b.buf)
-	return String(b.buf)
+	if len(b.buf) == 0 {
+		return ""
+	}
+	if poller == nil || poller == poll.Bounded || len(b.buf) <= poll.Chunk {
+		if len(b.buf) >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(poller, int64(len(b.buf)))
+		}
+		return String(b.buf)
+	}
+	poller.Poll()
+	var sb strings.Builder
+	//ekuma:bounded-chunk copies buffer in poll.Chunk steps after polling
+	sb.Grow(len(b.buf))
+	poller.Poll()
+	for s := b.buf; len(s) > 0; {
+		end := min(len(s), poll.Chunk)
+		sb.Write(s[:end])
+		s = s[end:]
+		if len(s) > 0 {
+			poller.Poll()
+		}
+	}
+	return String(sb.String())
 }
 
 // LimitedBuffer wraps [Buffer] with a hard WTF-8 byte limit so callers cannot allocate past
@@ -1223,7 +1297,7 @@ func runeLen(r rune) int {
 }
 
 // Grow reserves room for up to n more bytes without exceeding b.Limit.
-func (b *LimitedBuffer) Grow(n int) {
+func (b *LimitedBuffer) Grow(poller poll.Poller, n int) {
 	if n <= 0 {
 		return
 	}
@@ -1239,16 +1313,14 @@ func (b *LimitedBuffer) Grow(n int) {
 		if cap(b.buf) <= (b.Limit-n)/2 {
 			newCap = 2*cap(b.buf) + n
 		}
-		//ekuma:bounded-alloc Wave 2C conflict guard (internal/wtf8/wtf8.go); migrate in Wave 2E
-		buf := make([]byte, len(b.buf), newCap)
-		//ekuma:bounded-bulk copies existing buffer capped by LimitedBuffer.Limit
-		copy(buf, b.buf)
+		buf := poll.MakeSliceCap[byte](poller, len(b.buf), newCap)
+		poll.Copy(poller, buf, b.buf)
 		b.buf = buf
 	}
 }
 
 // TryWriteString appends s to b when the resulting WTF-8 byte length does not exceed b.Limit.
-func (b *LimitedBuffer) TryWriteString(s String) bool {
+func (b *LimitedBuffer) TryWriteString(poller poll.Poller, s String) bool {
 	add := len(s)
 	if startsWithLow(s) && endsWithHigh(b.buf) {
 		add -= 2
@@ -1256,13 +1328,13 @@ func (b *LimitedBuffer) TryWriteString(s String) bool {
 	if add > b.Limit-len(b.buf) {
 		return false
 	}
-	b.WriteString(s)
+	b.WriteString(poller, s)
 	return true
 }
 
 // TryWriteStringBytes appends the WTF-8 bytes p to b when the resulting WTF-8 byte length does
 // not exceed b.Limit.
-func (b *LimitedBuffer) TryWriteStringBytes(p []byte) bool {
+func (b *LimitedBuffer) TryWriteStringBytes(poller poll.Poller, p []byte) bool {
 	add := len(p)
 	if startsWithLow(p) && endsWithHigh(b.buf) {
 		add -= 2
@@ -1270,7 +1342,7 @@ func (b *LimitedBuffer) TryWriteStringBytes(p []byte) bool {
 	if add > b.Limit-len(b.buf) {
 		return false
 	}
-	b.WriteStringBytes(p)
+	b.WriteStringBytes(poller, p)
 	return true
 }
 
@@ -1306,19 +1378,19 @@ func (b *LimitedBuffer) TryWriteRepeated(poller poll.Poller, s String, count int
 					written = 0
 				}
 				end := ChunkEnd(rest, pollChunk)
-				b.WriteString(rest[:end])
+				b.WriteString(poller, rest[:end])
 				written += end
 				rest = rest[end:]
 			}
 		}
 		return true
 	}
-	b.WriteString(s)
+	b.WriteString(poller, s)
 	n := (count - 1) * len(s)
 	if n == 0 {
 		return true
 	}
-	b.Grow(min(n, pollChunk))
+	b.Grow(poller, min(n, pollChunk))
 	start := len(b.buf)
 	b.buf = append(b.buf, s...)
 	maxChunk := max((pollChunk/len(s))*len(s), len(s))
@@ -1326,7 +1398,11 @@ func (b *LimitedBuffer) TryWriteRepeated(poller poll.Poller, s String, count int
 		if poller != nil && w >= pollChunk {
 			poller.Poll()
 		}
-		b.buf = append(b.buf, b.buf[start:start+min(w, n-w, maxChunk)]...)
+		chunk := min(w, n-w, maxChunk)
+		if cap(b.buf)-len(b.buf) < chunk {
+			b.Grow(poller, chunk)
+		}
+		b.buf = append(b.buf, b.buf[start:start+chunk]...)
 	}
 	return true
 }
@@ -1650,12 +1726,12 @@ func (b *LimitedBuilder) TryWriteUnit(poller poll.Poller, u uint16) bool {
 // FromUTF16 returns the string with the code units u.
 func FromUTF16(u []uint16) String {
 	var b Buffer
-	b.Grow(len(u))
+	b.Grow(poll.Bounded, len(u))
 	//ekuma:bounded-loop low-level UTF-16 conversion primitive; callers chunk large slices
 	for _, c := range u {
-		b.WriteUnit(c)
+		b.WriteUnit(poll.Bounded, c)
 	}
-	return b.String()
+	return b.String(poll.Bounded)
 }
 
 // AppendUTF16 appends the code units of s to u.

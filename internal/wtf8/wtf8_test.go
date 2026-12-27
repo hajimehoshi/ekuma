@@ -151,7 +151,7 @@ func TestWriteRepeated(t *testing.T) {
 		for _, s := range samples {
 			for _, count := range []int{1, 5} {
 				b := wtf8.LimitedBuffer{Limit: limits.MaxStringLength}
-				b.WriteString(wtf8.FromUTF16(a))
+				b.WriteString(nil, wtf8.FromUTF16(a))
 				if !b.TryWriteRepeated(nil, wtf8.FromUTF16(s), count) {
 					t.Fatalf("TryWriteRepeated(%x, %d) after %x returned false", s, count, a)
 				}
@@ -159,7 +159,7 @@ func TestWriteRepeated(t *testing.T) {
 				for range count {
 					want = append(want, s...)
 				}
-				if got := b.String(); got != wtf8.FromUTF16(want) {
+				if got := b.String(nil); got != wtf8.FromUTF16(want) {
 					t.Errorf("TryWriteRepeated(%x, %d) after %x = %x, want %x", s, count, a, got, wtf8.FromUTF16(want))
 				}
 			}
@@ -211,9 +211,9 @@ func TestWriteStringBytes(t *testing.T) {
 		},
 	} {
 		var b wtf8.Buffer
-		b.WriteString(tc.prefix)
-		b.WriteStringBytes([]byte("\xed\xb8\x80x"))
-		if got := b.String(); got != tc.want {
+		b.WriteString(nil, tc.prefix)
+		b.WriteStringBytes(nil, []byte("\xed\xb8\x80x"))
+		if got := b.String(nil); got != tc.want {
 			t.Errorf("WriteStringBytes after %q = %q, want %q", tc.prefix, got, tc.want)
 		}
 	}
@@ -221,8 +221,8 @@ func TestWriteStringBytes(t *testing.T) {
 
 func TestBufferRelease(t *testing.T) {
 	var b wtf8.Buffer
-	b.Grow(1024)
-	b.WriteString("short")
+	b.Grow(nil, 1024)
+	b.WriteString(nil, "short")
 	b.Reset()
 	if b.Len() != 0 || b.Cap() < 1024 {
 		t.Fatalf("unexpected pre-Release state: len=%d cap=%d", b.Len(), b.Cap())
@@ -231,8 +231,8 @@ func TestBufferRelease(t *testing.T) {
 	if b.Len() != 0 || b.Cap() != 0 {
 		t.Errorf("Release(256) retained oversized cap: len=%d cap=%d", b.Len(), b.Cap())
 	}
-	b.Grow(64)
-	b.WriteString("keep")
+	b.Grow(nil, 64)
+	b.WriteString(nil, "keep")
 	b.Release(256)
 	if b.Len() != 0 || b.Cap() < 64 {
 		t.Errorf("Release(256) dropped small buffer: len=%d cap=%d", b.Len(), b.Cap())
@@ -242,51 +242,51 @@ func TestBufferRelease(t *testing.T) {
 func TestLimitedBuffer(t *testing.T) {
 	// Multi-byte fill that exceeds byte limit even when code-unit count is small.
 	b := wtf8.LimitedBuffer{Limit: 10}
-	if !b.TryWriteString("ab") {
+	if !b.TryWriteString(nil, "ab") {
 		t.Fatal("TryWriteString failed within limit")
 	}
 	if b.TryWriteRepeated(nil, "😀", 3) {
 		t.Fatal("TryWriteRepeated succeeded past byte limit")
 	}
-	if got := b.String(); got != "ab" {
+	if got := b.String(nil); got != "ab" {
 		t.Errorf("buffer modified on rejected write: %q", got)
 	}
 	if !b.TryWriteRepeated(nil, "😀", 2) {
 		t.Fatal("TryWriteRepeated failed at exact byte limit")
 	}
-	if got := b.String(); got != "ab😀😀" {
+	if got := b.String(nil); got != "ab😀😀" {
 		t.Errorf("got %q, want %q", got, "ab😀😀")
 	}
 
 	// Surrogate pair merge across boundary reduces length by 2 bytes (3+3 -> 4).
 	b2 := wtf8.LimitedBuffer{Limit: 4}
-	if !b2.TryWriteString("\xed\xa0\xbd") {
+	if !b2.TryWriteString(nil, "\xed\xa0\xbd") {
 		t.Fatal("writing high surrogate failed")
 	}
-	if !b2.TryWriteString("\xed\xb8\x80") {
+	if !b2.TryWriteString(nil, "\xed\xb8\x80") {
 		t.Fatal("writing joining low surrogate failed at exact limit")
 	}
-	if got := b2.String(); got != "😀" {
+	if got := b2.String(nil); got != "😀" {
 		t.Errorf("got %q, want %q", got, "😀")
 	}
 
 	b3 := wtf8.LimitedBuffer{Limit: 4}
-	if !b3.TryWriteStringBytes([]byte("\xed\xa0\xbd")) {
+	if !b3.TryWriteStringBytes(nil, []byte("\xed\xa0\xbd")) {
 		t.Fatal("TryWriteStringBytes high surrogate failed")
 	}
-	if b3.TryWriteStringBytes([]byte("ab")) {
+	if b3.TryWriteStringBytes(nil, []byte("ab")) {
 		t.Fatal("TryWriteStringBytes succeeded past limit")
 	}
-	if !b3.TryWriteStringBytes([]byte("\xed\xb8\x80")) {
+	if !b3.TryWriteStringBytes(nil, []byte("\xed\xb8\x80")) {
 		t.Fatal("TryWriteStringBytes joining low surrogate failed at exact limit")
 	}
-	if got := b3.String(); got != "😀" {
+	if got := b3.String(nil); got != "😀" {
 		t.Errorf("got %q, want %q", got, "😀")
 	}
 
 	// Grow must clamp capacity to Limit and never panic or allocate past Limit.
 	b4 := wtf8.LimitedBuffer{Limit: 16}
-	b4.Grow(1 << 20)
+	b4.Grow(nil, 1<<20)
 	if b4.Cap() > b4.Limit {
 		t.Errorf("LimitedBuffer.Grow exceeded Limit: cap=%d, limit=%d", b4.Cap(), b4.Limit)
 	}
@@ -610,7 +610,7 @@ func TestLimitedBufferTryWriteRepeated(t *testing.T) {
 					continue
 				}
 				want := wtf8.String(strings.Repeat(string(fill), count))
-				if got := b.String(); got != want {
+				if got := b.String(nil); got != want {
 					t.Errorf("TryWriteRepeated(len=%d, count=%d) content mismatch (got len=%d, want len=%d)", len(fill), count, len(got), len(want))
 					break
 				}

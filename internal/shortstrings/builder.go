@@ -6,6 +6,7 @@ package shortstrings
 import (
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -33,20 +34,20 @@ func (b *Builder) materialize() {
 	}
 	b.long = true
 	data := Bytes(b.data)
-	b.text.WriteStringBytes(data[:b.n])
+	b.text.WriteStringBytes(poll.Bounded, data[:b.n])
 }
 
 // writeString appends s.
 func (b *Builder) writeString(s wtf8.String) {
 	if b.long {
-		b.text.WriteString(s)
+		b.text.WriteString(poll.Bounded, s)
 		return
 	}
 	if len(s) <= MaxBytes && b.appendPacked(Pack(s), len(s)) {
 		return
 	}
 	b.materialize()
-	b.text.WriteString(s)
+	b.text.WriteString(poll.Bounded, s)
 }
 
 // WriteRune appends r, which must be a Unicode code point or surrogate.
@@ -57,7 +58,7 @@ func (b *Builder) WriteRune(r rune) {
 		return
 	}
 	if b.long {
-		b.text.WriteRune(r)
+		b.text.WriteRune(poll.Bounded, r)
 		return
 	}
 	var buf [utf8.UTFMax]byte
@@ -78,7 +79,7 @@ func (b *Builder) Packed() (uint64, int, bool) {
 // String returns the built string.
 func (b *Builder) String() wtf8.String {
 	if b.long {
-		return b.text.String()
+		return b.text.String(poll.Bounded)
 	}
 	return String(b.data, b.n)
 }
