@@ -44,6 +44,12 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		}
 		return full
 	}
+	pickLarge := func(full, scaled int) int {
+		if shortMode || limits.SmallAddressSpace {
+			return scaled
+		}
+		return full
+	}
 	scalePolls := func(n uint64) uint64 {
 		if !shortMode || n == 0 {
 			return n
@@ -94,6 +100,30 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			{
 				name:     "large_string_literal",
 				src:      `let s = "` + strings.Repeat("a", pickSize(4<<20, 512<<10)) + `";`,
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_escaped_string_literal",
+				src:      `let s = "\n` + strings.Repeat("a", pickLarge(6<<20, 512<<10)) + `";`,
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_cr_template_literal",
+				src:      "let s = `\r" + strings.Repeat("a", pickLarge(6<<20, 512<<10)) + "`;",
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_underscore_bigint_literal",
+				src:      "let b = 0x" + strings.Repeat("0_", pickLarge(2<<20, 256<<10)) + "1n;",
+				minPolls: scalePolls(10),
+				maxGap:   defaultMaxGap,
+			},
+			{
+				name:     "large_escaped_identifier",
+				src:      `let \u0061` + strings.Repeat("a", pickLarge(6<<20, 512<<10)) + ` = 1;`,
 				minPolls: scalePolls(10),
 				maxGap:   defaultMaxGap,
 			},
@@ -431,25 +461,24 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			return JSON.stringify(v, null, "\uFFFF".repeat(10)).length;
 		})()`, 5, defaultMaxGap, false)
 
-		smallOrShort := shortMode || limits.SmallAddressSpace
-		pickLarge := func(full, scaled int) int {
-			if smallOrShort {
-				return scaled
-			}
-			return full
-		}
 		evalSetup("strings_large.js", fmt.Sprintf(`
 			const S_DECOMPOSED_BIG = "e\u0301".repeat(%d);
 			const S_COMPOSED_BIG = "é".repeat(%d);
 			const S_NFKC_BIG = "\uFDFA".repeat(%d);
 			const S_SURROGATE_BIG = "\uD800".repeat(%d);
 			const S_SLICE_BIG = "a".repeat(%d);
+			const S_JSON_ESCAPED_BIG = '"\\n' + "a".repeat(%d) + '"';
+			const S_REGEXP_GROUP_NAME_BIG = "(?<" + "a".repeat(%d) + ">x)";
+			const JSON_REPLACER_BIG = Array.from({length: %d}, (_, i) => "k" + i);
 		`,
 			pickLarge(3<<20, 512<<10),
 			pickLarge(3<<20, 512<<10),
 			pickLarge(300000, 50000),
 			pickLarge(3<<20, 512<<10),
 			pickLarge(20<<20, 6<<20),
+			pickLarge(6<<20, 1<<20),
+			pickLarge(6<<20, 1<<20),
+			pickLarge(250000, 70000),
 		))
 		runJS(t, "normalize_NFC_multi_mib", "S_DECOMPOSED_BIG.normalize('NFC').length", 10, defaultMaxGap, false)
 		runJS(t, "normalize_NFD_multi_mib", "S_COMPOSED_BIG.normalize('NFD').length", 10, defaultMaxGap, false)
@@ -459,6 +488,9 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "slice_detach_multi_mib", fmt.Sprintf("S_SLICE_BIG.slice(0, %d).length", pickLarge(4<<20, 1536<<10)), 2, defaultMaxGap, false)
 		runJS(t, "Error_toString_multi_mib", "Error.prototype.toString.call({name: S_ASCII, message: S_ASCII}).length", 10, defaultMaxGap, false)
 		runJS(t, "RegExp_toString_multi_mib", "RegExp.prototype.toString.call({source: S_ASCII, flags: S_ASCII}).length", 10, defaultMaxGap, false)
+		runJS(t, "JSON_parse_escaped_multi_mib", "JSON.parse(S_JSON_ESCAPED_BIG).length", 10, defaultMaxGap, false)
+		runJS(t, "RegExp_group_name_multi_mib", "new RegExp(S_REGEXP_GROUP_NAME_BIG).source.length", 10, defaultMaxGap, false)
+		runJS(t, "JSON_stringify_large_replacer", "JSON.stringify({a: 1}, JSON_REPLACER_BIG).length", 10, defaultMaxGap, false)
 	})
 
 	t.Run("ArraysTypedArraysBigInts", func(t *testing.T) {
@@ -472,15 +504,23 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			for (let i = 0; i < TA.length; i++) TA[i] = TA.length - i;
 			const TA_APPLY = new Uint8Array(%d);
 			TA_APPLY.fill(65);
+			const TA_NON_ASCII = new Uint16Array(%d);
+			TA_NON_ASCII.fill(0x3042);
+			const TA_CODEPOINTS = new Int32Array(%d);
+			TA_CODEPOINTS.fill(0x1F600);
 			const BIG = (1n << %dn) + 12345n;
 			const BIG_5M = (1n << %dn) + 12345n;
+			const BIG_LARGE = (1n << %dn) + 12345n;
 		`,
 			pickSize(200000, 70000),
 			pickSize(100000, 40000),
 			pickSize(400000, 140000),
 			pickSize(300000, 70000),
+			pickLarge(500000, 100000),
+			pickLarge(500000, 100000),
 			pickSize(500000, 150000),
 			pickSize(5000000, 1500000),
+			pickLarge(6000000, 1000000),
 		)
 		evalSetup("setup_coll.js", setupColl)
 
@@ -496,11 +536,16 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "apply_Math_hypot", "Math.hypot.apply(null, TA_APPLY)", 2, defaultMaxGap, false)
 		runJS(t, "apply_Math_max", "Math.max.apply(null, TA_APPLY)", 2, defaultMaxGap, false)
 		runJS(t, "apply_String_fromCharCode", "String.fromCharCode.apply(null, TA_APPLY).length", 2, defaultMaxGap, false)
+		runJS(t, "apply_String_fromCharCode_non_ascii", "String.fromCharCode.apply(null, TA_NON_ASCII).length", 10, defaultMaxGap, false)
+		runJS(t, "apply_String_fromCodePoint_non_ascii", "String.fromCodePoint.apply(null, TA_CODEPOINTS).length", 10, defaultMaxGap, false)
 		runJS(t, "BigInt_asIntN", fmt.Sprintf("BigInt.asIntN(%d, BIG_5M) > 0n", asBits), 1, tightMaxGap, false)
 		runJS(t, "BigInt_asUintN", fmt.Sprintf("BigInt.asUintN(%d, BIG_5M) > 0n", asBits), 1, tightMaxGap, false)
 		runJS(t, "BigInt_toString", "BIG.toString(10).length", 2, defaultMaxGap, false)
+		runJS(t, "BigInt_toString_radix2_large", "BIG_LARGE.toString(2).length", 10, defaultMaxGap, false)
+		runJS(t, "BigInt_toString_radix10_large", "BIG_LARGE.toString(10).length", 10, defaultMaxGap, false)
 		runJS(t, "BigInt_arith", "(BIG ** 8n) > 0n", 1, defaultMaxGap, false)
 		runJS(t, "NumberFormat_format_BigInt", "new Intl.NumberFormat('en').format(BIG).length", 2, defaultMaxGap, false)
+		runJS(t, "NumberFormat_format_BigInt_large", "new Intl.NumberFormat('en-US').format(BIG_LARGE).length", 10, defaultMaxGap, false)
 		runJS(t, "NumberFormat_formatToParts_BigInt", "new Intl.NumberFormat('en').formatToParts(BIG).length", 2, defaultMaxGap, false)
 		runJS(t, "NumberFormat_formatRange_BigInt", "new Intl.NumberFormat('en').formatRange(BIG, BIG + 1n).length", 2, defaultMaxGap, false)
 		runJS(t, "BigInt_toLocaleString_mathbold", "BIG.toLocaleString('en-u-nu-mathbold').length", 2, defaultMaxGap, false)
@@ -514,6 +559,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			}
 			const LOC_STR = "en-" + vars.join("-");
 			const LOC = new Intl.Locale(LOC_STR);
+			const LOC_UPPER_TAG = "EN-X-" + "A1234567-".repeat(%d) + "A";
 			const LOC_LIST = new Array(70000).fill("en-US");
 			const LIST_ITEMS = new Array(%d).fill("a");
 			const LIST_LARGE_STR = new Array(%d).fill("a".repeat(%d));
@@ -521,6 +567,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			const LONG_RU = "а".repeat(%d);
 			const SEG_STR = "a".repeat(%d);
 		`,
+			pickLarge(700000, 100000),
 			pickSize(100000, 70000),
 			pickSize(8, 4),
 			pickSize(1<<20, 256<<10),
@@ -546,6 +593,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "oversize_currency", "new Intl.NumberFormat('en',{currency:S_ASCII})", 0, 1<<20, true)
 		runJS(t, "greek_spans", "greekSpan.toLocaleUpperCase('el')", 10, defaultMaxGap, false)
 		runJS(t, "Locale_baseName", "LOC.baseName.length", 2, defaultMaxGap, false)
+		runJS(t, "Locale_toString_upper_tag", "new Intl.Locale(LOC_UPPER_TAG).toString().length", 10, defaultMaxGap, false)
 		runJS(t, "Locale_variants", "LOC.variants.length", 1, defaultMaxGap, false)
 		runJS(t, "Locale_getCollations", "LOC.getCollations().length", 0, tightMaxGap, false)
 		runJS(t, "Locale_getNumberingSystems", "LOC.getNumberingSystems().length", 2, tightMaxGap, false)
@@ -583,6 +631,12 @@ func TestFirstPollBudget(t *testing.T) {
 	shortRace := testing.Short() && raceEnabled
 	pickSize := func(full, scaled int) int {
 		if shortRace {
+			return scaled
+		}
+		return full
+	}
+	pickBudget := func(full, scaled int) int {
+		if testing.Short() || limits.SmallAddressSpace {
 			return scaled
 		}
 		return full
@@ -830,6 +884,58 @@ func TestFirstPollBudget(t *testing.T) {
 		{
 			setup: fmt.Sprintf(`const big = "x".repeat(%d)`, pickSize(16<<20, 2<<20)),
 			code:  `({})[big] = 1`,
+		},
+		{
+			setup: fmt.Sprintf(`const s = '"\\n' + "a".repeat(%d) + '"'`, pickBudget(8<<20, 1<<20)),
+			code:  `JSON.parse(s)`,
+		},
+		{
+			setup: fmt.Sprintf(`const pat = "(?<" + "a".repeat(%d) + ">x)"`, pickBudget(8<<20, 1<<20)),
+			code:  `new RegExp(pat)`,
+		},
+		{
+			setup: fmt.Sprintf(`const units = new Uint16Array(%d); units.fill(0x3042)`, pickBudget(1<<20, 256<<10)),
+			code:  `String.fromCharCode.apply(null, units)`,
+		},
+		{
+			setup: fmt.Sprintf(`const cps = new Int32Array(%d); cps.fill(0x1F600)`, pickBudget(1<<20, 200000)),
+			code:  `String.fromCodePoint.apply(null, cps)`,
+		},
+		{
+			setup: fmt.Sprintf(`const tag = "EN-X-" + "A1234567-".repeat(%d) + "A"`, pickBudget(700000, 100000)),
+			code:  `new Intl.Locale(tag).toString()`,
+		},
+		{
+			setup: fmt.Sprintf(`const src = 'let s = "\\n' + "a".repeat(%d) + '";'`, pickBudget(8<<20, 1<<20)),
+			code:  `eval(src)`,
+		},
+		{
+			setup: fmt.Sprintf(`const src = "let s = \x60\\r" + "a".repeat(%d) + "\x60;"`, pickBudget(8<<20, 1<<20)),
+			code:  `eval(src) /* cr template */`,
+		},
+		{
+			setup: fmt.Sprintf(`const src = "let b = 0x" + "0_".repeat(%d) + "1n;"`, pickBudget(2<<20, 256<<10)),
+			code:  `eval(src) /* underscore bigint */`,
+		},
+		{
+			setup: fmt.Sprintf(`const src = "let \\u0061" + "a".repeat(%d) + " = 1;"`, pickBudget(8<<20, 1<<20)),
+			code:  `eval(src) /* escaped ident */`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = 1n << %dn`, pickBudget(6000000, 1000000)),
+			code:  `big.toString(2)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = 1n << %dn`, pickBudget(6000000, 1000000)),
+			code:  `big.toString(10)`,
+		},
+		{
+			setup: fmt.Sprintf(`const big = 1n << %dn`, pickBudget(6000000, 1000000)),
+			code:  `new Intl.NumberFormat('en-US').format(big)`,
+		},
+		{
+			setup: fmt.Sprintf(`const rep = Array.from({length: %d}, (_, i) => "k" + i)`, pickBudget(250000, 70000)),
+			code:  `JSON.stringify({a: 1}, rep)`,
 		},
 	} {
 		t.Run(tc.code, func(t *testing.T) {
