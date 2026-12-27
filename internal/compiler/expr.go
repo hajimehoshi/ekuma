@@ -3286,12 +3286,14 @@ func (f *fn) yield(n *ast.YieldExpr, dst int32) {
 func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 	// it and it+1 hold the iterator and its next method.
 	it := f.newRegs(2)
+	srcMark := f.top
 	src := f.immediateOperand(n.Arg)
 	kind := int32(bytecode.IterSyncNext)
 	if f.f.IsAsync {
 		kind = bytecode.IterAsync
 	}
 	f.emit(bytecode.OpGetIterator, it, src, kind)
+	f.free(srcMark)
 
 	// recv holds the value that was sent in, and recv+1 whether the called method exists.
 	recv := f.newRegs(2)
@@ -3306,7 +3308,7 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 	f.emit(bytecode.OpMove, callBase+2, recv, 0)
 	if f.f.IsAsync {
 		f.emit(bytecode.OpCall, callBase, callBase, 1)
-		f.emit(bytecode.OpAwait, res, callBase, callBase)
+		f.emit(bytecode.OpAwait, res, callBase, it+2)
 	} else {
 		f.emit(bytecode.OpCall, res, callBase, 1)
 	}
@@ -3332,7 +3334,7 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 	f.patch(hasThrow)
 	emitResult := func() {
 		if f.f.IsAsync {
-			f.emit(bytecode.OpAwait, res, recv, f.top)
+			f.emit(bytecode.OpAwait, res, recv, it+2)
 		} else {
 			f.emit(bytecode.OpMove, res, recv, 0)
 		}
@@ -3347,7 +3349,7 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 	f.emit(bytecode.OpIterCall, recv, it, f.key("return"))
 	hasReturn := f.emit(bytecode.OpJumpIf, 0, recv+1, 0)
 	if f.f.IsAsync {
-		f.emit(bytecode.OpAwait, ret, ret, ret)
+		f.emit(bytecode.OpAwait, ret, ret, it)
 	}
 	f.exit(exitReturn, nil, ret)
 	f.patch(hasReturn)
@@ -3368,7 +3370,7 @@ func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
 		f.emitGetProp(recv, res, f.site("value"))
 		yielded = recv
 	}
-	ypc := f.emit(bytecode.OpYield, recv, yielded, f.top)
+	ypc := f.emit(bytecode.OpYield, recv, yielded, it+2)
 	f.f.Code[ypc].Flags |= bytecode.FlagYieldDelegate
 	f.jumpTo(resume)
 	f.patch(end)

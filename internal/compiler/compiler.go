@@ -1109,6 +1109,9 @@ func (f *fn) finish() *bytecode.Func {
 		accumSeals := f.settleAccums()
 		f.insertSeals(appendSeals, accumSeals)
 		f.pruneDeadOps()
+		if b.IsGenerator || b.IsAsync {
+			f.clearDeadAtSuspensions()
+		}
 		for pc := 0; pc+2 < len(b.Code); pc++ {
 			f.c.step()
 			if b.Code[pc].Op == bytecode.OpGetProp && bytecode.CanPromoteGetPropAdd(b.Code, pc) {

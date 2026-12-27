@@ -1113,6 +1113,7 @@ func (f *fn) forOf(s *ast.ForOfStmt, labels []string) {
 	defer f.free(mark)
 	it := f.newRegs(2)
 	{
+		srcMark := f.top
 		scoped := f.enterScope(s.Scope, false)
 		src := f.immediateOperand(s.Right)
 		kind := int32(bytecode.IterSync)
@@ -1123,6 +1124,7 @@ func (f *fn) forOf(s *ast.ForOfStmt, labels []string) {
 		if scoped {
 			f.leaveScope()
 		}
+		f.free(srcMark)
 	}
 	if s.Await {
 		f.forAwaitOf(s, labels, it)
@@ -1236,6 +1238,9 @@ func (f *fn) forAwaitOf(s *ast.ForOfStmt, labels []string, it int32) {
 	f.emit(bytecode.OpMove, call, it+1, 0)
 	f.emit(bytecode.OpMove, call+1, it, 0)
 	f.emit(bytecode.OpCall, call, call, 0)
+	if v == c.valueReg {
+		f.emit(bytecode.OpLoadUndef, c.valueReg, 0, 0)
+	}
 	f.emit(bytecode.OpAwait, call, call, call)
 	next := f.emit(bytecode.OpIterResultValue, v, call, 0)
 	f.free(call)

@@ -266,6 +266,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			} else {
 				rest = ag.active.NewArray(nil)
 			}
+			if curFr.gen != nil {
+				curFr.gen.extra = nil
+			}
 			regs[i.A] = heap.RawObjectValue(rest)
 		case bytecode.OpGetArgsLength, bytecode.OpGetArgsIndex, bytecode.OpGetArgsIndexInt:
 			receiver = regs[i.B]
