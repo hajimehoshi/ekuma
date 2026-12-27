@@ -161,14 +161,9 @@ func CalendarsOf(t Tag) []string {
 // than "standard" and "search".
 func collationsOf(poller poll.Poller, l CLDR) []string {
 	var types []string
-	var steps int
+	var pacer poll.Pacer
 	for {
-		if poller != nil {
-			steps++
-			if steps&(localePollInterval-1) == 0 {
-				poller.Poll()
-			}
-		}
+		pacer.Steps(poller, localePollWeight)
 		if v, ok := cldr.Collations.Lookup(string(l)); ok {
 			//ekuma:bounded-loop inner loop iterates over fixed CLDR collation list for a locale; outer parent-chain loop polls
 			for c := range strings.FieldsSeq(v) {
@@ -184,6 +179,7 @@ func collationsOf(poller poll.Poller, l CLDR) []string {
 		}
 		l = p
 	}
+	pacer.Flush(poller)
 	//ekuma:bounded-stdlib sorts small CLDR collation list (<= 16 items)
 	slices.Sort(types)
 	return types
@@ -215,16 +211,16 @@ func CollationsOf(poller poll.Poller, t Tag) []string {
 		base.Variants = nil
 		n := len(base.String(poller))
 		keep := 0
+		var pacer poll.Pacer
 		for i, v := range t.Variants {
-			if poller != nil && i > 0 && i&(localePollInterval-1) == 0 {
-				poller.Poll()
-			}
+			pacer.Steps(poller, localePollWeight)
 			if n+1+len(v) > maxLen {
 				break
 			}
 			n += 1 + len(v)
 			keep = i + 1
 		}
+		pacer.Flush(poller)
 		t.Variants = t.Variants[:keep]
 	}
 	return collationsOf(poller, DataLocale(t.BaseName(poller)))

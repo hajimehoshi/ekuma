@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestFromHost(t *testing.T) {
@@ -177,5 +178,53 @@ func TestBestFitLookupFallback(t *testing.T) {
 		if got != tc.want {
 			t.Errorf("%s: matched %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestMatchResidualWorkPolls(t *testing.T) {
+	requested := make([]string, 200)
+	for i := range requested {
+		requested[i] = "zz-ZZ"
+	}
+
+	cases := []struct {
+		name string
+		run  func(p poll.Poller)
+	}{
+		{
+			name: "SupportedLocales",
+			run: func(p poll.Poller) {
+				_ = locale.SupportedLocales(p, requested, false)
+			},
+		},
+		{
+			name: "Match",
+			run: func(p poll.Poller) {
+				m := locale.NewMatcher([]string{"en"})
+				_, _ = m.Match(p, requested, "en", false)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p residualPoller
+			tc.run(&p)
+			if p.polls != 0 {
+				t.Errorf("single 200-item %s polled %d times, want 0", tc.name, p.polls)
+			}
+			if p.debt == 0 {
+				t.Errorf("single 200-item %s charged no residual work", tc.name)
+			}
+			for range 16 {
+				tc.run(&p)
+				if p.polls > 0 {
+					break
+				}
+			}
+			if p.polls == 0 {
+				t.Errorf("repeated 200-item %s calls did not accumulate residual work to trigger Poll", tc.name)
+			}
+		})
 	}
 }

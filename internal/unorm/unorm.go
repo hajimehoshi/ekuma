@@ -243,14 +243,14 @@ func normalizeRunsLimited(poller poll.Poller, t *normTable, form Form, s string,
 	} else {
 		chars = poll.MakeSliceCap[normChar](poller, 0, min(len(s)+maxDecompLen, chunk))
 	}
-	var n int
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
+	const runePollWeight = poll.Interval / pollRunes
 	var minFinalBytes int64
 	var nonStarters int
 	composes := form == NFC || form == NFKC
 	for _, r := range s {
-		if n++; poller != nil && n%pollRunes == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, runePollWeight)
 		if cap(chars)-len(chars) < maxDecompLen {
 			chars = growNormChars(poller, chars, len(chars)+maxDecompLen)
 		}
@@ -280,10 +280,8 @@ func normalizeRunsLimited(poller poll.Poller, t *normTable, form Form, s string,
 		chars = composeCanonically(poller, t, chars)
 	}
 	var totalBytes int
-	for k, c := range chars {
-		if poller != nil && k%pollRunes == 0 {
-			poller.Poll()
-		}
+	for _, c := range chars {
+		pacer.Steps(poller, runePollWeight)
 		rl := utf8.RuneLen(c.r())
 		if rl > maxBytes-totalBytes {
 			return wtf8.BackedString{}, false
@@ -293,10 +291,8 @@ func normalizeRunsLimited(poller poll.Poller, t *normTable, form Form, s string,
 	poll.BeforeAllocBytes(poller, int64(totalBytes))
 	var b strings.Builder
 	b.Grow(totalBytes)
-	for k, c := range chars {
-		if poller != nil && k%pollRunes == 0 {
-			poller.Poll()
-		}
+	for _, c := range chars {
+		pacer.Steps(poller, runePollWeight)
 		b.WriteRune(c.r())
 	}
 	return wtf8.FromBuilder(poller, &b), true

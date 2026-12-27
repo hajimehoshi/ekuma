@@ -335,14 +335,14 @@ func hashBigInt(poller poll.Poller, x *big.Int) uint32 {
 	h.SetSeed(seed)
 	h.WriteByte(byte(x.Sign() + 1))
 	var buf [8]byte
-	const words = poll.Interval / (bits.UintSize / 8)
-	for i, w := range x.Bits() {
-		if i > 0 && i%words == 0 && poller != nil {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	const wordWeight = bits.UintSize / 8
+	for _, w := range x.Bits() {
+		pacer.Steps(poller, wordWeight)
 		binary.LittleEndian.PutUint64(buf[:], uint64(w))
 		h.Write(buf[:])
 	}
+	pacer.Flush(poller)
 	return uint32(h.Sum64())
 }
 

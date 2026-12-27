@@ -114,24 +114,22 @@ func (m matcher) contains(s string) bool {
 	return len(s) <= maxAvailableLen() && IsAvailable(s)
 }
 
-const localePollInterval = 1 << 10
+// localePollWeight advances a [poll.Pacer] so loops poll every 1 << 10 steps.
+const localePollWeight = poll.Interval / (1 << 10)
 
 func (m matcher) bestAvailableLocale(poller poll.Poller, s string) (string, bool) {
-	var steps int
+	var pacer poll.Pacer
 	for {
-		if poller != nil {
-			steps++
-			if steps&(localePollInterval-1) == 0 {
-				poller.Poll()
-			}
-		}
+		pacer.Steps(poller, localePollWeight)
 		if m.contains(s) {
+			pacer.Flush(poller)
 			//ekuma:bounded-stdlib truncates tag to maxAvailableLen before scanning
 			return strings.Clone(s), true
 		}
 		//ekuma:bounded-stdlib truncates tag to maxAvailableLen before scanning
 		pos := strings.LastIndexByte(s, '-')
 		if pos < 0 {
+			pacer.Flush(poller)
 			return "", false
 		}
 		if pos >= 2 && s[pos-2] == '-' {
@@ -406,10 +404,9 @@ func (m matcher) Match(poller poll.Poller, requested []string, defaultLocale str
 	var best string
 	var request Tag
 	remainingDistance := cldr.DefaultScriptDistance
-	for i, r := range requested {
-		if poller != nil && i > 0 && i&(localePollInterval-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, r := range requested {
+		pacer.Steps(poller, localePollWeight)
 		t, ok := Parse(poller, r)
 		if !ok {
 			continue
@@ -429,6 +426,7 @@ func (m matcher) Match(poller poll.Poller, requested []string, defaultLocale str
 			break
 		}
 	}
+	pacer.Flush(poller)
 	if best != "" {
 		return best, request
 	}
@@ -443,10 +441,9 @@ func (m matcher) Match(poller poll.Poller, requested []string, defaultLocale str
 // calling poller periodically over long lists or tags.
 func SupportedLocales(poller poll.Poller, requested []string, bestFit bool) []string {
 	var out []string
-	for i, r := range requested {
-		if poller != nil && i > 0 && i&(localePollInterval-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, r := range requested {
+		pacer.Steps(poller, localePollWeight)
 		t, ok := Parse(poller, r)
 		if !ok {
 			continue
@@ -455,6 +452,7 @@ func SupportedLocales(poller poll.Poller, requested []string, bestFit bool) []st
 			out = append(out, r)
 		}
 	}
+	pacer.Flush(poller)
 	return out
 }
 

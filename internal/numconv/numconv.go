@@ -843,10 +843,10 @@ func CompareBigIntString(poller poll.Poller, x *big.Int, str wtf8.String, maxBit
 	if len(d) != len(s) {
 		return x.Sign() * cmp.Compare(len(d), len(s)), true
 	}
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	for i := range len(d) {
-		if i&0xffff == 0 && poller != nil {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if c := cmp.Compare(DigitValue(d[i]), DigitValue(s[i])); c != 0 {
 			return x.Sign() * c, true
 		}

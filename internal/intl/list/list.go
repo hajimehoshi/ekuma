@@ -78,8 +78,11 @@ func NewFormatter(ver unicodeversion.Version, l locale.CLDR, typ, style string) 
 	}
 }
 
-// listPollInterval is the number of list items between interruption checks.
-const listPollInterval = 1 << 13
+// listPollWeight advances a [poll.Pacer] so loops poll every 1 << 13 items.
+const listPollWeight = poll.Interval / (1 << 13)
+
+// maxInitialPartsCap caps the initial parts slice capacity hint.
+const maxInitialPartsCap = 1 << 13
 
 var (
 	// ErrTooManyParts is returned when formatting exceeds the part limit.
@@ -176,11 +179,11 @@ func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list 
 	if len(list) > maxParts {
 		return ErrTooManyParts
 	}
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	last := len(list) - 1
 	for i := range last {
-		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		var sp splitPat
 		switch {
 		case i == 0:
@@ -207,10 +210,8 @@ func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list 
 		return err
 	}
 	if f.middleSplit.post != "" {
-		for i := range len(list) - 3 {
-			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-				poller.Poll()
-			}
+		for range len(list) - 3 {
+			pacer.Steps(poller, listPollWeight)
 			if err := writeLit(f.middleSplit.post); err != nil {
 				return err
 			}
@@ -220,6 +221,8 @@ func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list 
 }
 
 func (f *Formatter) formatNestedTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list []wtf8.String, endPat string, maxParts int) error {
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	startNP := parseNestedPattern(f.start)
 	middleNP := parseNestedPattern(f.middle)
 	endNP := parseNestedPattern(endPat)
@@ -228,10 +231,8 @@ func (f *Formatter) formatNestedTo(poller poll.Poller, dst *wtf8.LimitedBuilder,
 		if !ok {
 			return ErrTooManyParts
 		}
-		for i, pt := range parts {
-			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-				poller.Poll()
-			}
+		for _, pt := range parts {
+			pacer.Steps(poller, listPollWeight)
 			if !dst.TryWriteString(poller, pt.Value) {
 				return ErrOutputTooLong
 			}
@@ -271,9 +272,7 @@ func (f *Formatter) formatNestedTo(poller poll.Poller, dst *wtf8.LimitedBuilder,
 	}
 	depth := last
 	for i := range last {
-		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		np := patAt(i)
 		if err := writePieces(np.before, list[i]); err != nil {
 			return err
@@ -293,9 +292,7 @@ func (f *Formatter) formatNestedTo(poller poll.Poller, dst *wtf8.LimitedBuilder,
 		}
 	}
 	for i := depth - 1; i >= 0; i-- {
-		if poller != nil && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		if err := writePieces(patAt(i).after, list[i]); err != nil {
 			return err
 		}
@@ -390,11 +387,11 @@ func (f *Formatter) FormatPartsTo(poller poll.Poller, list []wtf8.String, maxPar
 	if len(list) > maxParts {
 		return ErrTooManyParts
 	}
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	last := len(list) - 1
 	for i := range last {
-		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		var sp splitPat
 		switch {
 		case i == 0:
@@ -421,10 +418,8 @@ func (f *Formatter) FormatPartsTo(poller poll.Poller, list []wtf8.String, maxPar
 		return err
 	}
 	if f.middleSplit.post != "" {
-		for i := range len(list) - 3 {
-			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-				poller.Poll()
-			}
+		for range len(list) - 3 {
+			pacer.Steps(poller, listPollWeight)
 			if err := emitLit(f.middleSplit.post); err != nil {
 				return err
 			}
@@ -434,6 +429,8 @@ func (f *Formatter) FormatPartsTo(poller poll.Poller, list []wtf8.String, maxPar
 }
 
 func (f *Formatter) formatNestedPartsTo(poller poll.Poller, list []wtf8.String, endPat string, maxParts int, emit func(index int, lit wtf8.String)) error {
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	startNP := parseNestedPattern(f.start)
 	middleNP := parseNestedPattern(f.middle)
 	endNP := parseNestedPattern(endPat)
@@ -442,10 +439,8 @@ func (f *Formatter) formatNestedPartsTo(poller poll.Poller, list []wtf8.String, 
 		if !ok {
 			return ErrTooManyParts
 		}
-		for i, pt := range parts {
-			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-				poller.Poll()
-			}
+		for _, pt := range parts {
+			pacer.Steps(poller, listPollWeight)
 			if pt.Type == "element" {
 				emit(pt.Index, "")
 			} else {
@@ -483,9 +478,7 @@ func (f *Formatter) formatNestedPartsTo(poller poll.Poller, list []wtf8.String, 
 	}
 	depth := last
 	for i := range last {
-		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		np := patAt(i)
 		if err := emitPieces(np.before, i); err != nil {
 			return err
@@ -503,9 +496,7 @@ func (f *Formatter) formatNestedPartsTo(poller poll.Poller, list []wtf8.String, 
 		emit(last, "")
 	}
 	for i := depth - 1; i >= 0; i-- {
-		if poller != nil && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		if err := emitPieces(patAt(i).after, i); err != nil {
 			return err
 		}
@@ -522,8 +513,8 @@ func appendPart(poller poll.Poller, parts []part, pt part) []part {
 
 func initialPartsCap(n int) int {
 	// Most patterns emit an element and a separator per item.
-	if n > listPollInterval {
-		return 2 * listPollInterval
+	if n > maxInitialPartsCap {
+		return 2 * maxInitialPartsCap
 	}
 	return 2*n - 1
 }
@@ -605,11 +596,11 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 	}
 	capHint := min(initialPartsCap(len(list)), maxParts)
 	parts := poll.MakeSliceCap[part](poller, 0, capHint)
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	last := len(list) - 1
 	for i := range last {
-		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		var sp splitPat
 		switch {
 		case i == 0:
@@ -640,10 +631,8 @@ func (f *Formatter) FormatLimited(poller poll.Poller, list []wtf8.String, maxPar
 		return nil, false
 	}
 	if f.middleSplit.post != "" {
-		for i := range len(list) - 3 {
-			if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-				poller.Poll()
-			}
+		for range len(list) - 3 {
+			pacer.Steps(poller, listPollWeight)
 			parts = appendLiteral(poller, parts, f.middleSplit.post)
 			if len(parts) > maxParts {
 				return nil, false
@@ -752,6 +741,8 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 	if maxParts < 0 {
 		return nil, false
 	}
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	startNP := parseNestedPattern(f.start)
 	middleNP := parseNestedPattern(f.middle)
 	endNP := parseNestedPattern(endPat)
@@ -776,9 +767,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 			return nil, false
 		}
 		for i := len(list) - 2; i >= 0; i-- {
-			if poller != nil && i&(listPollInterval-1) == 0 {
-				poller.Poll()
-			}
+			pacer.Steps(poller, listPollWeight)
 			parts = deconstruct(pattern(i), []part{
 				{
 					Type:  "element",
@@ -806,9 +795,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 	parts := poll.MakeSliceCap[part](poller, 0, capHint)
 	depth := last
 	for i := range last {
-		if poller != nil && i > 0 && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		np := patAt(i)
 		parts = appendNestedPieces(poller, parts, np.before, list[i], i)
 		if len(parts) > maxParts {
@@ -830,9 +817,7 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 		}
 	}
 	for i := depth - 1; i >= 0; i-- {
-		if poller != nil && i&(listPollInterval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, listPollWeight)
 		parts = appendNestedPieces(poller, parts, patAt(i).after, list[i], i)
 		if len(parts) > maxParts {
 			return nil, false

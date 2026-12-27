@@ -635,3 +635,45 @@ func TestEarlyPrimaryDifference(t *testing.T) {
 		}
 	}
 }
+
+type residualPoller struct {
+	debt  int
+	polls int
+}
+
+func (p *residualPoller) Poll() {
+	p.polls++
+}
+
+func (p *residualPoller) ChargeAlloc(n int) {
+	p.debt += n
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestCompareASCIIResidualWorkPolls(t *testing.T) {
+	c := collate.New("en", "standard", collate.Options{
+		Strength: 3,
+	})
+	a := wtf8.String(strings.Repeat("a", 4096))
+	b := wtf8.String(strings.Repeat("a", 4095) + "b")
+
+	var p residualPoller
+	if got := c.Compare(&p, a, b); got >= 0 {
+		t.Errorf("Compare(a, b) = %d, want < 0", got)
+	}
+	if p.polls == 0 && p.debt == 0 {
+		t.Error("single 4096-byte ASCII Compare charged no residual work")
+	}
+	for range 16 {
+		if p.polls > 0 {
+			break
+		}
+		_ = c.Compare(&p, a, b)
+	}
+	if p.polls == 0 {
+		t.Error("repeated 4096-byte ASCII Compare calls did not accumulate residual work to trigger Poll")
+	}
+}

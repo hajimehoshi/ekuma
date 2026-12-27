@@ -52,11 +52,11 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	} else {
 		p.SetScript(script)
 	}
+	var pacer poll.Pacer
+	const linkPollWeight = poll.Interval / 1024
 	consts := p.Consts()
 	for i, c := range f.Consts {
-		if poller != nil && i&1023 == 1023 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, linkPollWeight)
 		switch c.Kind {
 		case bytecode.ConstUndefined:
 			consts[i] = heap.Undefined
@@ -78,16 +78,13 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	}
 	keys := p.Keys()
 	for i, k := range f.Keys {
-		if poller != nil && i&1023 == 1023 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, linkPollWeight)
 		keys[i] = heap.RealmInternString(cx.realmPart, poller, k)
 	}
 	protos := p.Protos()
 	for i, q := range f.Protos {
 		protos[i] = cx.linkFunc(poller, q, script, consume)
 	}
-	var pacer poll.Pacer
 	regExps := p.RegExps()
 	for i, r := range f.RegExps {
 		pacer.Step(poller)
@@ -95,9 +92,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	}
 	templates := p.Templates()
 	for i, t := range f.Templates {
-		if poller != nil && i&1023 == 1023 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, linkPollWeight)
 		//ekuma:bounded-alloc template literal cooked/raw slices bounded by parser AST
 		cooked := make([]heap.Value, len(t.Cooked))
 		//ekuma:bounded-alloc template literal cooked/raw slices bounded by parser AST
@@ -117,9 +112,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	if len(f.ObjectLits) > 0 {
 		shapes := p.ObjectLitShapes()
 		for i, litKeys := range f.ObjectLits {
-			if poller != nil && i&1023 == 1023 {
-				poller.Poll()
-			}
+			pacer.Steps(poller, linkPollWeight)
 			s := heap.RealmObjectShape(cx.realmPart)
 			for _, k := range litKeys {
 				pacer.Step(poller)

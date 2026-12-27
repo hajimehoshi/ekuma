@@ -1094,9 +1094,7 @@ func (c *Collator) emit(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce {
 func appendNFD(poller poll.Poller, ver unicodeversion.Version, buf *buffer, s string, p *poll.Pacer) {
 	ascii := true
 	for i := 0; i < len(s); i++ {
-		if i&(pollSteps-1) == 0 && i > 0 {
-			p.Steps(poller, poll.Interval)
-		}
+		p.Steps(poller, pollWeight)
 		if s[i] >= utf8.RuneSelf {
 			ascii = false
 			break

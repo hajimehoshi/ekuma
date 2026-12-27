@@ -18,6 +18,9 @@ import (
 
 const maxPooledBuffer = 8 << 20
 
+// arrayPollWeight advances a [poll.Pacer] so array loops poll every 1 << 10 elements.
+const arrayPollWeight = poll.Interval / (1 << 10)
+
 // Large outputs can be reused across realms without keeping them alive with an idle realm.
 var outputBuffers sync.Pool
 
@@ -637,6 +640,8 @@ func (w *writer) appendObjectKey(k rtvalue.PropKey, depth int, first bool) {
 // JavaScript call. A large output continues through the bounded writer.
 func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 	buf := w.buf
+	cx := w.cx
+	var pacer poll.Pacer
 	var i int64
 	for ; i < n && cap(buf) < limits.MaxStringLength/2; i++ {
 		e, ok := rtvalue.Element(o, i)
@@ -649,11 +654,9 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 			w.grow(32)
 			buf = w.buf
 		}
+		poll.Steps(&pacer, cx, arrayPollWeight)
 		if i > 0 {
 			buf = append(buf, ',')
-			if i&0x3ff == 0 {
-				w.cx.Poll()
-			}
 		}
 		switch {
 		case e.IsNumber():
@@ -709,6 +712,7 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 		}
 	}
 	w.buf = buf
+	poll.Flush(&pacer, cx)
 	return i
 }
 
@@ -750,12 +754,12 @@ func (w *writer) serializeArray(o *rtvalue.Object) {
 		}
 		start = w.appendPrimitives(o, n)
 	}
+	var pacer poll.Pacer
+	defer poll.Flush(&pacer, cx)
 	for i := start; i < n; i++ {
+		poll.Steps(&pacer, cx, arrayPollWeight)
 		if i > 0 {
 			w.token(",")
-			if i&0x3ff == 0 {
-				cx.Poll()
-			}
 		}
 		if w.gap != "" {
 			w.newline(depth)

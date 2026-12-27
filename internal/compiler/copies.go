@@ -176,13 +176,14 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 	code := f.f.Code
 	poller := f.c.poll
 	first := -1
+	var pacer poll.Pacer
+	const pollWeight = poll.Interval / 1024
 	for pc := range code {
-		if pc&1023 == 1023 && poller != nil {
-			poller.Poll()
-		}
+		pacer.Steps(poller, pollWeight)
 		op := code[pc].Op
 		if op == bytecode.OpWith || op == bytecode.OpResolveName {
 			// A dynamic scope can reach the variables by name.
+			pacer.Flush(poller)
 			return
 		}
 		if op == bytecode.OpClosure {
@@ -190,6 +191,7 @@ func (f *fn) promoteCands(cands []copyCandidate) {
 			break
 		}
 	}
+	pacer.Flush(poller)
 	if first < 0 {
 		return
 	}
@@ -394,9 +396,7 @@ func (s *copyScratch) settle(poller poll.Poller, code []bytecode.Instr, handlers
 		// The instructions that do not need the rest of the loop take the inner loop, which
 		// calls nothing.
 		for ; pc >= first; pc-- {
-			if pc&1023 == 0 && poller != nil {
-				poller.Poll()
-			}
+			pacer.Steps(poller, poll.Interval/1024)
 			in := &code[pc]
 			k := opScans[in.Op]
 			if k&scanEnd != 0 {
@@ -562,12 +562,8 @@ func (s *copyScratch) search(poller poll.Poller, code []bytecode.Instr, handlers
 	}
 	push(site)
 	clobberHigh := s.top + 1
-	var steps int
 	for n > 0 && len(stack) > 0 {
-		steps++
-		if steps&1023 == 0 && poller != nil {
-			poller.Poll()
-		}
+		pacer.Steps(poller, poll.Interval/1024)
 		pc := int(stack[len(stack)-1])
 		stack = stack[:len(stack)-1]
 		in := &code[pc]

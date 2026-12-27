@@ -442,6 +442,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 		return nclear
 	}
 	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	var captured uint64
 	for _, p := range f.Protos {
 		pacer.Step(poller)
@@ -452,12 +453,10 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 			}
 		}
 	}
-	pacer.Flush(poller)
+	const trimPollWeight = poll.Interval / 1024
 	pcs := poll.MakeSliceCap[int](poller, 0, len(code))
 	for pc := 0; pc < len(code); pc = NextPC(code, pc) {
-		if poller != nil && len(pcs)&1023 == 1023 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, trimPollWeight)
 		switch code[pc].Op {
 		case OpEvalScope, OpEvalEnv, OpWith, OpArguments, OpCallEval, OpCallEvalSpread,
 			OpTailCallEval, OpTailCallEvalSpread, OpYield, OpAwait:
@@ -487,9 +486,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 		leaveNext = poll.MakeSlice[int32](poller, len(f.Handlers))
 		hMask = poll.MakeSlice[uint64](poller, len(f.Handlers))
 		for i, h := range f.Handlers {
-			if poller != nil && i&1023 == 1023 {
-				poller.Poll()
-			}
+			pacer.Steps(poller, trimPollWeight)
 			start := max(int(h.Start), 0)
 			end := min(int(h.End), len(code))
 			if start >= end || h.Target < 0 || int(h.Target) >= len(code) {
@@ -506,7 +503,6 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	}
 	const maxTrimClearIters = 16
 	live := poll.MakeSlice[uint64](poller, len(code))
-	var steps int
 	converged := false
 	for range maxTrimClearIters {
 		changed := false
@@ -514,13 +510,7 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 		var bitCount [64]int32
 		evPC := len(code) - 1
 		for _, pc := range slices.Backward(pcs) {
-
-			if poller != nil {
-				steps++
-				if steps&1023 == 0 {
-					poller.Poll()
-				}
-			}
+			pacer.Steps(poller, trimPollWeight)
 			if hasHandlers {
 				//ekuma:bounded-loop compiler basic-block clear trimming bounded by basic block length
 				for ; evPC >= pc; evPC-- {

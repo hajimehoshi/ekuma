@@ -282,3 +282,80 @@ func BenchmarkListFormat(b *testing.B) {
 		}
 	})
 }
+
+type residualPoller struct {
+	debt  int
+	polls int
+}
+
+func (p *residualPoller) Poll() {
+	p.polls++
+}
+
+func (p *residualPoller) ChargeAlloc(n int) {
+	p.debt += n
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestFormatResidualWorkPolls(t *testing.T) {
+	fm := list.NewFormatter(unicodeversion.Default(), "en", "conjunction", "long")
+	items := make([]wtf8.String, 500)
+	for i := range items {
+		items[i] = "a"
+	}
+
+	cases := []struct {
+		name string
+		run  func(p poll.Poller)
+	}{
+		{
+			name: "Format",
+			run: func(p poll.Poller) {
+				_ = fm.Format(p, items)
+			},
+		},
+		{
+			name: "FormatTo",
+			run: func(p poll.Poller) {
+				var dst wtf8.LimitedBuilder
+				dst.Limit = 1 << 20
+				if err := fm.FormatTo(p, &dst, items, 2000); err != nil {
+					t.Errorf("FormatTo: %v", err)
+				}
+			},
+		},
+		{
+			name: "FormatPartsTo",
+			run: func(p poll.Poller) {
+				if err := fm.FormatPartsTo(p, items, 2000, func(int, wtf8.String) {}); err != nil {
+					t.Errorf("FormatPartsTo: %v", err)
+				}
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p residualPoller
+			tc.run(&p)
+			if p.polls != 0 {
+				t.Errorf("single 500-item %s polled %d times, want 0", tc.name, p.polls)
+			}
+			if p.debt == 0 {
+				t.Errorf("single 500-item %s charged no residual work", tc.name)
+			}
+			for range 32 {
+				tc.run(&p)
+				if p.polls > 0 {
+					break
+				}
+			}
+			if p.polls == 0 {
+				t.Errorf("repeated 500-item %s calls did not accumulate residual work to trigger Poll", tc.name)
+			}
+		})
+	}
+}

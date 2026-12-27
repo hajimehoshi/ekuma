@@ -80,8 +80,7 @@ type Parser struct {
 	// recs runs parallel to vals when the parse records are wanted.
 	recs []*record
 
-	buf   wtf8.Buffer
-	ticks int
+	buf wtf8.Buffer
 }
 
 // Parse parses the JSON text src into a value of cx. It throws a SyntaxError when src is not a JSON text.
@@ -221,6 +220,9 @@ func appendMember[T any](cx *engine.ExecutionContext, s []T, v T) []T {
 func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 	cx := p.cx
 	src := p.src
+	var pacer poll.Pacer
+	defer pacer.Flush(cx)
+	const parsePollWeight = poll.Interval / (1 << 10)
 	var v value.Value
 	var rec *record
 	for {
@@ -255,10 +257,7 @@ func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 				base:    len(p.vals),
 				keyBase: len(p.keys),
 			})
-			p.ticks++
-			if p.ticks&0x3ff == 0 {
-				cx.Poll()
-			}
+			pacer.Steps(cx, parsePollWeight)
 			if !array {
 				p.skipSpace()
 				p.parseKey()
@@ -305,10 +304,7 @@ func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 				return v, rec
 			}
 			p.vals = appendMember(cx, p.vals, v)
-			p.ticks++
-			if p.ticks&0x3ff == 0 {
-				cx.Poll()
-			}
+			pacer.Steps(cx, parsePollWeight)
 			if withRecords {
 				p.recs = appendMember(cx, p.recs, rec)
 				rec = nil

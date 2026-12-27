@@ -6,6 +6,7 @@ package compiler
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 const (
@@ -102,6 +103,7 @@ func ExclusiveReadsForTest(code []bytecode.Instr, regs []int32, bigint bool) (re
 type cancelPoller struct {
 	limit int
 	calls int
+	debt  int
 }
 
 var errCancelForTest = new(struct{})
@@ -110,6 +112,14 @@ func (p *cancelPoller) Poll() {
 	p.calls++
 	if p.calls >= p.limit {
 		panic(errCancelForTest)
+	}
+}
+
+func (p *cancelPoller) ChargeAlloc(n int) {
+	p.debt += n
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
 	}
 }
 

@@ -813,12 +813,11 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 	s := &f.c.scratch.copies
 	s.innerHandlers, s.innerFinals, s.handlerNext = buildHandlerCovers(f.c, s.innerHandlers, s.innerFinals, s.handlerNext, handlers, len(code))
 	poller := f.c.poll
-	var steps int
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
+	const pollWeight = poll.Interval / 1024
 	for len(stack) > 0 {
-		steps++
-		if steps&1023 == 0 && poller != nil {
-			poller.Poll()
-		}
+		pacer.Steps(poller, pollWeight)
 		pc := int(stack[len(stack)-1])
 		stack = stack[:len(stack)-1]
 		inst := code[pc]
