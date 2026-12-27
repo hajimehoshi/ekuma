@@ -1097,3 +1097,63 @@ func TestStringifyArrayLengthLimit(t *testing.T) {
 		t.Errorf("surrogate-join over limit: element gets = %d, want 0", n)
 	}
 }
+
+func TestParseSubChunkWhitespacePolls(t *testing.T) {
+	sentinel := errors.New("interrupted")
+
+	t.Run("SingleParseManySubChunkGaps", func(t *testing.T) {
+		// Each whitespace gap is half of scanStep (64 KiB) and there are far fewer than 1024
+		// elements, so polling must be driven by cumulative scanned bytes.
+		gap := strings.Repeat(" ", poll.Interval/2)
+		text := wtf8.String("[" + strings.Repeat("0,"+gap, 8) + "0]")
+		cx, host := engine.NewExecutionContext(nil)
+		host.Interrupt(sentinel)
+		var p json.Parser
+		interrupted := false
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if sig, ok := r.(*value.InterruptSignal); ok && sig.Cause == sentinel {
+						interrupted = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			p.Parse(cx, text)
+		}()
+		if !interrupted {
+			t.Errorf("Parser.Parse with cumulative sub-chunk whitespace gaps did not poll")
+		}
+	})
+
+	t.Run("RepeatedSubChunkWhitespaceFlushesWork", func(t *testing.T) {
+		// Each parse scans a quarter of poll.Interval; flushing residual scanned bytes on exit
+		// must trigger an interrupt within a few parses.
+		text := wtf8.String(strings.Repeat(" ", poll.Interval/4) + "0")
+		cx, host := engine.NewExecutionContext(nil)
+		host.Interrupt(sentinel)
+		var p json.Parser
+		interrupted := false
+		for range 8 {
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if sig, ok := r.(*value.InterruptSignal); ok && sig.Cause == sentinel {
+							interrupted = true
+							return
+						}
+						panic(r)
+					}
+				}()
+				p.Parse(cx, text)
+			}()
+			if interrupted {
+				break
+			}
+		}
+		if !interrupted {
+			t.Errorf("repeated sub-chunk whitespace parses did not flush cumulative work")
+		}
+	})
+}

@@ -22,23 +22,6 @@ func isSpace(c byte) bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r'
 }
 
-// skipSpace returns the index of the first byte at or after i that is not whitespace.
-// poller is as for [scanNumber].
-func skipSpace(poller poll.Poller, s wtf8.String, i int) int {
-	for {
-		end := i + min(scanStep, len(s)-i)
-		for i < end && isSpace(s[i]) {
-			i++
-		}
-		if i < end || i == len(s) {
-			return i
-		}
-		if poller != nil {
-			poller.Poll()
-		}
-	}
-}
-
 // scanLiteral scans the literal word, such as true, at i.
 func scanLiteral(s wtf8.String, i int, word wtf8.String) (int, bool) {
 	if strings.HasPrefix(string(s[i:]), string(word)) {

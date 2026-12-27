@@ -68,10 +68,11 @@ type frame struct {
 // Parser parses JSON text into JavaScript values. The zero value is ready to use.
 // A Parser keeps scratch storage between calls but no references to values.
 type Parser struct {
-	cx     *engine.ExecutionContext
-	src    wtf8.String
-	srcVal value.Value
-	pos    int
+	cx          *engine.ExecutionContext
+	src         wtf8.String
+	srcVal      value.Value
+	pos         int
+	lastPollPos int
 
 	frames []frame
 	vals   []value.Value
@@ -105,10 +106,12 @@ func (p *Parser) parse(cx *engine.ExecutionContext, src wtf8.String, srcVal valu
 	p.src = src
 	p.srcVal = srcVal
 	p.pos = 0
+	p.lastPollPos = 0
 	defer p.release()
 	v, rec := p.parseText(withRecords)
-	if p.pos >= poll.WorkThreshold && p.pos < value.PollChunk {
-		poll.Work(cx, p.pos)
+	if rem := p.pos - p.lastPollPos; rem >= poll.WorkThreshold {
+		p.lastPollPos = p.pos
+		poll.Work(cx, rem)
 	}
 	return v, rec
 }
@@ -154,8 +157,9 @@ func releaseScratch[S ~[]E, E any](s S, maxCap int) S {
 
 func (p *Parser) fail() {
 	cx := p.cx
-	if p.pos >= poll.WorkThreshold && p.pos < value.PollChunk {
-		poll.Work(cx, p.pos)
+	if rem := p.pos - p.lastPollPos; rem >= poll.WorkThreshold {
+		p.lastPollPos = p.pos
+		poll.Work(cx, rem)
 	}
 	if p.pos >= len(p.src) {
 		cx.ThrowSyntaxError("unexpected end of JSON input")
@@ -169,14 +173,38 @@ func (p *Parser) fail() {
 }
 
 func (p *Parser) skipSpace() {
-	p.pos = skipSpace(p.cx, p.src, p.pos)
+	s := p.src
+	i := p.pos
+	for {
+		if i-p.lastPollPos >= scanStep {
+			p.pos = i
+			p.lastPollPos = i
+			p.cx.Poll()
+		}
+		end := i + min(scanStep-(i-p.lastPollPos), len(s)-i)
+		//ekuma:bounded-chunk scans at most scanStep bytes between cumulative polls, with remainder flushed on exit
+		for i < end && isSpace(s[i]) {
+			i++
+		}
+		if i < end || i == len(s) {
+			p.pos = i
+			return
+		}
+		p.pos = i
+		p.lastPollPos = i
+		p.cx.Poll()
+	}
 }
 
 // parseString parses a string, whose opening quote is at the current position, and returns its
 // contents and whether they are a sub-slice of the source text.
 func (p *Parser) parseString() (wtf8.String, bool) {
+	start := p.pos
 	str, end, sliced, ok := scanString(p.cx, p.src, p.pos, &p.buf)
 	p.pos = end
+	if end-start >= scanStep {
+		p.lastPollPos = end
+	}
 	if !ok {
 		p.fail()
 	}
@@ -282,6 +310,9 @@ func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 		default:
 			n, end, ok := scanNumber(cx, src, p.pos)
 			p.pos = end
+			if end-start >= scanStep {
+				p.lastPollPos = end
+			}
 			if !ok {
 				p.fail()
 			}
