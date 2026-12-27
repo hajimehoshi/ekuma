@@ -375,6 +375,16 @@ func (root *Module) retireFailedCycle(cx *ExecutionContext) {
 	}
 }
 
+func appendModuleSlice[T any](cx *ExecutionContext, s []T, v T) []T {
+	if len(s) == cap(s) {
+		room := max(8, cap(s)+cap(s)/2)
+		grown := poll.MakeSliceCap[T](cx, len(s), room)
+		Copy(cx, grown, s)
+		s = grown
+	}
+	return append(s, v)
+}
+
 // innerModuleEvaluation implements InnerModuleEvaluation for the module root.
 // ok is false when the evaluation throws, and the result is the exception then.
 func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module) (heap.Value, bool) {
@@ -408,10 +418,11 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			dfsAncestorIndex: dfsIndex,
 		}
 		dfsIndex++
-		*stack = append(*stack, m)
-		frames = append(frames, moduleEvaluationFrame{
+		deps := m.evaluationList(cx, cache)
+		*stack = appendModuleSlice(cx, *stack, m)
+		frames = appendModuleSlice(cx, frames, moduleEvaluationFrame{
 			m:    m,
-			deps: m.evaluationList(cx, cache),
+			deps: deps,
 		})
 		return heap.Undefined, true, true
 	}
@@ -490,7 +501,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 						s.setStatus(moduleEvaluatingAsync)
 					})
 					if s != m {
-						m.scc.cycleAsync = append(m.scc.cycleAsync, s)
+						m.scc.cycleAsync = appendModuleSlice(cx, m.scc.cycleAsync, s)
 						s.scc = nil
 					}
 				}
@@ -661,11 +672,13 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 		}
 	}
 
-	state := map[*Module]uint8{m: stateVisiting}
-	frames := []frame{{
+	state := poll.MakeMap[*Module, uint8](cx, 1)
+	state[m] = stateVisiting
+	frames := poll.MakeSliceCap[frame](cx, 0, 1)
+	frames = append(frames, frame{
 		m:       m,
 		noCache: m.status != moduleLinked,
-	}}
+	})
 	for len(frames) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -705,8 +718,12 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 				top.noCache = true
 				continue
 			}
+			poll.BeforeAllocFor[struct {
+				key   *Module
+				value uint8
+			}](cx, 1)
 			state[dep] = stateVisiting
-			frames = append(frames, frame{
+			frames = appendModuleSlice(cx, frames, frame{
 				m:       dep,
 				noCache: dep.status != moduleLinked,
 			})
@@ -735,8 +752,9 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 // readyForSyncExecution implements ReadyForSyncExecution as amended by
 // https://github.com/tc39/proposal-defer-import-eval/pull/97.
 func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
-	seen := map[*Module]bool{}
-	work := []*modulegraph.Node[*Module]{&m.node}
+	seen := poll.MakeMap[*Module, bool](cx, 1)
+	work := poll.MakeSliceCap[*modulegraph.Node[*Module]](cx, 0, 1)
+	work = append(work, &m.node)
 	var pacer poll.Pacer
 	for len(work) > 0 {
 		cx.PollStep()
@@ -746,6 +764,10 @@ func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
 		if seen[mod] || !mod.isCyclic() {
 			continue
 		}
+		poll.BeforeAllocFor[struct {
+			key   *Module
+			value bool
+		}](cx, 1)
 		seen[mod] = true
 		if mod.isSCCEvaluated() {
 			continue
@@ -758,7 +780,7 @@ func (m *Module) readyForSyncExecution(cx *ExecutionContext) bool {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
 			if mod.node.Code().Requests[i].Phase != bytecode.PhaseSource {
-				work = append(work, dep)
+				work = appendModuleSlice(cx, work, dep)
 			}
 		}
 	}
@@ -817,12 +839,11 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 	// so unexecuted synchronous modules in execList still propagate rejections
 	// into failed-SCC members if they throw.
 	retireFailedParents := func(root *Module, rootParents *asyncParentList) {
-		retireWork := []parentWork{
-			{
-				m:       root,
-				parents: rootParents,
-			},
-		}
+		retireWork := poll.MakeSliceCap[parentWork](cx, 0, 1)
+		retireWork = append(retireWork, parentWork{
+			m:       root,
+			parents: rootParents,
+		})
 		for len(retireWork) > 0 {
 			cx.PollStep()
 			pacer.Steps(cx, modulePollStep)
@@ -839,7 +860,7 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				}
 				pParents := p.markEvaluated()
 				if !pParents.empty() {
-					retireWork = append(retireWork, parentWork{
+					retireWork = appendModuleSlice(cx, retireWork, parentWork{
 						m:       p,
 						parents: &pParents,
 					})
@@ -851,14 +872,13 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 
 	// GatherAvailableAncestors. Keep each ancestor's parents until its
 	// execution succeeds so rejection still reaches them if it throws.
-	work := []parentWork{
-		{
-			m:       m,
-			parents: &parents,
-		},
-	}
+	work := poll.MakeSliceCap[parentWork](cx, 0, 1)
+	work = append(work, parentWork{
+		m:       m,
+		parents: &parents,
+	})
 	var execList []*Module
-	inList := map[*Module]bool{}
+	inList := poll.MakeMap[*Module, bool](cx, 1)
 	for len(work) > 0 {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -877,10 +897,14 @@ func (cx *ExecutionContext) asyncModuleExecutionFulfilled(m *Module) {
 				continue
 			}
 			p.async.deps = nil
-			execList = append(execList, p)
+			execList = appendModuleSlice(cx, execList, p)
+			poll.BeforeAllocFor[struct {
+				key   *Module
+				value bool
+			}](cx, 1)
 			inList[p] = true
 			if !p.node.Code().HasTLA {
-				work = append(work, parentWork{
+				work = appendModuleSlice(cx, work, parentWork{
 					m:       p,
 					parents: &p.async.parents,
 				})
@@ -944,7 +968,7 @@ func (cx *ExecutionContext) asyncModuleExecutionRejected(m *Module, e heap.Value
 			m.ref.realm.context.RejectCapability(c, e)
 		}
 		if !parents.empty() {
-			frames = append(frames, parents)
+			frames = appendModuleSlice(cx, frames, parents)
 		}
 	}
 	reject(m)
