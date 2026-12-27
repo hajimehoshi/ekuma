@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -3004,4 +3005,49 @@ func TestParsePollAllocCharger(t *testing.T) {
 			t.Errorf("nested parse polls = %d, want >= 2", innerPolls)
 		}
 	})
+}
+
+func TestPollWatchdogAwaitJobsNoBusySpin(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	var clockCalls int64
+	ekuma.SetUnobservedClock(&vm, func() time.Time {
+		clockCalls++
+		return time.Now()
+	})
+
+	script, err := vm.ParseScript(ctx, "wait.js", `
+		const sab = new SharedArrayBuffer(4);
+		const ia = new Int32Array(sab);
+		const r = Atomics.waitAsync(ia, 0, 0, 20);
+		if (!r.async) throw new Error("expected async wait");
+		globalThis.done = false;
+		r.value.then(v => { globalThis.done = (v === "timed-out"); });
+	`)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	if _, err := script.Evaluate(ctx); err != nil {
+		t.Fatalf("Evaluate: %v", err)
+	}
+
+	clockCalls = 0
+	var awaitErr error
+	polls, _ := ekuma.MeasureVMPoll(&vm, 1000, func() {
+		_, awaitErr = vm.AwaitJobs(ctx)
+	})
+	if awaitErr != nil {
+		t.Fatalf("AwaitJobs with poll watchdog limit: %v (polls=%d)", awaitErr, polls)
+	}
+	if clockCalls > 100 {
+		t.Errorf("clockCalls during 20ms AwaitJobs under poll watchdog = %d, want <= 100 (busy-spin regression)", clockCalls)
+	}
+	done, err := vm.Global().Get(ctx, "done")
+	if err != nil {
+		t.Fatalf("Get(done): %v", err)
+	}
+	if !done.Bool() {
+		t.Error("waitAsync promise did not resolve to timed-out")
+	}
 }

@@ -379,3 +379,58 @@ func TestPruneOrphanWaitersPollInterrupt(t *testing.T) {
 		runtime.KeepAlive(liveBuf)
 	}
 }
+
+func TestExpireWaitersPollsAndReusesTimedOutString(t *testing.T) {
+	cx := newTestContext(t)
+	now := time.Unix(1_700_000_000, 0)
+	cx.SetClock(func() time.Time { return now })
+
+	block := heap.NewSharedDataBlock(nil, 4, -1)
+	b := cx.NewSharedArrayBufferObject(nil, block)
+	ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
+
+	const total = 1024
+	var resolved []*heap.Object
+	record := cx.NewFunction("record", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		if len(args) > 0 && args[0].IsString() {
+			resolved = append(resolved, heap.ValueRawObject(args[0]))
+		}
+		return heap.Undefined
+	})
+
+	thenKey := cx.Key(heap.KeyThen)
+	for range total {
+		p, ok := cx.Wait(ta, 0, 0, 10, true)
+		if !ok {
+			t.Fatal("waitAsync did not register a waiter")
+		}
+		thenFn := cx.GetV(p, thenKey)
+		cx.CallValue(thenFn, p, record)
+	}
+
+	// Advance clock past the deadline so expireWaiters enqueues all resolve jobs.
+	now = now.Add(time.Second)
+	poller := engine.PollerOf(cx)
+	heap.PollerStartPollWatchdog(poller, 0, nil)
+	ran, err := cx.RunJobs()
+	polls, _ := heap.PollerStopPollWatchdog(poller)
+	if err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	if !ran {
+		t.Error("RunJobs reported ran = false, want true")
+	}
+	if polls == 0 {
+		t.Error("polls = 0 during expireWaiters + RunJobs, want > 0")
+	}
+	if len(resolved) != total {
+		t.Fatalf("resolved count = %d, want %d", len(resolved), total)
+	}
+	first := resolved[0]
+	for i, o := range resolved[1:] {
+		if o != first {
+			t.Errorf("resolved[%d] = %p, want shared interned string %p", i+1, o, first)
+			break
+		}
+	}
+}

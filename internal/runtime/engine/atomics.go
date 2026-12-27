@@ -18,7 +18,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 	"github.com/hajimehoshi/ekuma/internal/waiterlist"
-	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // This file holds the Atomics operations on shared data blocks and the waiters of Atomics.wait
@@ -373,7 +372,7 @@ func (cx *ExecutionContext) suspend(blk *heap.SharedDataBlock, w *waiter, waitDu
 		expired = timer.C
 	}
 	wake := cx.mailbox.wakeChan()
-	if heap.PollerPendingInterruptCause(&cx.space.Poller) != nil {
+	if heap.PollerInterrupted(&cx.space.Poller) {
 		cx.Poll()
 	}
 	if cx.Unusable() {
@@ -400,7 +399,7 @@ func (cx *ExecutionContext) suspend(blk *heap.SharedDataBlock, w *waiter, waitDu
 			return cx.NewString("ok")
 		case <-wake:
 			// The posted waiters wait for the end of the wait.
-			if heap.PollerPendingInterruptCause(&cx.space.Poller) != nil || cx.Unusable() {
+			if heap.PollerInterrupted(&cx.space.Poller) || cx.Unusable() {
 				cx.Poll()
 			}
 		}
@@ -472,18 +471,18 @@ func (ag *agent) post(w *waiter) bool {
 
 // resolveWaiter implements EnqueueResolveInAgentJob for the asynchronous waiter w of ag, which is
 // no longer in its list.
-func (ag *agent) resolveWaiter(w *waiter, result wtf8.String) {
+func (ag *agent) resolveWaiter(w *waiter, result heap.Value) {
 	ag.resolveWaiterWith(ag, w, result)
 }
 
-func (ag *agent) resolveWaiterWith(poller poll.Poller, w *waiter, result wtf8.String) {
+func (ag *agent) resolveWaiterWith(poller poll.Poller, w *waiter, result heap.Value) {
 	// Settling a waiter is an agent task. Its promise reactions use their own
 	// realms' microtask queues. Enqueue without polling so w is removed from
 	// asyncWaiters before any interruption can unwind.
 	ag.jobs.enqueue(poll.Bounded, job{
 		kind:     jobResolve,
 		promise:  w.Data.promise,
-		argument: w.Data.promiseContext.NewString(result),
+		argument: result,
 		env: jobEnvelope{
 			context: w.Data.promiseContext,
 		},
@@ -503,6 +502,7 @@ func (ag *agent) receiveNotifications() {
 
 func (ag *agent) receiveNotificationsWith(poller poll.Poller) {
 	var pacer poll.Pacer
+	okResult := heap.RealmShortString(nil, "ok")
 	for {
 		if ag.pendingNotifications == nil {
 			if ag.mailbox.isEmpty() {
@@ -520,7 +520,7 @@ func (ag *agent) receiveNotificationsWith(poller poll.Poller) {
 		w := ag.pendingNotifications
 		ag.pendingNotifications = w.Data.mailboxNext
 		w.Data.mailboxNext = nil
-		ag.resolveWaiterWith(poller, w, "ok")
+		ag.resolveWaiterWith(poller, w, okResult)
 	}
 }
 
@@ -639,7 +639,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 
 		now := ag.Now()
 		ag.ResumeInterruption()
-		if heap.PollerPendingInterruptCause(&ag.space.Poller) != nil {
+		if heap.PollerInterrupted(&ag.space.Poller) {
 			return false, false
 		}
 		ready = ag.asyncWorkReadiness()
@@ -662,7 +662,7 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 
 		now := ag.Now()
 		ag.ResumeInterruption()
-		if heap.PollerPendingInterruptCause(&ag.space.Poller) != nil {
+		if heap.PollerInterrupted(&ag.space.Poller) {
 			return false, false
 		}
 		ready := ag.asyncWorkReadiness()
@@ -700,8 +700,18 @@ func (cx *ExecutionContext) expireWaiters() {
 		return
 	}
 	now := cx.Now()
+	if !cx.asyncWaiters.hasExpired(now) {
+		return
+	}
+	timedOut := heap.ObjectValue(cx.Intern("timed-out"))
 	for {
+		if !cx.asyncWaiters.hasExpired(now) {
+			pacer.Flush(cx)
+			cx.asyncWaiters.shrinkTimed(cx)
+			return
+		}
 		pacer.Step(cx)
+		cx.jobs.beforeEnqueue(cx)
 		w, ok := cx.asyncWaiters.popExpired(now)
 		if !ok {
 			pacer.Flush(cx)
@@ -710,7 +720,7 @@ func (cx *ExecutionContext) expireWaiters() {
 		}
 		// A waiter that another agent notified first is in the mailbox.
 		if unlist(w) {
-			cx.resolveWaiter(w, "timed-out")
+			cx.resolveWaiter(w, timedOut)
 		} else {
 			cx.asyncWaiters.shrinkTimed(cx)
 		}
@@ -1036,10 +1046,15 @@ func (s *asyncWaiters) earliestDeadline() (time.Time, bool) {
 	return s.timed[0].Data.deadline, true
 }
 
+// hasExpired reports whether the earliest timed waiter has reached now.
+func (s *asyncWaiters) hasExpired(now time.Time) bool {
+	return len(s.timed) != 0 && !s.timed[0].Data.deadline.After(now)
+}
+
 // popExpired returns the waiter with the earliest deadline, if that is not after now. It removes
 // the deadline but not the waiter.
 func (s *asyncWaiters) popExpired(now time.Time) (*waiter, bool) {
-	if len(s.timed) == 0 || s.timed[0].Data.deadline.After(now) {
+	if !s.hasExpired(now) {
 		return nil, false
 	}
 	return containerheap.Pop(&s.timed).(*waiter), true
