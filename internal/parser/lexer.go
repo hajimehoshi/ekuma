@@ -226,8 +226,51 @@ func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 	return 0, false
 }
 
+func (p *parser) growBuf(buf []byte, need int) []byte {
+	if cap(buf)-len(buf) >= need {
+		return buf
+	}
+	return p.growBufSlow(buf, need)
+}
+
+//go:noinline
+func (p *parser) growBufSlow(buf []byte, need int) []byte {
+	newCap := max(2*cap(buf), len(buf)+need)
+	out := poll.MakeSliceCap[byte](p.opts.Poll, len(buf), newCap)
+	poll.Copy(p.opts.Poll, out, buf)
+	return out
+}
+
+func (p *parser) cloneBytes(buf []byte) string {
+	if len(buf) == 0 {
+		return ""
+	}
+	poller := p.opts.Poll
+	if poller == nil || len(buf) <= poll.Chunk {
+		if len(buf) >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(poller, int64(len(buf)))
+		}
+		return string(buf)
+	}
+	poller.Poll()
+	var sb strings.Builder
+	//ekuma:bounded-chunk copies decoded literal buffer in poll.Chunk steps after polling
+	sb.Grow(len(buf))
+	poller.Poll()
+	for s := buf; len(s) > 0; {
+		end := min(len(s), poll.Chunk)
+		sb.Write(s[:end])
+		s = s[end:]
+		if len(s) > 0 {
+			poller.Poll()
+		}
+	}
+	return sb.String()
+}
+
 func (p *parser) appendString(buf []byte, s string) []byte {
 	if p.opts.Poll == nil || len(s) <= pollBytes {
+		buf = p.growBuf(buf, len(s))
 		return append(buf, s...)
 	}
 	for i := 0; i < len(s); {
@@ -235,6 +278,7 @@ func (p *parser) appendString(buf []byte, s string) []byte {
 			p.poll()
 		}
 		end := i + min(pollBytes, len(s)-i)
+		buf = p.growBuf(buf, end-i)
 		buf = append(buf, s[i:end]...)
 		i = end
 	}
@@ -246,31 +290,28 @@ func (p *parser) stripUnderscores(s string) string {
 		//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
 		return strings.ReplaceAll(s, "_", "")
 	}
-	var b strings.Builder
-	b.Grow(pollBytes)
+	var b poll.StringBuilder
+	b.Grow(p.opts.Poll, pollBytes)
 	start := 0
 	var lastPoll int
 	for i := 0; i < len(s); i++ {
 		if i-lastPoll >= pollBytes {
 			p.poll()
 			if i > start {
-				//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
-				b.WriteString(s[start:i])
+				b.WriteString(p.opts.Poll, s[start:i])
 				start = i
 			}
 			lastPoll = i
 		}
 		if s[i] == '_' {
 			if i > start {
-				//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
-				b.WriteString(s[start:i])
+				b.WriteString(p.opts.Poll, s[start:i])
 			}
 			start = i + 1
 		}
 	}
 	if start < len(s) {
-		//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
-		b.WriteString(s[start:])
+		b.WriteString(p.opts.Poll, s[start:])
 	}
 	return b.String()
 }
@@ -636,7 +677,7 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 		return src[start:pos], false
 	}
 
-	var buf []byte
+	var b poll.StringBuilder
 	for pos < len(src) {
 		if pos-lastPoll >= pollBytes {
 			p.poll()
@@ -646,8 +687,8 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 		if c < utf8.RuneSelf {
 			if charClass[c]&charIDPart != 0 {
 				if esc {
-					buf = append(buf, c)
-					if len(buf) > maxTokenBytes {
+					b.AppendByte(p.opts.Poll, c)
+					if b.Len() > maxTokenBytes {
 						p.fail(start, "identifier is too long")
 					}
 				} else if pos+1-start > maxTokenBytes {
@@ -661,11 +702,8 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			}
 			if !esc {
 				esc = true
-				if pos-start <= pollBytes {
-					buf = append(poll.MakeSliceCap[byte](p.opts.Poll, 0, pos-start+16), src[start:pos]...)
-				} else {
-					buf = p.appendString(nil, src[start:pos])
-				}
+				b.Grow(p.opts.Poll, min(pos-start+16, pollBytes))
+				b.WriteString(p.opts.Poll, src[start:pos])
 			}
 			escStart := pos
 			if pos+1 >= len(src) || src[pos+1] != 'u' {
@@ -676,11 +714,11 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			if !ok {
 				p.fail(escStart, "invalid Unicode escape in identifier")
 			}
-			if len(buf) == 0 && !isIDStartRune(p.ver, r) || len(buf) > 0 && !isIDPartRune(p.ver, r) {
+			if b.Len() == 0 && !isIDStartRune(p.ver, r) || b.Len() > 0 && !isIDPartRune(p.ver, r) {
 				p.fail(escStart, "invalid Unicode escape in identifier")
 			}
-			buf = utf8.AppendRune(buf, r)
-			if len(buf) > maxTokenBytes {
+			b.WriteRune(p.opts.Poll, r)
+			if b.Len() > maxTokenBytes {
 				p.fail(start, "identifier is too long")
 			}
 			pos = p.pos
@@ -695,8 +733,8 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			break
 		}
 		if esc {
-			buf = append(buf, src[pos:pos+size]...)
-			if len(buf) > maxTokenBytes {
+			b.WriteString(p.opts.Poll, src[pos:pos+size])
+			if b.Len() > maxTokenBytes {
 				p.fail(start, "identifier is too long")
 			}
 		} else if pos+size-start > maxTokenBytes {
@@ -706,10 +744,7 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 	}
 	p.pos = pos
 	if esc {
-		if len(buf) > pollBytes {
-			p.poll()
-		}
-		return string(buf), true
+		return b.String(), true
 	}
 	return src[start:pos], false
 }
@@ -1028,16 +1063,14 @@ func (p *parser) scanString(start int, quote byte) {
 			if len(buf) > maxTokenBytes {
 				p.fail(start, "string literal is too long")
 			}
-			if len(buf) > pollBytes {
-				p.poll()
-			}
-			t.str = string(buf)
+			t.str = p.cloneBytes(buf)
 			p.stringBuf = buf[:0]
 			p.pos = pos + 1
 			t.end = int32(p.pos)
 			return
 		case '\\':
 			p.pos = pos + 1
+			buf = p.growBuf(buf, utf8.UTFMax)
 			var st escStatus
 			buf, st = p.scanEscape(buf, false)
 			if st == escOctal {
@@ -1047,6 +1080,7 @@ func (p *parser) scanString(start int, quote byte) {
 		case '\n', '\r':
 			p.fail(start, "unterminated string literal")
 		case 0xed:
+			buf = p.growBuf(buf, utf8.UTFMax)
 			buf, pos = appendSourceByte(buf, src, pos)
 		default:
 			limit := lastPoll + min(pollBytes, len(src)-lastPoll)
@@ -1055,6 +1089,7 @@ func (p *parser) scanString(start int, quote byte) {
 			for end < limit && charClass[src[end]]&charStringStop == 0 && src[end] != 0xed {
 				end++
 			}
+			buf = p.growBuf(buf, end-pos)
 			buf = append(buf, src[pos:end]...)
 			pos = end
 		}
@@ -1217,6 +1252,7 @@ func (p *parser) scanTemplate(tokStart int) {
 				}
 			} else {
 				if t.cooked {
+					buf = p.growBuf(buf, utf8.UTFMax)
 					buf, pos = appendSourceByte(buf, src, pos)
 					if len(buf) > maxTokenBytes+2 {
 						p.fail(tokStart, "template literal is too long")
@@ -1238,6 +1274,7 @@ func (p *parser) scanTemplate(tokStart int) {
 		if c == '\r' {
 			hasCR = true
 			if t.cooked {
+				buf = p.growBuf(buf, 1)
 				buf = append(buf, '\n')
 				if len(buf) > maxTokenBytes+2 {
 					p.fail(tokStart, "template literal is too long")
@@ -1258,6 +1295,7 @@ func (p *parser) scanTemplate(tokStart int) {
 		}
 		var st escStatus
 		if t.cooked {
+			buf = p.growBuf(buf, utf8.UTFMax)
 			buf, st = p.scanEscape(buf, true)
 			if st != escOK {
 				t.cooked = false
@@ -1284,10 +1322,7 @@ func (p *parser) scanTemplate(tokStart int) {
 		if len(buf) > maxTokenBytes {
 			p.fail(tokStart, "template literal is too long")
 		}
-		if len(buf) > pollBytes {
-			p.poll()
-		}
-		t.str = string(buf)
+		t.str = p.cloneBytes(buf)
 	default:
 		t.str = ""
 	}
@@ -1296,16 +1331,15 @@ func (p *parser) scanTemplate(tokStart int) {
 }
 
 func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
-	var b strings.Builder
-	b.Grow(min(len(s), pollBytes))
+	var b poll.StringBuilder
+	b.Grow(p.opts.Poll, min(len(s), pollBytes))
 	start := 0
 	var lastPoll int
 	for i := 0; i < len(s); i++ {
 		if i-lastPoll >= pollBytes {
 			p.poll()
 			if i > start {
-				//ekuma:bounded-stdlib pre-allocates builder bounded by template literal length inside polled loop
-				b.WriteString(s[start:i])
+				b.WriteString(p.opts.Poll, s[start:i])
 				start = i
 			}
 			if b.Len() > maxTokenBytes {
@@ -1315,10 +1349,9 @@ func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
 		}
 		if s[i] == '\r' {
 			if i > start {
-				//ekuma:bounded-stdlib pre-allocates builder bounded by template literal length inside polled loop
-				b.WriteString(s[start:i])
+				b.WriteString(p.opts.Poll, s[start:i])
 			}
-			b.WriteByte('\n')
+			b.AppendByte(p.opts.Poll, '\n')
 			if b.Len() > maxTokenBytes {
 				p.fail(tokStart, "template literal is too long")
 			}
@@ -1329,8 +1362,7 @@ func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
 		}
 	}
 	if start < len(s) {
-		//ekuma:bounded-stdlib pre-allocates builder bounded by template literal length inside polled loop
-		b.WriteString(s[start:])
+		b.WriteString(p.opts.Poll, s[start:])
 	}
 	if b.Len() > maxTokenBytes {
 		p.fail(tokStart, "template literal is too long")

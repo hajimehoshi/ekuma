@@ -152,12 +152,11 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 		}
 		return string(buf)
 	}
-	var b strings.Builder
-	poller.Poll()
-	b.Grow(len(s))
+	var b poll.StringBuilder
+	b.Grow(poller, min(len(s), pollStep))
 	for i := 0; i < firstUpper; {
 		end := i + min(pollStep, firstUpper-i)
-		b.WriteString(s[i:end])
+		b.WriteString(poller, s[i:end])
 		p.Steps(poller, (end-i)*pollWeight)
 		i = end
 	}
@@ -174,7 +173,7 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 				}
 				tmp[j] = c
 			}
-			b.Write(tmp[:n])
+			b.Write(poller, tmp[:n])
 			pos += n
 		}
 		p.Steps(poller, (end-i)*pollWeight)
@@ -479,13 +478,10 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 
 // String returns id as a language tag, calling poller periodically for long variant lists.
 func (id LanguageID) String(poller poll.Poller) string {
-	var b strings.Builder
+	var b poll.StringBuilder
 	var p poll.Pacer
 	n := id.stringLen(poller, &p)
-	if n > poll.Chunk && poller != nil {
-		poller.Poll()
-	}
-	b.Grow(n)
+	b.Grow(poller, min(n, pollStep))
 	id.write(poller, &b, &p)
 	p.Flush(poller)
 	return b.String()
@@ -508,22 +504,22 @@ func (id LanguageID) stringLen(poller poll.Poller, p *poll.Pacer) int {
 	return n
 }
 
-func (id LanguageID) write(poller poll.Poller, b *strings.Builder, p *poll.Pacer) {
-	b.WriteString(id.Language)
+func (id LanguageID) write(poller poll.Poller, b *poll.StringBuilder, p *poll.Pacer) {
+	b.WriteString(poller, id.Language)
 	if id.Script != "" {
-		b.WriteByte('-')
-		b.WriteString(id.Script)
+		b.AppendByte(poller, '-')
+		b.WriteString(poller, id.Script)
 	}
 	if id.Region != "" {
-		b.WriteByte('-')
-		b.WriteString(id.Region)
+		b.AppendByte(poller, '-')
+		b.WriteString(poller, id.Region)
 	}
 	for _, v := range id.Variants {
 		if p != nil {
 			p.Steps(poller, pollWeight)
 		}
-		b.WriteByte('-')
-		b.WriteString(v)
+		b.AppendByte(poller, '-')
+		b.WriteString(poller, v)
 	}
 }
 
@@ -583,12 +579,9 @@ func (t Tag) stringLen(poller poll.Poller, p *poll.Pacer) int {
 // singletons, calling poller periodically for large tags.
 func (t Tag) String(poller poll.Poller) string {
 	var p poll.Pacer
-	var b strings.Builder
+	var b poll.StringBuilder
 	n := t.stringLen(poller, &p)
-	if n > poll.Chunk && poller != nil {
-		poller.Poll()
-	}
-	b.Grow(n)
+	b.Grow(poller, min(n, pollStep))
 	t.LanguageID.write(poller, &b, &p)
 	exts := slices.Clone(t.Others)
 	if t.HasTransformed {
@@ -600,7 +593,7 @@ func (t Tag) String(poller poll.Poller) string {
 	slices.Sort(exts)
 	for _, e := range exts {
 		p.Steps(poller, pollWeight)
-		b.WriteByte('-')
+		b.AppendByte(poller, '-')
 		switch e {
 		case "t":
 			t.writeTransformed(poller, &b, &p)
@@ -611,41 +604,39 @@ func (t Tag) String(poller poll.Poller) string {
 		}
 	}
 	if t.PrivateUse != "" {
-		b.WriteByte('-')
+		b.AppendByte(poller, '-')
 		writeExtension(poller, &b, t.PrivateUse)
 	}
 	p.Flush(poller)
 	return b.String()
 }
 
-func writeExtension(poller poll.Poller, b *strings.Builder, s string) {
-	for start, end := range poll.Ranges(poller, len(s), poll.Chunk) {
-		b.WriteString(s[start:end])
-	}
+func writeExtension(poller poll.Poller, b *poll.StringBuilder, s string) {
+	b.WriteString(poller, s)
 }
 
-func (t Tag) writeUnicode(poller poll.Poller, b *strings.Builder, p *poll.Pacer) {
-	b.WriteByte('u')
+func (t Tag) writeUnicode(poller poll.Poller, b *poll.StringBuilder, p *poll.Pacer) {
+	b.AppendByte(poller, 'u')
 	for _, a := range t.Attributes {
 		p.Steps(poller, pollWeight)
-		b.WriteByte('-')
-		b.WriteString(a)
+		b.AppendByte(poller, '-')
+		b.WriteString(poller, a)
 	}
 	for _, k := range t.Keywords {
 		p.Steps(poller, pollWeight)
-		b.WriteByte('-')
-		b.WriteString(k.Key)
+		b.AppendByte(poller, '-')
+		b.WriteString(poller, k.Key)
 		if k.Value != "" {
-			b.WriteByte('-')
+			b.AppendByte(poller, '-')
 			writeExtension(poller, b, k.Value)
 		}
 	}
 }
 
-func (t Tag) writeTransformed(poller poll.Poller, b *strings.Builder, p *poll.Pacer) {
-	b.WriteByte('t')
+func (t Tag) writeTransformed(poller poll.Poller, b *poll.StringBuilder, p *poll.Pacer) {
+	b.AppendByte(poller, 't')
 	if t.TLang.Language != "" {
-		b.WriteByte('-')
+		b.AppendByte(poller, '-')
 		id := t.TLang
 		id.Language = lower(poller, id.Language, p)
 		id.Script = lower(poller, id.Script, p)
@@ -655,15 +646,15 @@ func (t Tag) writeTransformed(poller poll.Poller, b *strings.Builder, p *poll.Pa
 		id.write(poller, b, p)
 		for _, v := range variants {
 			p.Steps(poller, pollWeight)
-			b.WriteByte('-')
-			b.WriteString(lower(poller, v, p))
+			b.AppendByte(poller, '-')
+			b.WriteString(poller, lower(poller, v, p))
 		}
 	}
 	for _, k := range t.TFields {
 		p.Steps(poller, pollWeight)
-		b.WriteByte('-')
-		b.WriteString(k.Key)
-		b.WriteByte('-')
+		b.AppendByte(poller, '-')
+		b.WriteString(poller, k.Key)
+		b.AppendByte(poller, '-')
 		writeExtension(poller, b, k.Value)
 	}
 }
