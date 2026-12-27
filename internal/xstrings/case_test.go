@@ -88,3 +88,64 @@ func TestCaseVersionDifferences(t *testing.T) {
 		t.Errorf("ToLowerCase(18.0.0, %+q) = %+q, want %+q", finalSigmaInput, got, "a\u05c8ς")
 	}
 }
+
+type workRecordingPoller struct {
+	polls   int
+	charged int
+}
+
+func (p *workRecordingPoller) Poll() {
+	p.polls++
+}
+
+func (p *workRecordingPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+}
+
+func TestCasedLetterResidualWork(t *testing.T) {
+	const (
+		steps = 4000
+		calls = 32
+	)
+	marks := strings.Repeat("\u0301", steps)
+	ver := unicodeversion.Default()
+
+	for _, tc := range []struct {
+		name string
+		call func(p poll.Poller) bool
+		want bool
+	}{
+		{
+			name: "EndsWithCasedLetter early return",
+			call: func(p poll.Poller) bool { return xstrings.EndsWithCasedLetter(p, ver, "A"+marks) },
+			want: true,
+		},
+		{
+			name: "EndsWithCasedLetter fallthrough",
+			call: func(p poll.Poller) bool { return xstrings.EndsWithCasedLetter(p, ver, marks) },
+			want: false,
+		},
+		{
+			name: "StartsWithCasedLetter early return",
+			call: func(p poll.Poller) bool { return xstrings.StartsWithCasedLetter(p, ver, marks+"A") },
+			want: true,
+		},
+		{
+			name: "StartsWithCasedLetter fallthrough",
+			call: func(p poll.Poller) bool { return xstrings.StartsWithCasedLetter(p, ver, marks) },
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p workRecordingPoller
+			for range calls {
+				if got := tc.call(&p); got != tc.want {
+					t.Errorf("got %v, want %v", got, tc.want)
+				}
+			}
+			if p.charged < calls*steps {
+				t.Errorf("charged = %d, want >= %d (poll.Interval=%d)", p.charged, calls*steps, poll.Interval)
+			}
+		})
+	}
+}

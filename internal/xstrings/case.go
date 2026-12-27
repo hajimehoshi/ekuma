@@ -323,18 +323,18 @@ func EndsWithCasedLetter(poller poll.Poller, ver unicodeversion.Version, s strin
 
 func endsWithCasedLetter(poller poll.Poller, tables *caseVersionTables, s string) bool {
 	// A character that is both cased and case-ignorable counts as case-ignorable.
-	var n int
+	var pacer poll.Pacer
 	for len(s) > 0 {
-		if n++; n%pollRunes == 0 && poller != nil {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		r, size := utf8.DecodeLastRuneInString(s)
 		s = s[:len(s)-size]
 		if inCaseProperty(r, tables.caseIgnorable) {
 			continue
 		}
+		pacer.Flush(poller)
 		return inCaseProperty(r, tables.cased)
 	}
+	pacer.Flush(poller)
 	return false
 }
 
@@ -345,16 +345,16 @@ func StartsWithCasedLetter(poller poll.Poller, ver unicodeversion.Version, s str
 }
 
 func startsWithCasedLetter(poller poll.Poller, tables *caseVersionTables, s string) bool {
-	var n int
+	var pacer poll.Pacer
 	for _, r := range s {
-		if n++; n%pollRunes == 0 && poller != nil {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if inCaseProperty(r, tables.caseIgnorable) {
 			continue
 		}
+		pacer.Flush(poller)
 		return inCaseProperty(r, tables.cased)
 	}
+	pacer.Flush(poller)
 	return false
 }
 

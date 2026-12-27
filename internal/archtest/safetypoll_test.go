@@ -7040,7 +7040,6 @@ var manualModuloPollAllowlist = map[string]string{
 	"intl/plural.orCondition.matches":                     "legacy bitmask poll counter; migrate to poll.Pacer",
 	"intl/plural.relation.matches":                        "legacy bitmask poll counter; migrate to poll.Pacer",
 	"intl/segment.contextualWordStatus":                   "legacy modulo poll counter; migrate to poll.Pacer",
-	"parser.parser.scanUnicodeEscape":                     "legacy modulo poll counter; migrate to poll.Pacer",
 	"regexp.Matcher.backref":                              "hot matcher loop; migrate to poll.Pacer or caller work accounting",
 	"regexp.Matcher.hasPrefix":                            "chunk remainder calculation for scanChunk",
 	"regexp.Matcher.markIteration":                        "hot matcher loop; migrate to poll.Pacer or caller work accounting",
@@ -7069,14 +7068,6 @@ var manualModuloPollAllowlist = map[string]string{
 	"runtime/internal/heap.writeInts":                     "legacy modulo poll counter; migrate to poll.Pacer",
 	"runtime/internal/heap.writeNums":                     "legacy modulo poll counter; migrate to poll.Pacer",
 	"runtime/internal/heap.writePacked":                   "legacy modulo poll counter; migrate to poll.Pacer",
-	"unorm.composeCanonically":                            "legacy modulo poll counter; migrate to poll.Pacer",
-	"unorm.cut":                                           "legacy modulo poll counter; migrate to poll.Pacer",
-	"unorm.isCanonicallyOrdered":                          "legacy modulo poll counter; migrate to poll.Pacer",
-	"unorm.reverse":                                       "legacy modulo poll counter; migrate to poll.Pacer",
-	"wtf8.MapWellFormed":                                  "legacy bitmask poll counter; migrate to poll.Pacer",
-	"wtf8.MapWellFormedLimited":                           "legacy bitmask poll counter; migrate to poll.Pacer",
-	"xstrings.endsWithCasedLetter":                        "legacy modulo poll counter; migrate to poll.Pacer",
-	"xstrings.startsWithCasedLetter":                      "legacy modulo poll counter; migrate to poll.Pacer",
 }
 
 type manualModuloPollViolation struct {

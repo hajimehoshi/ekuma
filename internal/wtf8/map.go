@@ -30,12 +30,9 @@ func MapWellFormed(p poll.Poller, s String, f func(p poll.Poller, s string) stri
 		b.WriteString(p, String(f(p, string(s[:i]))))
 	}
 	s = s[i:]
-	var runs int
+	var pacer poll.Pacer
 	for len(s) > 0 {
-		runs++
-		if p != nil && runs&(pollHits-1) == 0 {
-			p.Poll()
-		}
+		pacer.Step(p)
 		r, size := DecodeRune(s)
 		b.WriteRune(p, r)
 		s = s[size:]
@@ -48,6 +45,7 @@ func MapWellFormed(p poll.Poller, s String, f func(p poll.Poller, s string) stri
 		}
 		s = s[i:]
 	}
+	pacer.Flush(p)
 	return b.String(p)
 }
 
@@ -79,14 +77,12 @@ func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poll
 		}
 	}
 	s = s[i:]
-	var runs int
+	var pacer poll.Pacer
 	for len(s) > 0 {
-		runs++
-		if p != nil && runs&(pollHits-1) == 0 {
-			p.Poll()
-		}
+		pacer.Step(p)
 		r, size := DecodeRune(s)
 		if !b.TryWriteRune(p, r) {
+			pacer.Flush(p)
 			return BackedString{}, false
 		}
 		s = s[size:]
@@ -97,15 +93,18 @@ func MapWellFormedLimited(p poll.Poller, s String, limit int, f func(p poll.Poll
 		if i > 0 {
 			rem := limit - b.Len()
 			if rem <= 0 {
+				pacer.Flush(p)
 				return BackedString{}, false
 			}
 			out, ok := f(p, string(s[:i]), rem)
 			if !ok || !b.TryWriteString(p, String(out.Str)) {
+				pacer.Flush(p)
 				return BackedString{}, false
 			}
 		}
 		s = s[i:]
 	}
+	pacer.Flush(p)
 	return b.BackedString(p), true
 }
 

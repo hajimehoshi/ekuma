@@ -751,22 +751,23 @@ func (p *parser) scanUnicodeEscape() (rune, bool) {
 	if pos < len(src) && src[pos] == '{' {
 		pos++
 		var r rune
-		digits := 0
+		var digits int
+		var pacer poll.Pacer
 		for pos < len(src) {
-			if digits > 0 && digits%pollBytes == 0 {
-				p.poll()
-			}
+			pacer.Step(p.opts.Poll)
 			v := hexValue(src[pos])
 			if v < 0 {
 				break
 			}
 			r = r<<4 | rune(v)
 			if r > 0x10ffff {
+				pacer.Flush(p.opts.Poll)
 				return 0, false
 			}
 			digits++
 			pos++
 		}
+		pacer.Flush(p.opts.Poll)
 		if digits == 0 || pos >= len(src) || src[pos] != '}' {
 			return 0, false
 		}

@@ -3362,3 +3362,57 @@ func TestMaxTokenBytes(t *testing.T) {
 		})
 	}
 }
+
+type workRecordingPoller struct {
+	polls   int
+	charged int
+}
+
+func (p *workRecordingPoller) Poll() {
+	p.polls++
+}
+
+func (p *workRecordingPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+}
+
+func TestScanUnicodeEscapeResidualWork(t *testing.T) {
+	const (
+		zeros = 4000
+		calls = 32
+	)
+	for _, tc := range []struct {
+		name   string
+		src    wtf8.String
+		wantOK bool
+	}{
+		{
+			name:   "valid escape",
+			src:    wtf8.String(`"\u{` + strings.Repeat("0", zeros) + `41}";`),
+			wantOK: true,
+		},
+		{
+			name:   "overflow escape",
+			src:    wtf8.String(`"\u{` + strings.Repeat("0", zeros) + `110000}";`),
+			wantOK: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p workRecordingPoller
+			for range calls {
+				_, err := parser.ParseScript(tc.src, parser.Options{
+					Poll: &p,
+				})
+				if tc.wantOK && err != nil {
+					t.Errorf("ParseScript unexpected error: %v", err)
+				}
+				if !tc.wantOK && err == nil {
+					t.Errorf("ParseScript succeeded, want SyntaxError")
+				}
+			}
+			if p.charged < calls*zeros {
+				t.Errorf("charged = %d, want >= %d", p.charged, calls*zeros)
+			}
+		})
+	}
+}

@@ -116,17 +116,18 @@ func cut(poller poll.Poller, t *normTable, form Form, s string) int {
 	if i := lastBoundary(t, form, s[:chunk]); i > 0 {
 		return i
 	}
+	var pacer poll.Pacer
 	for i := chunk; i < len(s); i++ {
-		if poller != nil && i%chunk == 0 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if utf8.RuneStart(s[i]) {
 			r, _ := utf8.DecodeRuneInString(s[i:])
 			if t.boundaryBefore(form, r) {
+				pacer.Flush(poller)
 				return i
 			}
 		}
 	}
+	pacer.Flush(poller)
 	return len(s)
 }
 
@@ -381,16 +382,17 @@ func orderCanonically(poller poll.Poller, chars []normChar) {
 
 func isCanonicallyOrdered(poller poll.Poller, run []normChar) bool {
 	var prev uint8
-	for k, c := range run {
-		if poller != nil && k%pollRunes == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, c := range run {
+		pacer.Step(poller)
 		ccc := c.ccc()
 		if ccc < prev {
+			pacer.Flush(poller)
 			return false
 		}
 		prev = ccc
 	}
+	pacer.Flush(poller)
 	return true
 }
 
@@ -415,12 +417,12 @@ func countingSortBlock(run, scratch []normChar) {
 }
 
 func reverse(poller poll.Poller, s []normChar) {
+	var pacer poll.Pacer
 	for i, j := 0, len(s)-1; i < j; i, j = i+1, j-1 {
-		if poller != nil && i%pollRunes == 0 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		s[i], s[j] = s[j], s[i]
 	}
+	pacer.Flush(poller)
 }
 
 func rotate(poller poll.Poller, data []normChar, a, m, b int) {
@@ -568,10 +570,9 @@ func composeCanonically(poller poll.Poller, t *normTable, chars []normChar) []no
 		lastCCC = 0
 	}
 	n := 1
-	for k, c := range chars[1:] {
-		if poller != nil && k%pollRunes == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, c := range chars[1:] {
+		pacer.Step(poller)
 		if lastCCC == 0 || lastCCC < int(c.ccc()) {
 			if r, ok := t.primaryComposite(chars[starter].r(), c.r()); ok {
 				chars[starter] = newNormChar(r, chars[starter].ccc())
@@ -587,6 +588,7 @@ func composeCanonically(poller poll.Poller, t *normTable, chars []normChar) []no
 		chars[n] = c
 		n++
 	}
+	pacer.Flush(poller)
 	return chars[:n]
 }
 

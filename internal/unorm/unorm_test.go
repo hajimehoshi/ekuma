@@ -321,3 +321,70 @@ func BenchmarkStringExpanding(b *testing.B) {
 		_ = unorm.String(nil, unicodeversion.Default(), unorm.NFD, s)
 	}
 }
+
+type workRecordingPoller struct {
+	polls   int
+	charged int
+}
+
+func (p *workRecordingPoller) Poll() {
+	p.polls++
+}
+
+func (p *workRecordingPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+}
+
+func TestResidualWorkAccounting(t *testing.T) {
+	const (
+		steps = 4000
+		calls = 32
+	)
+	ver := unicodeversion.Default()
+
+	t.Run("isCanonicallyOrdered and composeCanonically", func(t *testing.T) {
+		// "a" + U+0301 has NFC_QC=Maybe so quickCheck exits immediately, then
+		// orderCanonically calls isCanonicallyOrdered and composeCanonically scans all runes.
+		s := "a" + strings.Repeat("\u0301", steps)
+		var p workRecordingPoller
+		for range calls {
+			got := unorm.String(&p, ver, unorm.NFC, s)
+			if len(got) == 0 {
+				t.Errorf("String returned empty result")
+			}
+		}
+		if p.charged < calls*steps {
+			t.Errorf("charged = %d, want >= %d", p.charged, calls*steps)
+		}
+	})
+
+	t.Run("cut past chunk boundary", func(t *testing.T) {
+		// No boundary exists inside the first 64 KiB chunk, so cut scans 4000 bytes past chunk.
+		s := strings.Repeat("\u0301", (1<<16)/2+steps/2) + "b"
+		var p workRecordingPoller
+		for range calls {
+			got := unorm.String(&p, ver, unorm.NFD, s)
+			if len(got) != len(s) {
+				t.Errorf("String len = %d, want %d", len(got), len(s))
+			}
+		}
+		if p.charged < calls*steps {
+			t.Errorf("charged = %d, want >= %d", p.charged, calls*steps)
+		}
+	})
+
+	t.Run("reverse during symMerge", func(t *testing.T) {
+		// Run length 5000 exceeds orderSortBlock (4096), exercising symMerge -> rotate -> reverse.
+		s := "a" + strings.Repeat("\u0301\u0316", 2500)
+		var p workRecordingPoller
+		for range calls {
+			got := unorm.String(&p, ver, unorm.NFD, s)
+			if len(got) != len(s) {
+				t.Errorf("String len = %d, want %d", len(got), len(s))
+			}
+		}
+		if p.charged < calls*steps {
+			t.Errorf("charged = %d, want >= %d", p.charged, calls*steps)
+		}
+	})
+}

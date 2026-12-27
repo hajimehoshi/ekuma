@@ -1159,3 +1159,50 @@ func TestSlicePoll(t *testing.T) {
 		t.Errorf("large Slice polls = %d, want 3", lrp.polls)
 	}
 }
+
+func TestMapWellFormedResidualWork(t *testing.T) {
+	const (
+		runs  = 4000
+		calls = 32
+	)
+	in := wtf8.String(strings.Repeat("\xed\xa0\x80", runs))
+
+	var rp recordingPoller
+	for range calls {
+		got := wtf8.MapWellFormed(&rp, in, func(_ poll.Poller, s string) string { return s })
+		if len(got) != len(in) {
+			t.Errorf("MapWellFormed len = %d, want %d", len(got), len(in))
+		}
+	}
+	if rp.charged < calls*runs {
+		t.Errorf("MapWellFormed charged = %d, want >= %d", rp.charged, calls*runs)
+	}
+
+	var rpLimited recordingPoller
+	for range calls {
+		got, ok := wtf8.MapWellFormedLimited(&rpLimited, in, len(in), func(_ poll.Poller, s string, _ int) (wtf8.BackedString, bool) {
+			return wtf8.OwnedBackedString(s), true
+		})
+		if !ok || len(got.Str) != len(in) {
+			t.Errorf("MapWellFormedLimited = (%d, %v), want (%d, true)", len(got.Str), ok, len(in))
+		}
+	}
+	if rpLimited.charged < calls*runs {
+		t.Errorf("MapWellFormedLimited charged = %d, want >= %d", rpLimited.charged, calls*runs)
+	}
+
+	// Early limit overflow must still flush accumulated steps.
+	const halfRuns = runs / 2
+	var rpOverflow recordingPoller
+	for range calls {
+		_, ok := wtf8.MapWellFormedLimited(&rpOverflow, in, halfRuns*3, func(_ poll.Poller, s string, _ int) (wtf8.BackedString, bool) {
+			return wtf8.OwnedBackedString(s), true
+		})
+		if ok {
+			t.Errorf("MapWellFormedLimited overflow returned ok = true, want false")
+		}
+	}
+	if rpOverflow.charged < calls*halfRuns {
+		t.Errorf("MapWellFormedLimited overflow charged = %d, want >= %d", rpOverflow.charged, calls*halfRuns)
+	}
+}
