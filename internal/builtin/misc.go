@@ -168,7 +168,9 @@ func numberToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	if radix == 10 {
 		return cx.ToStringValue(value.Number(n))
 	}
-	return cx.NewString(numconv.NumberToRadixString(n, int(radix)))
+	s := numconv.NumberToRadixString(n, int(radix))
+	cx.ChargeAlloc(len(s))
+	return cx.NewString(s)
 }
 
 func numberToLocaleString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

@@ -193,11 +193,12 @@ func FormatBigInt(poller poll.Poller, x *big.Int, radix int) wtf8.String {
 // FormatBigIntBacked is [FormatBigInt] returning a BackedString with the output's backing size.
 func FormatBigIntBacked(poller poll.Poller, x *big.Int, radix int) wtf8.BackedString {
 	if x.BitLen() <= formatLeafBits {
-		if bytes := x.BitLen() / 8; bytes >= poll.WorkThreshold {
-			poll.Work(poller, bytes)
-		}
 		//ekuma:bounded-stdlib input <= formatLeafBits bits
-		return wtf8.OwnedBackedString(x.Text(radix))
+		s := x.Text(radix)
+		if len(s) >= poll.WorkThreshold {
+			poll.Work(poller, len(s))
+		}
+		return wtf8.OwnedBackedString(s)
 	}
 	if bits.OnesCount(uint(radix)) == 1 {
 		return formatPow2DigitsBacked(poller, x, radix)

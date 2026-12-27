@@ -31,7 +31,9 @@ func NumberToStringKernel1(q Context, this, arg heap.Value) (heap.Value, bool) {
 	if radix == 10 {
 		return q.NumberToString(this.Number()), true
 	}
-	return q.newString(numconv.NumberToRadixString(this.Number(), int(radix))), true
+	s := numconv.NumberToRadixString(this.Number(), int(radix))
+	q.ChargeAlloc(len(s))
+	return q.newString(s), true
 }
 
 func NumberToFixedKernel0(q Context, this heap.Value) (heap.Value, bool) {

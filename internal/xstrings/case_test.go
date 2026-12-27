@@ -149,3 +149,19 @@ func TestCasedLetterResidualWork(t *testing.T) {
 		})
 	}
 }
+
+func TestMapCaseSubThresholdChargesAlloc(t *testing.T) {
+	in := strings.Repeat("a", poll.WorkThreshold/2)
+	ver := unicodeversion.Default()
+	var p workRecordingPoller
+	const calls = 200
+	for range calls {
+		got := xstrings.ToUpperCase(&p, ver, in)
+		if len(got) != len(in) || got[0] != 'A' {
+			t.Fatalf("ToUpperCase len=%d, want %d", len(got), len(in))
+		}
+	}
+	if p.charged < calls*len(in) {
+		t.Errorf("charged = %d, want >= %d", p.charged, calls*len(in))
+	}
+}

@@ -6,7 +6,6 @@ package xstrings
 import (
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -239,7 +238,7 @@ func mapCase(poller poll.Poller, tables *caseVersionTables, s string, start, end
 	if upper {
 		ranges = tables.upper
 	}
-	var b strings.Builder
+	var b poll.StringBuilder
 	copied := start
 	var n int
 	for k, r := range s[start:end] {
@@ -263,11 +262,10 @@ func mapCase(poller poll.Poller, tables *caseVersionTables, s string, start, end
 			}
 			i := start + k
 			if b.Cap() == 0 {
-				b.Grow(min(end-start, pollRunes))
+				b.Grow(poller, min(end-start, pollRunes))
 			}
-			//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
-			b.WriteString(s[copied:i])
-			b.WriteByte(mapped)
+			b.WriteString(poller, s[copied:i])
+			b.AppendByte(poller, mapped)
 			copied = i + 1
 			continue
 		}
@@ -277,18 +275,16 @@ func mapCase(poller poll.Poller, tables *caseVersionTables, s string, start, end
 		}
 		i := start + k
 		if b.Cap() == 0 {
-			b.Grow(min(end-start, pollRunes))
+			b.Grow(poller, min(end-start, pollRunes))
 		}
-		//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
-		b.WriteString(s[copied:i])
+		b.WriteString(poller, s[copied:i])
 		switch {
 		case !upper && r == 'Σ' && isFinalSigma(poller, tables, s, i):
-			b.WriteRune('ς')
+			b.WriteRune(poller, 'ς')
 		case m.expansion != "":
-			//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
-			b.WriteString(m.expansion)
+			b.WriteString(poller, m.expansion)
 		default:
-			b.WriteRune(r + m.delta)
+			b.WriteRune(poller, r+m.delta)
 		}
 		copied = i + utf8.RuneLen(r)
 	}
@@ -298,14 +294,8 @@ func mapCase(poller poll.Poller, tables *caseVersionTables, s string, start, end
 		}
 		return wtf8.OwnedBackedString(s[start:end])
 	}
-	//ekuma:bounded-stdlib pre-allocates builder capped by MaxStringLength inside polled loop
-	b.WriteString(s[copied:end])
-	if poller != nil && n < pollRunes {
-		if work := max(end-start, b.Len()); work >= poll.WorkThreshold {
-			poll.BeforeAllocBytes(poller, int64(work))
-		}
-	}
-	return wtf8.FromBuilder(poller, &b)
+	b.WriteString(poller, s[copied:end])
+	return wtf8.FromStringBuilder(poller, &b)
 }
 
 // isFinalSigma reports whether the character at byte offset i of s satisfies the Final_Sigma

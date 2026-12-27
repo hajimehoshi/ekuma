@@ -1163,4 +1163,19 @@ func TestBigIntResidualWorkPolls(t *testing.T) {
 			t.Error("FormatBigInt zero-padding loop charged no residual work")
 		}
 	})
+
+	t.Run("FormatBigIntBacked output length gate", func(t *testing.T) {
+		// 1<<8190 has BitLen()==8191 (BitLen()/8 == 1023 < WorkThreshold) but 8191 bytes in binary.
+		x := new(big.Int).Lsh(big.NewInt(1), 8190)
+		var p workDebtPoller
+		for range poll.Interval/8191 + 2 {
+			got := numconv.FormatBigIntBacked(&p, x, 2)
+			if len(got.Str) != 8191 {
+				t.Fatalf("FormatBigIntBacked(1<<8190, 2) length = %d, want 8191", len(got.Str))
+			}
+		}
+		if p.polls == 0 {
+			t.Error("repeated FormatBigIntBacked calls on 8191-bit binary output did not trigger Poll")
+		}
+	})
 }
