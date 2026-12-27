@@ -141,8 +141,9 @@ func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
 		return nil, false
 	}
 	var vs []string
-	var seen map[string]struct{}
+	var seen localetag.SeenSet
 	var pacer poll.Pacer
+	limit := int64(len(s)/5 + 1)
 	for start := 0; ; {
 		pacer.Step(cx)
 		end := start
@@ -151,9 +152,12 @@ func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
 			end++
 		}
 		v := s[start:end]
-		if !localetag.IsVariantSubtag(v) || localetag.HasDuplicate(&seen, vs, v) {
+		if !localetag.IsVariantSubtag(v) || localetag.HasDuplicate(cx, &seen, vs, v) {
 			pacer.Flush(cx)
 			return nil, false
+		}
+		if len(vs) == cap(vs) {
+			vs = engine.GrowList(cx, vs, limit)
 		}
 		vs = append(vs, v)
 		if end == len(s) {

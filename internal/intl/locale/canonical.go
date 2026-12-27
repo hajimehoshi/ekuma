@@ -218,11 +218,11 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 	t.Attributes = compactStrings(poller, attrs)
 	var kws []Keyword
 	var keys []string
-	var seen map[string]struct{}
+	var seen localetag.SeenSet
 	var pacer poll.Pacer
 	for _, k := range t.Keywords {
 		pacer.Step(poller)
-		if localetag.HasDuplicate(&seen, keys, k.Key) {
+		if localetag.HasDuplicate(poller, &seen, keys, k.Key) {
 			continue
 		}
 		keys = append(keys, k.Key)

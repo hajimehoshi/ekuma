@@ -5,11 +5,32 @@
 package localetag
 
 import (
+	"hash/maphash"
 	"slices"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
+
+var duplicateHashSeed = maphash.MakeSeed()
+
+func appendCharged[T any](poller poll.Poller, s []T, v T) []T {
+	if len(s) == cap(s) {
+		var newCap int
+		switch {
+		case cap(s) == 0:
+			newCap = 1
+		case cap(s) < 8:
+			newCap = cap(s) * 2
+		default:
+			newCap = cap(s) + cap(s)/2
+		}
+		grown := poll.MakeSliceCap[T](poller, len(s), newCap)
+		poll.Copy(poller, grown, s)
+		s = grown
+	}
+	return append(s, v)
+}
 
 // LanguageID is a unicode_language_id in canonical case: the language in lower case, the
 // script in title case, the region in upper case and the variants in lower case.
@@ -333,12 +354,12 @@ func parseLanguageID(sc *subtagScanner) (LanguageID, bool) {
 		id.Region = strings.ToUpper(sc.cur)
 		sc.advance()
 	}
-	var seen map[string]struct{}
+	var seen SeenSet
 	for !sc.done && IsVariantSubtag(sc.cur) {
-		if HasDuplicate(&seen, id.Variants, sc.cur) {
+		if HasDuplicate(sc.poller, &seen, id.Variants, sc.cur) {
 			return id, false
 		}
-		id.Variants = append(id.Variants, sc.cur)
+		id.Variants = appendCharged(sc.poller, id.Variants, sc.cur)
 		sc.advance()
 	}
 	return id, !sc.bad
@@ -393,7 +414,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 			hasAny := false
 			for !sc.done && len(sc.cur) >= 3 && isAlphanum(sc.cur) {
 				hasAny = true
-				t.Attributes = append(t.Attributes, sc.cur)
+				t.Attributes = appendCharged(sc.poller, t.Attributes, sc.cur)
 				sc.advance()
 			}
 			for !sc.done && len(sc.cur) == 2 {
@@ -417,7 +438,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 				if valStart >= 0 {
 					k.Value = lower(sc.poller, s[valStart:valEnd], &sc.p)
 				}
-				t.Keywords = append(t.Keywords, k)
+				t.Keywords = appendCharged(sc.poller, t.Keywords, k)
 			}
 			if sc.bad || !hasAny {
 				return t, false
@@ -452,7 +473,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 					return t, false
 				}
 				k.Value = lower(sc.poller, s[valStart:valEnd], &sc.p)
-				t.TFields = append(t.TFields, k)
+				t.TFields = appendCharged(sc.poller, t.TFields, k)
 			}
 			if sc.bad || !hasAny {
 				return t, false
@@ -754,23 +775,96 @@ func (t Tag) BaseName(poller poll.Poller) string {
 	return t.LanguageID.String(poller)
 }
 
-// HasDuplicate reports whether v is in list, for the calls that check the strings of one list
-// in order and share seen, which starts as nil.
-func HasDuplicate(seen *map[string]struct{}, list []string, v string) bool {
-	const short = 8
-	if *seen == nil {
-		if len(list) < short {
-			return slices.Contains(list, v)
+func equalString(poller poll.Poller, a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) < poll.WorkThreshold {
+		return a == b
+	}
+	for start, end := range poll.Ranges(poller, len(a), poll.Interval) {
+		if a[start:end] != b[start:end] {
+			return false
 		}
-		*seen = make(map[string]struct{}, short)
+	}
+	return true
+}
+
+func hashString(poller poll.Poller, s string) uint64 {
+	var h maphash.Hash
+	h.SetSeed(duplicateHashSeed)
+	for start, end := range poll.Ranges(poller, len(s), poll.Interval) {
+		h.WriteString(s[start:end])
+	}
+	return h.Sum64()
+}
+
+// SeenSet tracks previously seen strings for [HasDuplicate].
+// The zero value is ready to use.
+type SeenSet struct {
+	short     map[string]struct{}
+	shortCap  int
+	byHash    map[uint64][]string
+	byHashCap int
+}
+
+func (s *SeenSet) add(poller poll.Poller, v string) bool {
+	if len(v) < poll.WorkThreshold {
+		if s.short == nil {
+			s.shortCap = 8
+			s.short = poll.MakeMap[string, struct{}](poller, s.shortCap)
+		} else if _, ok := s.short[v]; ok {
+			return true
+		}
+		if len(s.short) >= s.shortCap {
+			s.shortCap *= 2
+			poll.BeforeAllocFor[struct {
+				key   string
+				value struct{}
+			}](poller, s.shortCap)
+		}
+		s.short[v] = struct{}{}
+		return false
+	}
+	h := hashString(poller, v)
+	if s.byHash != nil {
+		for _, w := range s.byHash[h] {
+			if equalString(poller, w, v) {
+				return true
+			}
+		}
+	} else {
+		s.byHashCap = 8
+		s.byHash = poll.MakeMap[uint64, []string](poller, s.byHashCap)
+	}
+	if len(s.byHash) >= s.byHashCap {
+		s.byHashCap *= 2
+		poll.BeforeAllocFor[struct {
+			key   uint64
+			value []string
+		}](poller, s.byHashCap)
+	}
+	s.byHash[h] = appendCharged(poller, s.byHash[h], v)
+	return false
+}
+
+// HasDuplicate reports whether v is in list, for the calls that check the strings of one list
+// in order and share seen, which starts as zero.
+func HasDuplicate(poller poll.Poller, seen *SeenSet, list []string, v string) bool {
+	const short = 8
+	if seen.short == nil && seen.byHash == nil {
+		if len(list) < short {
+			for _, w := range list {
+				if equalString(poller, w, v) {
+					return true
+				}
+			}
+			return false
+		}
 		//ekuma:bounded-loop map initialization loop only runs once when len(list) reaches short (8)
 		for _, w := range list {
-			(*seen)[w] = struct{}{}
+			seen.add(poller, w)
 		}
 	}
-	if _, ok := (*seen)[v]; ok {
-		return true
-	}
-	(*seen)[v] = struct{}{}
-	return false
+	return seen.add(poller, v)
 }

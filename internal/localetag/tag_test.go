@@ -215,3 +215,59 @@ func TestLargeExtensionOrder(t *testing.T) {
 		t.Error("extensions not serialized in singleton order")
 	}
 }
+
+type allocDebtPoller struct {
+	polls   int
+	charged int
+}
+
+func (p *allocDebtPoller) Poll() {
+	p.polls++
+}
+
+func (p *allocDebtPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+	if p.charged >= poll.Interval {
+		p.charged %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestHasDuplicatePolledAndCharged(t *testing.T) {
+	t.Run("long strings linear and hashed", func(t *testing.T) {
+		longPrefix := strings.Repeat("a", poll.Interval*2)
+		var seen localetag.SeenSet
+		var list []string
+		var p allocDebtPoller
+		for i := range 12 {
+			tag := longPrefix + string(rune('a'+i))
+			if localetag.HasDuplicate(&p, &seen, list, tag) {
+				t.Fatalf("HasDuplicate unexpectedly reported duplicate at %d", i)
+			}
+			list = append(list, tag)
+		}
+		if !localetag.HasDuplicate(&p, &seen, list, list[0]) {
+			t.Error("HasDuplicate missed duplicate long string")
+		}
+		if p.polls < 10 {
+			t.Errorf("polls = %d, want >= 10", p.polls)
+		}
+	})
+
+	t.Run("parse charges variant and attribute slices", func(t *testing.T) {
+		n := poll.AllocLimit[string]() + 1
+		var sb strings.Builder
+		sb.WriteString("en-u")
+		for range n {
+			sb.WriteString("-attr")
+		}
+		var p allocDebtPoller
+		tag, ok := localetag.Parse(&p, sb.String())
+		if !ok || len(tag.Attributes) != n {
+			t.Fatalf("Parse = (ok=%v, attrs=%d), want (true, %d)", ok, len(tag.Attributes), n)
+		}
+		if p.polls == 0 {
+			t.Error("Parse with > AllocLimit[string]() attributes did not trigger Poll")
+		}
+	})
+}

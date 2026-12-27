@@ -5,6 +5,8 @@
 package intl
 
 import (
+	"math"
+
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -130,7 +132,8 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales value.Value) []
 	o := cx.ToObject(locales)
 	n := cx.LengthOfArrayLike(o)
 	var seen []string
-	var seenSet map[string]struct{}
+	var seenSet localetag.SeenSet
+	limit := min(n, int64(math.MaxInt))
 	for k := range n {
 		cx.PollAt(k)
 		cx.PollStep()
@@ -143,7 +146,10 @@ func canonicalizeLocaleList(cx *engine.ExecutionContext, locales value.Value) []
 			cx.ThrowTypeError("a locale must be a string or an object, not " + cx.DisplayString(v))
 		}
 		c := canonicalLocale(cx, v)
-		if !localetag.HasDuplicate(&seenSet, seen, c) {
+		if !localetag.HasDuplicate(cx, &seenSet, seen, c) {
+			if len(seen) == cap(seen) {
+				seen = engine.GrowList(cx, seen, limit)
+			}
 			seen = append(seen, c)
 		}
 	}
