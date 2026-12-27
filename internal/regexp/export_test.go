@@ -4,8 +4,12 @@
 package regexp
 
 import (
+	"math"
+
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 var ErrSyntax = errSyntax
@@ -72,3 +76,65 @@ func IsWordASCIIForTest(b byte) bool {
 }
 
 var AddByteSizeForTest = addByteSize
+
+func ProgramCapacitiesForTest(re *Regexp) (instsCap, strsCap, runsCap, refsCap, altTablesCap int) {
+	p := re.prog
+	return cap(p.insts), cap(p.strs), cap(p.runs), cap(p.refs), cap(p.altTables)
+}
+
+func RunCapacitiesForTest(re *Regexp) (lens, caps []int) {
+	for _, r := range re.prog.runs {
+		lens = append(lens, len(r))
+		caps = append(caps, cap(r))
+	}
+	return lens, caps
+}
+
+func RefsCountForTest(re *Regexp) int {
+	return len(re.prog.refs)
+}
+
+func ParkPCForTest(re *Regexp) int32 {
+	return re.prog.parkPC
+}
+
+func StripLeadingCharsDetachesForTest(litLen, stripCount int) bool {
+	buf := make(charSet, litLen)
+	for i := range buf {
+		buf[i] = 'a'
+	}
+	in := &node{
+		op:    opLit,
+		flags: FlagIgnoreCase,
+		set:   buf,
+	}
+	c := &compiler{}
+	out, rem := c.stripLeadingChars(in, stripCount)
+	if rem != 0 || out.op != opLit || len(out.set) != litLen-stripCount {
+		return false
+	}
+	return &out.set[0] != &buf[stripCount]
+}
+
+func NodeInstCostForTest(pattern wtf8.String, flags Flags) (int, error) {
+	ver := unicodeversion.Default()
+	t, err := parse(nil, ver, pattern, flags)
+	if err != nil {
+		return 0, err
+	}
+	c := &compiler{
+		ver:     ver,
+		unicode: flags&(FlagUnicode|FlagUnicodeSets) != 0,
+	}
+	return c.nodeInstCost(t.root, false), nil
+}
+
+func SaturatingRegexpByteSizeForTest(progSize int, groupNames, names int, namedGroups map[wtf8.String][]int) int {
+	size := int64(progSize)
+	size = addByteSize(size, int64(groupNames)*16)
+	size = addByteSize(size, int64(names)*16)
+	for name, idxs := range namedGroups {
+		size = addByteSize(size, 32+int64(len(name))+int64(len(idxs))*8)
+	}
+	return limits.ClampInt(size, 0, math.MaxInt)
+}

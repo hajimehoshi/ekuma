@@ -1,0 +1,256 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package regexp_test
+
+import (
+	"fmt"
+	"math"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/regexp"
+	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+
+func TestAltDispatchRollbackReleasesCapacity(t *testing.T) {
+	// Build a prefix whose emitted instruction count exceeds parser.insts slightly
+	// (via iNoASCII guards on non-ASCII sub-branches) so compileAltDispatch begins
+	// emitting a dispatch table, hits maxDispatchInsts, and runs rollback().
+	const chunkLen = 10_000
+	const noASCIICount = 40
+	// Each (?:ab|(?:あい)) parses as 4 insts (iSplit, iStr, iJmp, iStr) and emits
+	// 5 insts (adding iNoASCII for the non-ASCII branch).
+	targetPrefix := limits.MaxRegExpInsts - 20 - noASCIICount*5
+	chunks := targetPrefix / (chunkLen + 2)
+	rem := targetPrefix % (chunkLen + 2)
+	prefix := strings.Repeat("(?<="+strings.Repeat("z", chunkLen)+")", chunks)
+	if rem > 2 {
+		prefix += "(?<=" + strings.Repeat("z", rem-2) + ")"
+	}
+	prefix += strings.Repeat("(?:ab|(?:あい))", noASCIICount)
+	tail := "(?:a1|b1|c1|d1|e1|f1|g1|h1|i1|j1|k1|l1|m1|n1|o1|p1)"
+	pat := wtf8.String(prefix + tail)
+
+	re := mustCompile(t, pat, "")
+	if got := regexp.AltTableCountForTest(re); got != 0 {
+		t.Errorf("AltTableCount = %d, want 0 after dispatch rollback", got)
+	}
+	instsCap, _, _, _, altTablesCap := regexp.ProgramCapacitiesForTest(re)
+	if altTablesCap != 0 {
+		t.Errorf("altTablesCap = %d, want 0 after rollback shrink", altTablesCap)
+	}
+	if bs := re.ByteSize(); bs < instsCap*32 {
+		t.Errorf("ByteSize = %d, want >= instsCap*32 (%d)", bs, instsCap*32)
+	}
+
+	var m regexp.Matcher
+	subject := wtf8.String(strings.Repeat("z", chunkLen) + strings.Repeat("ab", noASCIICount) + "a1")
+	if got := mustMatch(t, re, nil, &m, subject, chunkLen); !slices.Equal(got, []int{chunkLen, len(subject)}) {
+		t.Errorf("Match = %v, want [%d %d]", got, chunkLen, len(subject))
+	}
+}
+
+func TestByteSizeSaturatesAndDeduplicatesRefs(t *testing.T) {
+	// Saturating arithmetic on CompileWithSource's ByteSize accumulation must
+	// clamp to math.MaxInt rather than wrapping negative on 32-bit or 64-bit.
+	gotSat := regexp.SaturatingRegexpByteSizeForTest(
+		math.MaxInt-10,
+		100,
+		10,
+		map[wtf8.String][]int{"a": {1, 2, 3}},
+	)
+	if gotSat != math.MaxInt {
+		t.Errorf("SaturatingRegexpByteSizeForTest = %d, want %d", gotSat, math.MaxInt)
+	}
+
+	// Repeated backreferences to the same named or numeric capture group must
+	// deduplicate into a single prog.refs entry.
+	n := min(512, max(16, poll.AllocLimit[int]()/8))
+	namedPat := wtf8.String(
+		"(?:" + strings.Repeat("(?<a>x)|", n) + "(?<a>x))" + strings.Repeat(`\k<a>`, n),
+	)
+	namedRe := mustCompile(t, namedPat, "")
+	if refs := regexp.RefsCountForTest(namedRe); refs != 1 {
+		t.Errorf("named backref RefsCount = %d, want 1", refs)
+	}
+	if bs := namedRe.ByteSize(); bs <= 0 {
+		t.Errorf("named backref ByteSize = %d, want > 0", bs)
+	}
+	var m regexp.Matcher
+	subject := wtf8.String(strings.Repeat("x", n+1))
+	if got := mustMatch(t, namedRe, nil, &m, subject, 0); len(got) < 2 || got[0] != 0 || got[1] != n+1 {
+		t.Errorf("named backref Match = %v, want full match [0 %d ...]", got, n+1)
+	}
+
+	numPat := wtf8.String("(x)" + strings.Repeat(`\1`, n))
+	numRe := mustCompile(t, numPat, "")
+	if refs := regexp.RefsCountForTest(numRe); refs != 1 {
+		t.Errorf("numeric backref RefsCount = %d, want 1", refs)
+	}
+	if bs := numRe.ByteSize(); bs <= 0 {
+		t.Errorf("numeric backref ByteSize = %d, want > 0", bs)
+	}
+}
+
+func TestIgnoreCaseLiteralDetachesSourcePage(t *testing.T) {
+	t.Run("early_lit_end", func(t *testing.T) {
+		// The first alternative reaches 4096 runes while >65536 runes remain in the
+		// pattern, triggering sourcePage pre-growth, then ends at 4097 runes.
+		pat := wtf8.String(strings.Repeat("a", 4097) + "|" + strings.Repeat("b", 70_000))
+		re := mustCompile(t, pat, "i")
+		lens, caps := regexp.RunCapacitiesForTest(re)
+		foundShort := false
+		for i, l := range lens {
+			if l == 4097 {
+				foundShort = true
+				if caps[i] >= 1<<16 {
+					t.Errorf("prog.runs[%d] len=%d cap=%d, retained sourcePage backing array", i, l, caps[i])
+				}
+			}
+		}
+		if !foundShort {
+			t.Errorf("expected a 4097-rune fold run in prog.runs, got lens=%v", lens)
+		}
+
+		var m regexp.Matcher
+		subj := wtf8.String(strings.Repeat("A", 4097))
+		if got := mustMatch(t, re, nil, &m, subj, 0); !slices.Equal(got, []int{0, 4097}) {
+			t.Errorf("Match(A*4097) = %v, want [0 4097]", got)
+		}
+	})
+
+	t.Run("strip_leading_chars", func(t *testing.T) {
+		if !regexp.StripLeadingCharsDetachesForTest(1<<16, (1<<16)-36) {
+			t.Error("stripLeadingChars did not detach small tail from 65536-rune backing array")
+		}
+
+		prefix := strings.Repeat("a", 5000)
+		pat := wtf8.String(prefix + "bb|" + prefix + "cc")
+		re := mustCompile(t, pat, "i")
+		var m regexp.Matcher
+		subj := wtf8.String(strings.Repeat("A", 5000) + "CC")
+		if got := mustMatch(t, re, nil, &m, subj, 0); !slices.Equal(got, []int{0, 5002}) {
+			t.Errorf("Match(A*5000+CC) = %v, want [0 5002]", got)
+		}
+	})
+}
+
+func TestNodeInstCostLookbehindAndLoneSurrogates(t *testing.T) {
+	fwdCost, err := regexp.NodeInstCostForTest(wtf8.String(strings.Repeat("a", 512)), 0)
+	if err != nil {
+		t.Fatalf("NodeInstCostForTest(fwd): %v", err)
+	}
+	if fwdCost >= 64 {
+		t.Errorf("forward ASCII literal cost = %d, want < 64", fwdCost)
+	}
+
+	lbCost, err := regexp.NodeInstCostForTest(wtf8.String("(?<="+strings.Repeat("a", 512)+")"), 0)
+	if err != nil {
+		t.Fatalf("NodeInstCostForTest(lookbehind): %v", err)
+	}
+	if lbCost < 512 {
+		t.Errorf("lookbehind literal cost = %d, want >= 512", lbCost)
+	}
+
+	lbFoldCost, err := regexp.NodeInstCostForTest(wtf8.String("(?<="+strings.Repeat("a", 512)+")"), regexp.FlagIgnoreCase)
+	if err != nil {
+		t.Fatalf("NodeInstCostForTest(lookbehind /i): %v", err)
+	}
+	if lbFoldCost >= 64 {
+		t.Errorf("case-insensitive lookbehind literal cost = %d, want < 64", lbFoldCost)
+	}
+
+	surrCost, err := regexp.NodeInstCostForTest(wtf8.String(strings.Repeat(`\uD800`, 512)), 0)
+	if err != nil {
+		t.Fatalf("NodeInstCostForTest(lone surrogates): %v", err)
+	}
+	if surrCost < 1024 {
+		t.Errorf("lone-surrogate literal cost = %d, want >= 1024", surrCost)
+	}
+
+	// Dispatched alternation with a shared branch containing a large lookbehind
+	// or lone-surrogate literal must respect the instruction budget.
+	var b strings.Builder
+	for i := range 32 {
+		fmt.Fprintf(&b, "\\x%02x!|", i)
+	}
+	basePrefix := b.String()
+	budgetCases := []struct {
+		name string
+		pat  wtf8.String
+	}{
+		{
+			name: "lookbehind_shared",
+			pat:  wtf8.String(basePrefix + `[\x00-\x1f](?<=` + strings.Repeat("a", 4096) + `)`),
+		},
+		{
+			name: "lone_surrogate_shared",
+			pat:  wtf8.String(basePrefix + `[\x00-\x1f]` + strings.Repeat(`\uD800`, 2048)),
+		},
+	}
+	for _, tc := range budgetCases {
+		t.Run(tc.name, func(t *testing.T) {
+			re := mustCompile(t, tc.pat, "")
+			if insts := regexp.InstCountForTest(re); insts > limits.MaxRegExpInsts {
+				t.Errorf("InstCount = %d, want <= %d", insts, limits.MaxRegExpInsts)
+			}
+			if got := regexp.AltTableCountForTest(re); got != 0 {
+				t.Errorf("AltTableCount = %d, want 0 when shared branch exceeds dup budget", got)
+			}
+		})
+	}
+}
+
+func TestHasBackrefToAnyLinear(t *testing.T) {
+	n := min(512, max(16, poll.AllocLimit[int]()/8))
+	// Unreferenced opened capture before an atomic greedy iStar: findParkPC
+	// calls hasBackrefToAny on deduplicated prog.refs.
+	unreferencedPat := wtf8.String(
+		`(\w+)!(?:` + strings.Repeat("(?<a>x)|", n) + `(?<a>x))` + strings.Repeat(`\k<a>`, n),
+	)
+	var polls int
+	poller := poll.Func(func() { polls++ })
+	re, err := regexp.Compile(poller, unicodeversion.Default(), unreferencedPat, 0)
+	if err != nil {
+		t.Fatalf("Compile(unreferenced): %v", err)
+	}
+	if refs := regexp.RefsCountForTest(re); refs != 1 {
+		t.Errorf("RefsCount = %d, want 1", refs)
+	}
+	if park := regexp.ParkPCForTest(re); park < 0 {
+		t.Errorf("ParkPC = %d, want >= 0 when opened capture is not backreferenced", park)
+	}
+	if polls > 32 {
+		t.Errorf("compile polls = %d, expected linear compilation with <= 32 polls", polls)
+	}
+
+	// Referenced opened capture must disable parking.
+	referencedPat := wtf8.String(
+		`(\w+)!(?:` + strings.Repeat("(?<a>x)|", n) + `(?<a>x))` + strings.Repeat(`\k<a>`, n) + `\1`,
+	)
+	refRe := mustCompile(t, referencedPat, "")
+	if park := regexp.ParkPCForTest(refRe); park != -1 {
+		t.Errorf("ParkPC = %d, want -1 when opened capture is backreferenced", park)
+	}
+	var m regexp.Matcher
+	subj := wtf8.String("ab!" + strings.Repeat("x", n+1) + "ab")
+	if got := mustMatch(t, refRe, nil, &m, subj, 0); len(got) < 4 || got[0] != 0 || got[1] != len(subj) {
+		t.Errorf("Match(referenced) = %v, want full match [0 %d ...]", got, len(subj))
+	}
+
+	// Opened captures spanning > 64 group indices exercise the map fallback path.
+	widePat := wtf8.String(`((?:^(?:` + strings.Repeat("(a)", 70) + `)|(\w+)!))\1`)
+	wideRe := mustCompile(t, widePat, "")
+	if park := regexp.ParkPCForTest(wideRe); park != -1 {
+		t.Errorf("wide ParkPC = %d, want -1 when outer opened capture is backreferenced", park)
+	}
+	wideSubj := wtf8.String("zz!zz!")
+	if got := mustMatch(t, wideRe, nil, &m, wideSubj, 0); len(got) < 2 || got[0] != 0 || got[1] != len(wideSubj) {
+		t.Errorf("Match(wide) = %v, want full match [0 %d ...]", got, len(wideSubj))
+	}
+}

@@ -10,9 +10,11 @@ package regexp
 
 import (
 	"errors"
+	"math"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -134,14 +136,16 @@ func CompileWithSource(poller poll.Poller, ver unicodeversion.Version, pattern w
 		hasDuplicateNames: tree.hasDuplicateNames,
 	}
 	re.prog = compile(poller, ver, tree, pattern, flags)
-	size := re.prog.byteSize + len(re.groupNames)*16 + len(re.names)*16
+	size := int64(re.prog.byteSize)
+	size = addByteSize(size, int64(len(re.groupNames))*16)
+	size = addByteSize(size, int64(len(re.names))*16)
 	for name, idxs := range re.namedGroups {
 		if poller != nil {
 			poller.Poll()
 		}
-		size += 32 + len(name) + len(idxs)*8
+		size = addByteSize(size, 32+int64(len(name))+int64(len(idxs))*8)
 	}
-	re.byteSize = size
+	re.byteSize = limits.ClampInt(size, 0, math.MaxInt)
 	return re, pattern, nil
 }
 

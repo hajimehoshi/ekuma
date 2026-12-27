@@ -527,6 +527,15 @@ func (p *parser) parseAlternative() *node {
 	var terms []*node
 	var termCount int
 	var litLen int
+	shrinkLastLit := func() {
+		if !p.validateOnly && len(terms) > 0 {
+			if last := terms[len(terms)-1]; last.op == opLit && limits.ShouldDetach(len(last.set)*4, cap(last.set)*4) {
+				dst := poll.MakeSlice[rune](p.poller, len(last.set))
+				poll.Copy(p.poller, dst, last.set)
+				last.set = dst
+			}
+		}
+	}
 	for !p.eof() && p.peek() != '|' && p.peek() != ')' {
 		p.step(1)
 		term, ch, isChar := p.parseTerm()
@@ -564,6 +573,9 @@ func (p *parser) parseAlternative() *node {
 			p.charge(1, insts)
 			litLen = 1
 		} else {
+			if litLen > 0 {
+				shrinkLastLit()
+			}
 			litLen = 0
 		}
 		termCount++
@@ -573,6 +585,9 @@ func (p *parser) parseAlternative() *node {
 		if !p.validateOnly {
 			terms = appendCharged(p.poller, terms, term)
 		}
+	}
+	if litLen > 0 {
+		shrinkLastLit()
 	}
 	if termCount == 0 {
 		p.charge(1, 0)

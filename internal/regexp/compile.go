@@ -214,6 +214,11 @@ type program struct {
 	byteSize int
 }
 
+type instCostKey struct {
+	n    *node
+	back bool
+}
+
 type compiler struct {
 	prog    *program
 	ver     unicodeversion.Version
@@ -228,14 +233,18 @@ type compiler struct {
 	// foldRuns maps an opLit node to its index in prog.runs so duplicated branches share one run.
 	foldRuns map[*node]int32
 
+	// singleRefs and namedRefs deduplicate prog.refs entries by single group index or group name.
+	singleRefs map[int]int32
+	namedRefs  map[wtf8.String]int32
+
 	// widths memoizes width results for compound AST nodes.
 	widths map[*node][2]int
 
 	// asciiOK memoizes whether compound AST nodes can match on a pure-ASCII subject.
 	asciiOK map[*node]bool
 
-	// instCost memoizes linear instruction-cost estimates for compound AST nodes.
-	instCost map[*node]int
+	// instCost memoizes linear instruction-cost estimates for AST nodes.
+	instCost map[instCostKey]int
 
 	// altDupBudget is the remaining compiler-wide budget of extra instructions that
 	// compileAltDispatch may emit across all dispatch tables in a single compile.
@@ -559,12 +568,47 @@ func (c *compiler) isStartAnchoredBranch(pc, depth int) bool {
 }
 
 func (c *compiler) hasBackrefToAny(caps []int32) bool {
+	if len(caps) == 0 || len(c.prog.refs) == 0 {
+		return false
+	}
+	lo, hi := caps[0], caps[0]
+	//ekuma:bounded-loop caps holds at most 32 opened groups from findParkPC
+	for _, capIdx := range caps[1:] {
+		if capIdx < lo {
+			lo = capIdx
+		}
+		if capIdx > hi {
+			hi = capIdx
+		}
+	}
+	if hi-lo < 64 {
+		var mask uint64
+		//ekuma:bounded-loop caps holds at most 32 opened groups from findParkPC
+		for _, capIdx := range caps {
+			mask |= 1 << uint(capIdx-lo)
+		}
+		for _, groupList := range c.prog.refs {
+			c.step(1)
+			for _, g := range groupList {
+				c.step(1)
+				if int32(g) >= lo && int32(g) <= hi && mask&(1<<uint(int32(g)-lo)) != 0 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	//ekuma:bounded-alloc caps holds at most 32 opened groups from findParkPC
+	capSet := make(map[int32]struct{}, len(caps))
+	//ekuma:bounded-loop caps holds at most 32 opened groups from findParkPC
+	for _, capIdx := range caps {
+		capSet[capIdx] = struct{}{}
+	}
 	for _, groupList := range c.prog.refs {
 		c.step(1)
 		for _, g := range groupList {
 			c.step(1)
-			//ekuma:bounded-stdlib caps holds at most 32 opened groups from findParkPC
-			if slices.Contains(caps, int32(g)) {
+			if _, ok := capSet[int32(g)]; ok {
 				return true
 			}
 		}
@@ -653,7 +697,7 @@ func (c *compiler) computeByteSize() int {
 	p := c.prog
 	// Base overhead for Regexp and program structs.
 	var size int64 = 128
-	size = addByteSize(size, int64(len(p.insts))*32)
+	size = addByteSize(size, int64(cap(p.insts))*32)
 	if p.first != nil {
 		size = addByteSize(size, 256)
 	}
@@ -671,19 +715,22 @@ func (c *compiler) computeByteSize() int {
 			}
 		}
 	}
+	size = addByteSize(size, int64(cap(p.strs))*16)
 	for _, s := range p.strs {
 		c.step(1)
-		size = addByteSize(size, 16+int64(len(s)))
+		size = addByteSize(size, int64(len(s)))
 	}
+	size = addByteSize(size, int64(cap(p.runs))*24)
 	for _, r := range p.runs {
 		c.step(1)
-		size = addByteSize(size, 24+int64(len(r))*4)
+		size = addByteSize(size, int64(cap(r))*4)
 	}
+	size = addByteSize(size, int64(cap(p.refs))*24)
 	for _, r := range p.refs {
 		c.step(1)
-		size = addByteSize(size, 24+int64(len(r))*8)
+		size = addByteSize(size, int64(cap(r))*8)
 	}
-	size = addByteSize(size, int64(len(p.altTables))*256*4)
+	size = addByteSize(size, int64(cap(p.altTables))*256*4)
 	return limits.ClampInt(size, 0, math.MaxInt)
 }
 
@@ -808,8 +855,14 @@ func (c *compiler) compileNode(n *node, back bool) {
 		if n.flags&FlagIgnoreCase != 0 {
 			idx, ok := c.foldRuns[n]
 			if !ok {
+				run := []rune(n.set)
+				if limits.ShouldDetach(len(run)*4, cap(run)*4) {
+					dst := poll.MakeSlice[rune](c.poller, len(run))
+					poll.Copy(c.poller, dst, run)
+					run = dst
+				}
 				idx = int32(len(c.prog.runs))
-				c.prog.runs = appendCharged(c.poller, c.prog.runs, []rune(n.set))
+				c.prog.runs = appendCharged(c.poller, c.prog.runs, run)
 				if c.foldRuns == nil {
 					c.foldRuns = map[*node]int32{}
 				}
@@ -868,9 +921,33 @@ func (c *compiler) compileNode(n *node, back bool) {
 		c.emit(inst{op: iLookEnd, x: int32(start)})
 		c.prog.insts[start].x = int32(c.pc())
 	case opBackref:
-		idx := len(c.prog.refs)
-		c.prog.refs = appendCharged(c.poller, c.prog.refs, n.refs)
-		c.emit(inst{op: iBackref, n: int32(idx), fold: n.flags&FlagIgnoreCase != 0, back: back})
+		var idx int32
+		var ok bool
+		if len(n.refs) == 1 {
+			idx, ok = c.singleRefs[n.refs[0]]
+			if !ok {
+				idx = int32(len(c.prog.refs))
+				c.prog.refs = appendCharged(c.poller, c.prog.refs, n.refs)
+				if c.singleRefs == nil {
+					c.singleRefs = map[int]int32{}
+				}
+				c.singleRefs[n.refs[0]] = idx
+			}
+		} else if n.name != "" {
+			idx, ok = c.namedRefs[n.name]
+			if !ok {
+				idx = int32(len(c.prog.refs))
+				c.prog.refs = appendCharged(c.poller, c.prog.refs, n.refs)
+				if c.namedRefs == nil {
+					c.namedRefs = map[wtf8.String]int32{}
+				}
+				c.namedRefs[n.name] = idx
+			}
+		} else {
+			idx = int32(len(c.prog.refs))
+			c.prog.refs = appendCharged(c.poller, c.prog.refs, n.refs)
+		}
+		c.emit(inst{op: iBackref, n: idx, fold: n.flags&FlagIgnoreCase != 0, back: back})
 	}
 }
 
@@ -1106,6 +1183,11 @@ func (c *compiler) stripLeadingChars(n *node, count int) (*node, int) {
 				flags: n.flags,
 				r:     rem[0],
 			}, 0
+		}
+		if limits.ShouldDetach(len(rem)*4, cap(n.set)*4) {
+			dst := poll.MakeSlice[rune](c.poller, len(rem))
+			poll.Copy(c.poller, dst, rem)
+			rem = dst
 		}
 		return &node{
 			op:    opLit,
@@ -1418,7 +1500,7 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 			if count <= 1 {
 				continue
 			}
-			cost := c.nodeInstCost(subs[i])
+			cost := c.nodeInstCost(subs[i], false)
 			dupEst += (count - 1) * cost
 			if dupEst > c.altDupBudget {
 				return false
@@ -1439,18 +1521,20 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	savedDupBudget := c.altDupBudget
 	rollback := func() {
 		poll.Clear(c.poller, c.prog.insts[savedInsts:])
-		c.prog.insts = c.prog.insts[:savedInsts]
+		c.prog.insts = poll.ShrinkSlice(c.poller, c.prog.insts[:savedInsts], 128)
 		poll.Clear(c.poller, c.prog.strs[savedStrs:])
-		c.prog.strs = c.prog.strs[:savedStrs]
+		c.prog.strs = poll.ShrinkSlice(c.poller, c.prog.strs[:savedStrs], 256)
 		poll.Clear(c.poller, c.prog.runs[savedRuns:])
-		c.prog.runs = c.prog.runs[:savedRuns]
+		c.prog.runs = poll.ShrinkSlice(c.poller, c.prog.runs[:savedRuns], 128)
 		poll.Clear(c.poller, c.prog.refs[savedRefs:])
-		c.prog.refs = c.prog.refs[:savedRefs]
-		c.prog.altTables = c.prog.altTables[:savedAltTables]
+		c.prog.refs = poll.ShrinkSlice(c.poller, c.prog.refs[:savedRefs], 128)
+		c.prog.altTables = poll.ShrinkSlice(c.poller, c.prog.altTables[:savedAltTables], 4)
 		c.prog.nregs = savedNregs
 		c.inNoASCII = savedInNoASCII
 		c.altDupBudget = savedDupBudget
 		c.foldRuns = nil
+		c.singleRefs = nil
+		c.namedRefs = nil
 		c.dispatching = false
 		c.dispatchOverflow = false
 		c.linearAlts = true
@@ -1506,7 +1590,7 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	return true
 }
 
-func (c *compiler) nodeInstCost(n *node) int {
+func (c *compiler) nodeInstCost(n *node, back bool) int {
 	const costCap = limits.MaxRegExpInsts + 1
 	switch n.op {
 	case opEmpty:
@@ -1514,10 +1598,37 @@ func (c *compiler) nodeInstCost(n *node) int {
 	case opChar, opClass, opLineStart, opLineEnd, opBufferEnd, opWordB, opBackref:
 		return 1
 	case opLit:
-		// Account for both the instruction and copied literal bytes in prog.strs.
-		return min(costCap, 1+len(n.set)/32)
+		if n.flags&FlagIgnoreCase != 0 {
+			// Account for both the instruction and the case-folding run.
+			return min(costCap, 1+len(n.set)/32)
+		}
+		if back {
+			// Lookbehind emits one iChar per rune.
+			return min(costCap, len(n.set))
+		}
+		key := instCostKey{n: n, back: false}
+		if cost, ok := c.instCost[key]; ok {
+			return cost
+		}
+		chunks := (len(n.set)-1)/sourcePage + 1
+		surrogates := 0
+		for _, r := range n.set {
+			c.step(1)
+			if r >= 0xD800 && r <= 0xDFFF {
+				surrogates++
+			}
+		}
+		// Account for both instruction expansion (chunks and lone surrogates) and
+		// copied literal bytes in prog.strs.
+		cost := min(costCap, max(1+len(n.set)/32, chunks+2*surrogates))
+		if c.instCost == nil {
+			c.instCost = map[instCostKey]int{}
+		}
+		c.instCost[key] = cost
+		return cost
 	case opSeq, opAlt, opCapture, opGroup, opRepeat, opLook:
-		if cost, ok := c.instCost[n]; ok {
+		key := instCostKey{n: n, back: back}
+		if cost, ok := c.instCost[key]; ok {
 			return cost
 		}
 		c.step(1)
@@ -1527,7 +1638,7 @@ func (c *compiler) nodeInstCost(n *node) int {
 			cost = 1
 			for _, s := range n.subs {
 				c.step(1)
-				cost += c.nodeInstCost(s)
+				cost += c.nodeInstCost(s, back)
 				if cost >= costCap {
 					cost = costCap
 					break
@@ -1537,23 +1648,25 @@ func (c *compiler) nodeInstCost(n *node) int {
 			cost = 1 + 2*max(0, len(n.subs)-1)
 			for _, s := range n.subs {
 				c.step(1)
-				cost += c.nodeInstCost(s)
+				cost += c.nodeInstCost(s, back)
 				if cost >= costCap {
 					cost = costCap
 					break
 				}
 			}
-		case opCapture, opLook:
-			cost = min(costCap, c.nodeInstCost(n.subs[0])+3)
+		case opCapture:
+			cost = min(costCap, c.nodeInstCost(n.subs[0], back)+3)
+		case opLook:
+			cost = min(costCap, c.nodeInstCost(n.subs[0], n.behind)+3)
 		case opGroup:
-			cost = min(costCap, c.nodeInstCost(n.subs[0])+1)
+			cost = min(costCap, c.nodeInstCost(n.subs[0], back)+1)
 		case opRepeat:
-			cost = min(costCap, c.nodeInstCost(n.subs[0])+5)
+			cost = min(costCap, c.nodeInstCost(n.subs[0], back)+5)
 		}
 		if c.instCost == nil {
-			c.instCost = map[*node]int{}
+			c.instCost = map[instCostKey]int{}
 		}
-		c.instCost[n] = cost
+		c.instCost[key] = cost
 		return cost
 	}
 	return 1
