@@ -2091,7 +2091,7 @@ func newChunkAccountingChecker(t *testing.T, prog *program) *chunkAccountingChec
 			}
 			for _, fnName := range []string{
 				"Step", "Steps", "Flush", "Work", "chargeWork",
-				"BeforeAlloc", "BeforeAllocBytes", "BeforeAllocFor",
+				"BeforeAllocBytes", "BeforeAllocFor",
 				"chargeAllocBytes", "chargeAllocElems",
 				"MakeSlice", "MakeSliceCap", "MakeMap",
 				"Copy", "CopyString", "Clear", "Ranges",
@@ -7056,29 +7056,37 @@ func TestManualModuloPollAccounting(t *testing.T) {
 func checkManualModuloPollAccounting(t *testing.T, prog *program) []manualModuloPollViolation {
 	t.Helper()
 
-	isPollIntervalMask := func(p *checkedPackage, expr ast.Expr) bool {
-		sub, ok := ast.Unparen(expr).(*ast.BinaryExpr)
-		if !ok || sub.Op != token.SUB {
+	const minManualPollPeriod = 1 << 10
+
+	isLargeConstModulus := func(p *checkedPackage, expr ast.Expr) bool {
+		v := p.info.Types[expr].Value
+		if v == nil || v.Kind() != constant.Int {
 			return false
 		}
-		one := p.info.Types[sub.Y].Value
-		if one == nil || one.Kind() != constant.Int || constant.Compare(one, token.NEQ, constant.MakeInt64(1)) {
+		k, ok := constant.Uint64Val(v)
+		return ok && k >= minManualPollPeriod
+	}
+
+	isLargePowerOfTwoMask := func(p *checkedPackage, expr ast.Expr) bool {
+		v := p.info.Types[expr].Value
+		if v == nil || v.Kind() != constant.Int {
 			return false
 		}
-		return pollOffset(p, sub.X)
+		mask, ok := constant.Uint64Val(v)
+		return ok && mask >= minManualPollPeriod-1 && mask != ^uint64(0) && (mask&(mask+1)) == 0
 	}
 
 	isManualModuloExpr := func(p *checkedPackage, expr *ast.BinaryExpr) bool {
-		if expr.Op == token.REM && pollOffset(p, expr.Y) {
+		if expr.Op == token.REM && isLargeConstModulus(p, expr.Y) {
 			return true
 		}
-		if expr.Op == token.AND && (isPollIntervalMask(p, expr.Y) || isPollIntervalMask(p, expr.X)) {
+		if expr.Op == token.AND && (isLargePowerOfTwoMask(p, expr.Y) || isLargePowerOfTwoMask(p, expr.X)) {
 			return true
 		}
 		return false
 	}
 
-	isResidualCall := func(p *checkedPackage, call *ast.CallExpr) bool {
+	isResidualCall := func(call *ast.CallExpr) bool {
 		var name string
 		switch fun := ast.Unparen(call.Fun).(type) {
 		case *ast.Ident:
@@ -7099,15 +7107,58 @@ func checkManualModuloPollAccounting(t *testing.T, prog *program) []manualModulo
 			}
 		}
 		switch name {
-		case "Work", "BeforeAllocBytes", "BeforeAllocFor", "ChargeWork", "ChargeAlloc", "FinishPollAt", "PollerFinishPollAt", "Flush":
+		case "Work", "ChargeWork", "FinishPollAt", "PollerFinishPollAt":
 			return true
 		}
 		return false
 	}
 
 	isPollCall := func(call *ast.CallExpr) bool {
-		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
-		return ok && (sel.Sel.Name == "Poll" || sel.Sel.Name == "poll")
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			return fun.Name == "callPoll"
+		case *ast.SelectorExpr:
+			return fun.Sel.Name == "Poll" || fun.Sel.Name == "poll" || fun.Sel.Name == "callPoll"
+		}
+		return false
+	}
+
+	findManualModuloExpr := func(p *checkedPackage, cond ast.Expr) (token.Pos, string) {
+		var modPos token.Pos
+		var modExpr string
+		ast.Inspect(cond, func(n ast.Node) bool {
+			if modPos != token.NoPos {
+				return false
+			}
+			if _, ok := n.(*ast.FuncLit); ok {
+				return false
+			}
+			if bin, ok := n.(*ast.BinaryExpr); ok && isManualModuloExpr(p, bin) {
+				modPos = bin.Pos()
+				modExpr = types.ExprString(bin)
+				return false
+			}
+			return true
+		})
+		return modPos, modExpr
+	}
+
+	hasDirectPollCall := func(body *ast.BlockStmt) bool {
+		found := false
+		ast.Inspect(body, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			if _, ok := n.(*ast.FuncLit); ok {
+				return false
+			}
+			if call, ok := n.(*ast.CallExpr); ok && isPollCall(call) {
+				found = true
+				return false
+			}
+			return true
+		})
+		return found
 	}
 
 	var violations []manualModuloPollViolation
@@ -7136,26 +7187,24 @@ func checkManualModuloPollAccounting(t *testing.T, prog *program) []manualModulo
 				}
 				var modPos token.Pos
 				var modExpr string
-				hasPoll := false
 				hasResidual := false
 				ast.Inspect(fn.Body, func(n ast.Node) bool {
 					switch x := n.(type) {
-					case *ast.BinaryExpr:
-						if modPos == token.NoPos && isManualModuloExpr(p, x) {
-							modPos = x.Pos()
-							modExpr = types.ExprString(x)
+					case *ast.IfStmt:
+						if modPos == token.NoPos {
+							if pos, expr := findManualModuloExpr(p, x.Cond); pos != token.NoPos && hasDirectPollCall(x.Body) {
+								modPos = pos
+								modExpr = expr
+							}
 						}
 					case *ast.CallExpr:
-						if isPollCall(x) {
-							hasPoll = true
-						}
-						if isResidualCall(p, x) {
+						if isResidualCall(x) {
 							hasResidual = true
 						}
 					}
 					return true
 				})
-				if modPos != token.NoPos && hasPoll && !hasResidual {
+				if modPos != token.NoPos && !hasResidual {
 					violations = append(violations, manualModuloPollViolation{
 						owner: shortOwner(p, fn),
 						expr:  modExpr,
@@ -7183,8 +7232,11 @@ func TestManualModuloPollAccountingUnit(t *testing.T) {
 			path: modulePath + "/internal/poll",
 			src: `package poll
 type Poller interface { Poll() }
+type Pacer struct{}
+func (*Pacer) Flush(Poller) {}
 const Interval = 1 << 16
 func Work(Poller, int) {}
+func MakeSlice[T any](Poller, int) []T { return make([]T, 0) }
 `,
 		},
 		{
@@ -7193,6 +7245,7 @@ func Work(Poller, int) {}
 import "github.com/hajimehoshi/ekuma/internal/poll"
 
 const pollRunes = 1 << 14
+const smallCadence = 1 << 10
 
 func BadModulo(p poll.Poller, s string) {
 	var k int
@@ -7206,6 +7259,50 @@ func BadModulo(p poll.Poller, s string) {
 func BadMask(p poll.Poller, n int) {
 	for i := range n {
 		if i&(poll.Interval-1) == 0 {
+			p.Poll()
+		}
+	}
+}
+
+func BadSmallConst(p poll.Poller, n int) {
+	for i := range n {
+		if i > 0 && i&(smallCadence-1) == 0 {
+			p.Poll()
+		}
+	}
+}
+
+func BadHexMask(p poll.Poller, n int) {
+	for i := range n {
+		if i&0x3ff == 0 && i > 0 {
+			p.Poll()
+		}
+	}
+}
+
+func BadLiteralShift(p poll.Poller, n int) {
+	for i := range n {
+		if i%(1<<20) == 0 && i > 0 {
+			p.Poll()
+		}
+	}
+}
+
+func BadWithMakeSlice(p poll.Poller, n int) []int {
+	out := poll.MakeSlice[int](p, n)
+	for i := range n {
+		if i%pollRunes == 0 && i > 0 {
+			p.Poll()
+		}
+	}
+	return out
+}
+
+func BadWithOtherPacerFlush(p poll.Poller, n int) {
+	var other poll.Pacer
+	defer other.Flush(p)
+	for i := range n {
+		if i%pollRunes == 0 && i > 0 {
 			p.Poll()
 		}
 	}
@@ -7261,7 +7358,15 @@ func GoodWithWork(p poll.Poller, s string) {
 	for _, v := range violations {
 		got[v.owner] = true
 	}
-	for _, name := range []string{"ekuma.BadModulo", "ekuma.BadMask"} {
+	for _, name := range []string{
+		"ekuma.BadModulo",
+		"ekuma.BadMask",
+		"ekuma.BadSmallConst",
+		"ekuma.BadHexMask",
+		"ekuma.BadLiteralShift",
+		"ekuma.BadWithMakeSlice",
+		"ekuma.BadWithOtherPacerFlush",
+	} {
 		if !got[name] {
 			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
 		}
