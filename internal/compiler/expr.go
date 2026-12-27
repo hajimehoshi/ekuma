@@ -3235,15 +3235,20 @@ func (f *fn) unobserved(name string) bool {
 
 // isParam reports whether name is a parameter of f.
 func (f *fn) isParam(name string) bool {
-	found := false
-	for _, p := range f.node.Params {
-		f.c.patternNames(p, func(id *ast.Identifier) {
-			if id.Name == name {
-				found = true
-			}
-		})
+	if len(f.node.Params) == 0 {
+		return false
 	}
-	return found
+	if !f.paramNamesReady {
+		f.paramNamesReady = true
+		f.paramNames = poll.MakeMap[string, struct{}](f.c.poll, len(f.node.Params))
+		for _, p := range f.node.Params {
+			f.c.patternNames(p, func(id *ast.Identifier) {
+				f.paramNames[id.Name] = struct{}{}
+			})
+		}
+	}
+	_, ok := f.paramNames[name]
+	return ok
 }
 
 // mentions reports whether the identifier name occurs in n.

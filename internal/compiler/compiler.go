@@ -398,10 +398,16 @@ type fn struct {
 	tailSet map[ast.Expr]struct{}
 
 	// appendRegs holds the registers of the bindings that have appended set, and appendBindings
-	// the bindings.
+	// holds the latest binding for each register in appendRegs (1-to-1). appendRefused records
+	// refusal bits for expired bindings replaced in appendBindings.
 	appendRegs     []int32
 	appendBindings []*binding
+	appendRefused  uint64
 	accumRegs      []int32
+
+	// paramNames caches the bound parameter names of f.node for O(1) isParam checks.
+	paramNames      map[string]struct{}
+	paramNamesReady bool
 
 	// loopSeals holds the bindings that loops being compiled set loopSealed of.
 	loopSeals []*binding

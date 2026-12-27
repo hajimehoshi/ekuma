@@ -395,6 +395,7 @@ func (c *compiler) patternNamesBudget(p ast.Pattern, steps *int, limit int, f fu
 		}
 	case *ast.ArrayPattern:
 		for _, e := range p.Elements {
+			c.step()
 			if steps != nil {
 				*steps++
 				if *steps > limit {

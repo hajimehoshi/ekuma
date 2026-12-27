@@ -5,6 +5,7 @@ package compiler_test
 
 import (
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -316,5 +317,234 @@ func TestStrictConditionalTailCallChainPolls(t *testing.T) {
 				t.Errorf("unpolled compilation gap = %v, want <= 500ms (polls=%d)", maxGap, polls)
 			}
 		})
+	}
+}
+
+type debtCountingPoller struct {
+	polls     int
+	limit     int
+	allocDebt int
+	onLimit   func()
+}
+
+func (p *debtCountingPoller) Poll() {
+	p.allocDebt = 0
+	p.polls++
+	if p.limit > 0 && p.polls >= p.limit && p.onLimit != nil {
+		p.onLimit()
+	}
+}
+
+func (p *debtCountingPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes >= poll.Interval-p.allocDebt {
+		p.Poll()
+		return
+	}
+	p.allocDebt += bytes
+}
+
+func TestModuleRequestAttributesScalingAndPoll(t *testing.T) {
+	n := 400
+	if limits.SmallAddressSpace {
+		n = 150
+	}
+	build := func(count int) string {
+		var b strings.Builder
+		// Duplicate requests with reordered attributes and a distinct phase to verify deduplication.
+		b.WriteString(`import "m" with { b: "2", a: "1" };` + "\n")
+		b.WriteString(`import "m" with { a: "1", b: "2" };` + "\n")
+		b.WriteString(`import defer * as d from "m";` + "\n")
+		for i := range count {
+			b.WriteString(`import "m" with { a: "`)
+			b.WriteString(strconv.Itoa(i))
+			b.WriteString(`", b: "v", c: "w", d: "x" };` + "\n")
+		}
+		return b.String()
+	}
+
+	compileCount := func(count int) (int, int) {
+		prog, err := parser.ParseModule(wtf8.String(build(count)), parser.Options{})
+		if err != nil {
+			t.Fatalf("ParseModule(count=%d): %v", count, err)
+		}
+		var poller debtCountingPoller
+		_, mod, err := compiler.CompileModule(&poller, prog, "mod.mjs")
+		if err != nil {
+			t.Fatalf("CompileModule(count=%d): %v", count, err)
+		}
+		return len(mod.Requests), poller.polls
+	}
+
+	reqsN, pollsN := compileCount(n)
+	if want := n + 2; reqsN != want {
+		t.Errorf("Requests(n=%d) = %d, want %d", n, reqsN, want)
+	}
+	reqs4N, polls4N := compileCount(4 * n)
+	if want := 4*n + 2; reqs4N != want {
+		t.Errorf("Requests(4n=%d) = %d, want %d", 4*n, reqs4N, want)
+	}
+	if pollsN >= 2 {
+		ratio := float64(polls4N) / float64(pollsN)
+		if ratio > 7 {
+			t.Errorf("module request poll scaling ratio polls(%d)/polls(%d) = %d/%d = %.2f, want <= 7", 4*n, n, polls4N, pollsN, ratio)
+		}
+	}
+
+	// Verify cancellation during attribute sorting/hashing on a single import with many attributes.
+	var wide strings.Builder
+	wide.WriteString(`import "m" with { `)
+	attrCount := 4000
+	if limits.SmallAddressSpace {
+		attrCount = 1500
+	}
+	for i := range attrCount {
+		if i > 0 {
+			wide.WriteString(", ")
+		}
+		wide.WriteString("k")
+		wide.WriteString(strconv.Itoa(attrCount - i))
+		wide.WriteString(`: "v"`)
+	}
+	wide.WriteString(" };")
+	prog, err := parser.ParseModule(wtf8.String(wide.String()), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseModule(wide): %v", err)
+	}
+	type cancelSentinel struct{}
+	var cancelled bool
+	poller := debtCountingPoller{
+		limit: 1,
+		onLimit: func() {
+			panic(cancelSentinel{})
+		},
+	}
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(cancelSentinel); ok {
+					cancelled = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		_, _, _ = compiler.CompileModule(&poller, prog, "wide.mjs")
+	}()
+	if !cancelled {
+		t.Errorf("wide import attributes compilation did not cancel via poll (polls=%d)", poller.polls)
+	}
+}
+
+func TestIsParamScalingAndArrayPatternElisionPoll(t *testing.T) {
+	t.Run("IsParamCaching", func(t *testing.T) {
+		n := 400
+		if limits.SmallAddressSpace {
+			n = 150
+		}
+		compileParams := func(count int) int {
+			var b strings.Builder
+			b.WriteString("function f(")
+			for i := range count {
+				if i > 0 {
+					b.WriteByte(',')
+				}
+				b.WriteByte('p')
+				b.WriteString(strconv.Itoa(i))
+			}
+			b.WriteString(") { let s = ''; for (let i = 0; i < 1; i++) { ")
+			for i := range count {
+				b.WriteString("s += p")
+				b.WriteString(strconv.Itoa(i))
+				b.WriteString("; ")
+			}
+			b.WriteString("} return s; }")
+			prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+			if err != nil {
+				t.Fatalf("ParseScript(count=%d): %v", count, err)
+			}
+			var poller debtCountingPoller
+			if _, err := compiler.CompileScript(&poller, prog, "params.js"); err != nil {
+				t.Fatalf("CompileScript(count=%d): %v", count, err)
+			}
+			return poller.polls
+		}
+		pollsN := compileParams(n)
+		polls4N := compileParams(4 * n)
+		if pollsN >= 2 {
+			ratio := float64(polls4N) / float64(pollsN)
+			if ratio > 7 {
+				t.Errorf("isParam poll scaling ratio polls(%d)/polls(%d) = %d/%d = %.2f, want <= 7", 4*n, n, polls4N, pollsN, ratio)
+			}
+		}
+	})
+
+	t.Run("ArrayPatternElisionPoll", func(t *testing.T) {
+		elisions := poll.Interval + 4096
+		src := "function f([" + strings.Repeat(",", elisions) + "x]) { return x; }"
+		prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		type cancelSentinel struct{}
+		var cancelled bool
+		poller := debtCountingPoller{
+			limit: 1,
+			onLimit: func() {
+				panic(cancelSentinel{})
+			},
+		}
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					if _, ok := r.(cancelSentinel); ok {
+						cancelled = true
+						return
+					}
+					panic(r)
+				}
+			}()
+			_, _ = compiler.CompileScript(&poller, prog, "elision.js")
+		}()
+		if !cancelled {
+			t.Errorf("ArrayPattern with %d elisions did not cancel via poll (polls=%d)", elisions, poller.polls)
+		}
+	})
+}
+
+func TestDisjointBlockAppendBindingsScaling(t *testing.T) {
+	n := 400
+	if limits.SmallAddressSpace {
+		n = 150
+	}
+	compileBlocks := func(count int) int {
+		var b strings.Builder
+		b.WriteString("function f() {\n")
+		// Include a non-string write in the first block to exercise appendRefused preservation.
+		b.WriteString("{ let s = ''; for (let i = 0; i < 2; i++) { s = 1; s += 2; } }\n")
+		for range count {
+			b.WriteString("{ let s = ''; for (let i = 0; i < 2; i++) s += 'a'; for (let i = 0; i < 2; i++) s.length; }\n")
+		}
+		b.WriteString("}")
+		prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+		if err != nil {
+			t.Fatalf("ParseScript(count=%d): %v", count, err)
+		}
+		var poller debtCountingPoller
+		if _, err := compiler.CompileScript(&poller, prog, "blocks.js"); err != nil {
+			t.Fatalf("CompileScript(count=%d): %v", count, err)
+		}
+		return poller.polls
+	}
+
+	pollsN := compileBlocks(n)
+	polls4N := compileBlocks(4 * n)
+	if pollsN >= 2 {
+		ratio := float64(polls4N) / float64(pollsN)
+		if ratio > 7 {
+			t.Errorf("disjoint block appendBindings poll scaling ratio polls(%d)/polls(%d) = %d/%d = %.2f, want <= 7", 4*n, n, polls4N, pollsN, ratio)
+		}
 	}
 }

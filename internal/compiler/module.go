@@ -4,7 +4,8 @@
 package compiler
 
 import (
-	"slices"
+	"encoding/binary"
+	"hash/maphash"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -37,12 +38,39 @@ func CompileModule(poller poll.Poller, prog *ast.Program, file string) (f *bytec
 	return validated(f), m, nil
 }
 
+var moduleRequestSeed = maphash.MakeSeed()
+
 // moduleRequests collects the module requests of a module.
 type moduleRequests struct {
 	list []bytecode.ModuleRequest
 
-	// bySpecifier maps a specifier to the indices in list of the requests of it.
-	bySpecifier map[wtf8.String][]int32
+	// byHash maps a hash of (specifier, phase, sorted attributes) to indices in list.
+	byHash map[uint64][]int32
+}
+
+func writeHashString(poller poll.Poller, h *maphash.Hash, s wtf8.String) {
+	var lenBuf [8]byte
+	binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(s)))
+	h.Write(lenBuf[:])
+	for chunk := range wtf8.Chunks(poller, s, poll.Chunk) {
+		h.WriteString(string(chunk))
+	}
+}
+
+func equalImportAttributes(poller poll.Poller, a, b []bytecode.ImportAttribute) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	var pacer poll.Pacer
+	for i := range a {
+		pacer.Step(poller)
+		if !wtf8.Equal(poller, a[i].Key, b[i].Key) || !wtf8.Equal(poller, a[i].Value, b[i].Value) {
+			pacer.Flush(poller)
+			return false
+		}
+	}
+	pacer.Flush(poller)
+	return true
 }
 
 // add returns the index of the request of the source s with the attributes attrs in the phase.
@@ -52,22 +80,43 @@ func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.I
 		Specifier: s.Value,
 		Phase:     bytecode.Phase(phase),
 	}
-	for _, a := range attrs {
-		pacer.Step(poller)
-		req.Attributes = append(req.Attributes, bytecode.ImportAttribute{
-			Key:   a.Key,
-			Value: a.Value.Value,
-		})
+	if len(attrs) > 0 {
+		req.Attributes = poll.MakeSliceCap[bytecode.ImportAttribute](poller, 0, len(attrs))
+		for _, a := range attrs {
+			pacer.Step(poller)
+			req.Attributes = append(req.Attributes, bytecode.ImportAttribute{
+				Key:   a.Key,
+				Value: a.Value.Value,
+			})
+		}
+		if len(req.Attributes) > 1 {
+			poll.SortFunc(poller, req.Attributes, poll.Interval, func(a, b bytecode.ImportAttribute) int {
+				pacer.Step(poller)
+				return wtf8.Compare(poller, a.Key, b.Key)
+			})
+		}
 	}
-	//ekuma:bounded-stdlib sorts and compares module import attributes per import declaration
-	slices.SortFunc(req.Attributes, func(a, b bytecode.ImportAttribute) int {
-		return wtf8.Compare(poller, a.Key, b.Key)
-	})
-	indices := r.bySpecifier[req.Specifier]
+	var h maphash.Hash
+	h.SetSeed(moduleRequestSeed)
+	h.WriteByte(byte(req.Phase))
+	writeHashString(poller, &h, req.Specifier)
+	var countBuf [8]byte
+	binary.LittleEndian.PutUint64(countBuf[:], uint64(len(req.Attributes)))
+	h.Write(countBuf[:])
+	for _, a := range req.Attributes {
+		pacer.Step(poller)
+		writeHashString(poller, &h, a.Key)
+		writeHashString(poller, &h, a.Value)
+	}
+	key := h.Sum64()
+	indices := r.byHash[key]
 	for _, i := range indices {
 		pacer.Step(poller)
-		//ekuma:bounded-stdlib sorts and compares module import attributes per import declaration
-		if q := r.list[i]; slices.Equal(q.Attributes, req.Attributes) && q.Phase == req.Phase {
+		q := r.list[i]
+		if q.Phase == req.Phase &&
+			len(q.Attributes) == len(req.Attributes) &&
+			wtf8.Equal(poller, q.Specifier, req.Specifier) &&
+			equalImportAttributes(poller, q.Attributes, req.Attributes) {
 			pacer.Flush(poller)
 			return i
 		}
@@ -75,10 +124,10 @@ func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.I
 	pacer.Flush(poller)
 	i := int32(len(r.list))
 	r.list = append(r.list, req)
-	if r.bySpecifier == nil {
-		r.bySpecifier = map[wtf8.String][]int32{}
+	if r.byHash == nil {
+		r.byHash = map[uint64][]int32{}
 	}
-	r.bySpecifier[req.Specifier] = append(indices, i)
+	r.byHash[key] = append(indices, i)
 	return i
 }
 

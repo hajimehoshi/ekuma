@@ -200,23 +200,28 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if !f.inLoop() {
 		return false
 	}
+	regIdx := slices.Index(f.appendRegs, b.reg)
+	if regIdx < 0 && len(f.appendRegs) >= 64 {
+		return false
+	}
 	// An arguments object can read and write a parameter.
-	if f.isParam(name) && f.node.UsesArguments {
+	if f.node.UsesArguments && f.isParam(name) {
 		return false
 	}
 	// A nested function can read the variable through an upvalue.
 	if f.c.resolved.funcInfoOf(f.node).hasNestedFuncs && (b.id == NoBinding || f.c.resolved.isCaptured(b.id)) {
 		return false
 	}
-	//ekuma:bounded-stdlib checks small slice of candidate registers in single basic block
-	if !slices.Contains(f.appendRegs, b.reg) {
-		if len(f.appendRegs) >= 64 {
-			return false
-		}
+	if regIdx < 0 {
 		f.appendRegs = append(f.appendRegs, b.reg)
+		f.appendBindings = append(f.appendBindings, b)
+	} else {
+		if prev := f.appendBindings[regIdx]; prev != nil && prev != b && prev.nonStringWrite && !prev.stringAppended {
+			f.appendRefused |= uint64(1) << regIdx
+		}
+		f.appendBindings[regIdx] = b
 	}
 	b.appended = true
-	f.appendBindings = append(f.appendBindings, b)
 	return true
 }
 
@@ -383,18 +388,17 @@ func (f *fn) settleAppends() sealPlan {
 	regs := f.appendRegs
 	f.appendRegs = f.appendRegs[:0]
 	code := f.f.Code
-	var refused uint64
+	refused := f.appendRefused
+	f.appendRefused = 0
 	var seals []uint64
 	allRefused := len(regs) > 64 || f.readsByName()
 	if allRefused {
 		refused = ^uint64(0)
 	} else {
-		for _, b := range f.appendBindings {
+		for k, b := range f.appendBindings {
 			f.c.step()
-			if b.nonStringWrite && !b.stringAppended {
-				if k := slices.Index(regs, b.reg); k >= 0 {
-					refused |= uint64(1) << k
-				}
+			if b != nil && b.nonStringWrite && !b.stringAppended {
+				refused |= uint64(1) << k
 			}
 		}
 		exRefused, exSeals := f.exclusiveReads(regs, false)
