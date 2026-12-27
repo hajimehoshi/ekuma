@@ -393,6 +393,7 @@
       "test/mjsunit/harmony/async-for-of-non-iterable.js",
       "test/mjsunit/harmony/bigint/tostring-toolong.js",
       "test/mjsunit/harmony/dataview-accessors.js",
+      "test/mjsunit/harmony/index-fields-nonextensible-global-proxy-no-lazy-feedback.js",
       "test/mjsunit/harmony/index-fields-nonextensible-global-proxy.js",
       "test/mjsunit/harmony/private-accessors.js",
       "test/mjsunit/harmony/private-reference-logical-assignment-short-circuit.js",
@@ -428,13 +429,17 @@
       "test/mjsunit/regress/regress-crbug-1259950.js",
       "test/mjsunit/regress/regress-crbug-1278086.js",
       "test/mjsunit/regress/regress-crbug-1321899-3.js",
+      "test/mjsunit/regress/regress-crbug-1321899-4.js",
       "test/mjsunit/regress/regress-crbug-1339722-3.js",
+      "test/mjsunit/regress/regress-crbug-1339722-4.js",
       "test/mjsunit/regress/regress-crbug-1339722-7.js",
+      "test/mjsunit/regress/regress-crbug-1339722-8.js",
       "test/mjsunit/regress/regress-crbug-1467028.js",
       "test/mjsunit/regress/regress-crbug-1500898.js",
       "test/mjsunit/regress/regress-module-namespace-tdz-element-exports.mjs",
       "test/mjsunit/regress/regress-v8-11360.js",
       "test/mjsunit/regress/regress-v8-12122.js",
+      "test/mjsunit/regress/regress-v8-12421-no-lazy-feedback.js",
       "test/mjsunit/regress/regress-v8-12421.js",
       "test/mjsunit/regress/regress-v8-12729-1.mjs",
       "test/mjsunit/regress/regress-v8-12729.mjs",
@@ -548,6 +553,7 @@
     "outcome": "fail",
     "reason": "Object Environment Record HasBinding includes inherited properties. Ekuma's strict assignment to the inherited writable binding creates an own global property. d8 throws ReferenceError and leaves the property inherited.",
     "paths": [
+      "test/mjsunit/regress/regress-1176504.js",
       "test/mjsunit/regress/regress-crbug-1105383.js"
     ]
   },
@@ -721,6 +727,7 @@
       "test/mjsunit/regress/regress-592046877.js",
       "test/mjsunit/regress/regress-596718.js",
       "test/mjsunit/regress/regress-693500.js",
+      "test/mjsunit/regress/regress-conditional-position.js",
       "test/mjsunit/regress/regress-crbug-109362.js",
       "test/mjsunit/regress/regress-crbug-1440685.js",
       "test/mjsunit/regress/regress-crbug-393988.js",
@@ -828,8 +835,16 @@
     "reason": "These tests require d8.test.createAccessCheckedObject and Realm.shared. d8-test-access-check also changes policies with d8.test.setAccessPolicy.",
     "paths": [
       "test/mjsunit/d8/d8-test-access-check.js",
+      "test/mjsunit/regress/regress-563235411.js",
       "test/mjsunit/regress/regress-580533679.js",
       "test/mjsunit/regress/regress-591829089.js"
+    ]
+  },
+  {
+    "outcome": "fail",
+    "reason": "Ekuma implements Error.prototype.stack as an accessor per the Error Stack Accessor proposal, which throws a TypeError on a non-object receiver. V8 converts undefined to the global proxy and returns undefined.",
+    "paths": [
+      "test/mjsunit/regress/regress-531513399-1.js"
     ]
   },
   {
