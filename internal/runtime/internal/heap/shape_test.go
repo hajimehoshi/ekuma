@@ -487,7 +487,7 @@ func TestSpaceSweepStaleAfterBoundedTransitionSweep(t *testing.T) {
 	runtime.GC()
 
 	longKey := r.NewSymbol(wtf8.String(strings.Repeat("L", 1200)+"_trigger"), true)
-	longChild := parent.With(longKey, heap.FlagsData)
+	longChild := parent.WithUnpolled(longKey, heap.FlagsData)
 	if got := parent.TransitionCount(); got <= 2 {
 		t.Fatalf("parent.TransitionCount() after bounded sweep = %d, want > 2", got)
 	}

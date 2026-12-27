@@ -377,7 +377,9 @@ func TestDefineMappedArgumentPollInterrupt(t *testing.T) {
 	poller := engine.PollerOf(cx)
 	cause := errors.New("test defineMappedArgument poll interrupt")
 	heap.PollerResetAllocDebt(poller)
-	heap.PollerChargeAlloc(poller, poll.Interval-1)
+	// Leave room for defineOrdinaryOwnProperty's Shape allocation charge so the poll triggers
+	// in sparsifyArgumentsMap after parameter 0 is unmapped.
+	heap.PollerChargeAlloc(poller, poll.Interval-512)
 	heap.PollerStartPollWatchdog(poller, 1, nil)
 	heap.PollerSetInterruptCause(poller, &cause)
 

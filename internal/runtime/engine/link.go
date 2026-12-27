@@ -116,7 +116,7 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 			s := heap.RealmObjectShape(cx.realmPart)
 			for _, k := range litKeys {
 				pacer.Step(poller)
-				s = s.With(keys[k], heap.FlagsData)
+				s = s.WithPoller(poller, keys[k], heap.FlagsData)
 			}
 			shapes[i] = s
 		}

@@ -96,7 +96,7 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 	oldCount := old.count
 	s := old
 	if !s.private && (s.count >= PrivateShapeThreshold || sp.builtins.building) {
-		s = s.privateCopy()
+		s = privateCopyMode(s, p)
 		o.shape = s
 		if sp.builtins.building {
 			sp.builtins.objects = append(sp.builtins.objects, o)
@@ -118,7 +118,7 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 		// Growing the slots moves the addresses held by global variable caches, which
 		// rely on the shape.
 		if s.renewOnAdd || ObjectSlotCount(o) == o.slotRoom() {
-			s = s.handOver()
+			s = handOverMode(s, p)
 			o.shape = s
 		}
 		s.table[key] = Prop{
@@ -167,7 +167,7 @@ func defineMode[P poll.Mode](r *RealmPart, poller P, o *Object, key *Object, val
 		return
 	}
 	if p.flags != flags {
-		r.setFlags(o, key, p, flags)
+		setFlagsMode(r.Space, poller, o, key, p, flags)
 	}
 	o.writeSlot(int(p.slot), val)
 	r.touchProto(o)
@@ -181,8 +181,12 @@ func (r *RealmPart) DefineAccessor(o *Object, key *Object, getter, setter *Objec
 
 // setFlags changes the attributes of the existing own property key of o.
 func (sp *Space) setFlags(o *Object, key *Object, p Prop, flags uint8) {
+	setFlagsMode(sp, &sp.Poller, o, key, p, flags)
+}
+
+func setFlagsMode[P poll.Mode](sp *Space, poller P, o *Object, key *Object, p Prop, flags uint8) {
 	// An inline cache may remember the shape, so the changed layout needs another one.
-	ObjectRenewShape(o)
+	objectRenewShapeMode(o, poller)
 	o.shape.table[key] = Prop{
 		slot:  p.slot,
 		flags: flags,
@@ -209,7 +213,7 @@ func RealmReplaceOwn(r *RealmPart, o *Object, k PropKey, val Value, flags uint8)
 		}
 		name = RealmIndexName(r, k.idx)
 	}
-	r.Define(o, name, val, flags)
+	defineMode(r, &r.Poller, o, name, val, flags)
 }
 
 // removeFromPrivate deletes the own named property key of o, which must exist, from the private
@@ -217,7 +221,7 @@ func RealmReplaceOwn(r *RealmPart, o *Object, k PropKey, val Value, flags uint8)
 func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	o.ensureArraySlotMeta()
 	old := o.shape
-	s := old.handOver()
+	s := handOverMode(old, &sp.Poller)
 	o.shape = s
 	s.count--
 	i := s.table[key].slot

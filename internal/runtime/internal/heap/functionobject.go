@@ -330,7 +330,7 @@ func realmMaterialize[P poll.Mode](r *RealmPart, p P, o *Object) {
 	if o.shape == r.shapes.function {
 		o.shape = r.shapes.materializedFunction
 	} else {
-		r.rebuildShape(o, o.shape.proto, OrdinaryRoot)
+		rebuildShapeMode(r.Space, poll.Noop{}, o, o.shape.proto, OrdinaryRoot)
 	}
 	if c := f.code; c != nil {
 		spaceAddMode(r.Space, poll.Noop{}, o, r.Key(KeyLength), Number(float64(c.length)), FlagConfigurable)

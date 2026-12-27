@@ -74,7 +74,7 @@ func NewGlobalObject(s *Shape, n int) *Object {
 	//ekuma:bounded-alloc context-free realm initialization requests zero or PrivateShapeThreshold slots
 	o.initSlots(make([]Value, 0, n))
 	o.pinned = pinnedGlobalSlots
-	ObjectMakePrivate(o)
+	objectMakePrivateMode(o, poll.Noop{})
 	return o
 }
 

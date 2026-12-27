@@ -843,7 +843,7 @@ func RealmShiftSparseElements(r *RealmPart, o *Object) (Value, bool) {
 	}
 	PollerFinishPollAt(&r.Space.Poller, int64(len(old.order)))
 	o.ensureArraySlotMeta()
-	s := old.handOver()
+	s := handOverMode(old, &r.Space.Poller)
 	o.shape = s
 	s.table = make(map[*Object]Prop)
 	first := Undefined

@@ -1447,7 +1447,7 @@ func ObjectMakeNonExtensible(o *Object) {
 	o.flags |= objNotExtensible
 	// The inline caches that add properties are keyed by shared shapes.
 	if !o.shape.private {
-		o.shape = o.shape.privateCopyBuilt(true, false, false)
+		o.shape = privateCopyBuiltMode(o.shape, &o.shape.space.Poller, true, false, false)
 	}
 }
 
@@ -1465,7 +1465,7 @@ func SpaceMarkLazyPrototype(sp *Space, o *Object) {
 		panic("storage: MarkLazyPrototype on non-object")
 	}
 	o.flags |= objExotic
-	sp.rebuildShape(o, o.shape.proto, DelegatedRoot)
+	rebuildShapeMode(sp, poll.Noop{}, o, o.shape.proto, DelegatedRoot)
 }
 
 // ObjectIsLazyPrototype reports whether o is an uninitialized lazy core built-in prototype.
@@ -1500,7 +1500,7 @@ func SpaceEndLazyPrototype(sp *Space, o *Object, family shapeFamily) {
 	if family != LazyFunctionRoot {
 		o.flags &^= objExotic
 	}
-	sp.rebuildShape(o, o.shape.proto, family)
+	rebuildShapeMode(sp, poll.Noop{}, o, o.shape.proto, family)
 }
 
 // ObjectHasProperties reports whether o has property storage, which primitive values lack.

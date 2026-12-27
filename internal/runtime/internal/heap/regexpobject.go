@@ -29,7 +29,7 @@ func RealmRegExpShape(r *RealmPart) *Shape {
 	if s := r.shapes.regExp; s != nil && s.proto == proto {
 		return s
 	}
-	s := RealmShapeFor(r, proto).With(r.Key(KeyLastIndex), FlagWritable)
+	s := shapeWithMode(RealmShapeFor(r, proto), poll.Noop{}, r.Key(KeyLastIndex), FlagWritable)
 	r.shapes.regExp = s
 	return s
 }

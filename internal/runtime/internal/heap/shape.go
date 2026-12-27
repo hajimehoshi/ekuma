@@ -491,6 +491,23 @@ const transCacheCheckInterval = 4096
 
 // With returns the shared shape that has key in addition to the properties of s.
 func (s *Shape) With(key *Object, flags uint8) *Shape {
+	if s.space == nil {
+		return shapeWithMode(s, poll.Noop{}, key, flags)
+	}
+	return shapeWithMode(s, &s.space.Poller, key, flags)
+}
+
+// WithPoller returns the shared shape that has key in addition to the properties of s,
+// using poller for allocation accounting and cooperative polling.
+func (s *Shape) WithPoller(poller poll.Poller, key *Object, flags uint8) *Shape {
+	if poller == nil || poller == (poll.Noop{}) {
+		return shapeWithMode(s, poll.Noop{}, key, flags)
+	}
+	return shapeWithMode(s, poll.Active{Poller: poller}, key, flags)
+}
+
+// WithUnpolled returns the shared shape that has key in addition to the properties of s without polling.
+func (s *Shape) WithUnpolled(key *Object, flags uint8) *Shape {
 	return shapeWithMode(s, poll.Noop{}, key, flags)
 }
 
@@ -780,18 +797,28 @@ func (s *Shape) without(key *Object) *Shape {
 	return t
 }
 
-// privateCopy returns a private shape with the properties of s in the same slots.
-func (s *Shape) privateCopy() *Shape {
-	return s.privateCopyBuilt(false, false, false)
+// privateCopyMode returns a private shape with the properties of s in the same slots.
+func privateCopyMode[P poll.Mode](s *Shape, p P) *Shape {
+	return privateCopyBuiltMode(s, p, false, false, false)
 }
 
-func (s *Shape) privateCopyBuilt(exact, seal, freeze bool) *Shape {
+func privateCopyBuiltMode[P poll.Mode](s *Shape, p P, exact, seal, freeze bool) *Shape {
 	if ValidateExec && s.private {
 		panic("storage: privateCopyBuilt on private shape")
 	}
 	hint := int(s.count)
 	if !exact {
 		hint += 8
+	}
+	if poll.Enabled[P]() && (s.space == nil || !s.space.builtins.building) {
+		poll.BeforeAllocFor[Shape](p, 1)
+		poll.BeforeAllocFor[struct {
+			key   *Object
+			value Prop
+		}](p, hint)
+		if s.count > 0 {
+			poll.BeforeAllocFor[*Object](p, int(s.count))
+		}
 	}
 	t := &Shape{
 		id:     s.space.allocShapeID(),
@@ -890,7 +917,7 @@ func objectSealOrFreezePlain[P poll.Mode](p P, o *Object, frozen bool) bool {
 	}
 	o.flags |= objNotExtensible
 	if !s.private {
-		o.shape = s.privateCopyBuilt(true, true, frozen)
+		o.shape = privateCopyBuiltMode(s, p, true, true, frozen)
 		if o.flags&objIsProto != 0 {
 			o.shape.space.protoEpoch++
 		}
@@ -913,7 +940,7 @@ func objectSealOrFreezePlain[P poll.Mode](p P, o *Object, frozen bool) bool {
 		}
 	}
 	if changed {
-		o.shape = s.handOver()
+		o.shape = handOverMode(s, p)
 		if o.flags&objIsProto != 0 {
 			o.shape.space.protoEpoch++
 		}
@@ -921,9 +948,12 @@ func objectSealOrFreezePlain[P poll.Mode](p P, o *Object, frozen bool) bool {
 	return true
 }
 
-// handOver returns a new private shape with the properties of the private shape s, which
+// handOverMode returns a new private shape with the properties of the private shape s, which
 // it takes from s. Only the object that has s may call it.
-func (s *Shape) handOver() *Shape {
+func handOverMode[P poll.Mode](s *Shape, p P) *Shape {
+	if poll.Enabled[P]() && (s.space == nil || !s.space.builtins.building) {
+		poll.BeforeAllocFor[Shape](p, 1)
+	}
 	t := &Shape{
 		id:      s.space.allocShapeID(),
 		space:   s.space,
@@ -1088,13 +1118,17 @@ func (s *Shape) packedNumShape() *Shape {
 // ObjectRenewShape gives o a private shape with the properties of its shape, which no inline cache
 // has seen.
 func ObjectRenewShape(o *Object) {
+	objectRenewShapeMode(o, &o.shape.space.Poller)
+}
+
+func objectRenewShapeMode[P poll.Mode](o *Object, p P) {
 	if o.flags&objPackedNumSlots != 0 {
 		o.unpackNumSlots()
 	}
 	if o.shape.private {
-		o.shape = o.shape.handOver()
+		o.shape = handOverMode(o.shape, p)
 	} else {
-		o.shape = o.shape.privateCopy()
+		o.shape = privateCopyMode(o.shape, p)
 	}
 }
 
@@ -1159,12 +1193,16 @@ func (o *Object) shrinkPrivate() {
 
 // rebuildShape preserves the slots of o when its prototype or named property behavior changes.
 func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
+	rebuildShapeMode(sp, &sp.Poller, o, proto, family)
+}
+
+func rebuildShapeMode[P poll.Mode](sp *Space, p P, o *Object, proto *Object, family shapeFamily) {
 	if o.flags&objPackedNumSlots != 0 {
 		o.unpackNumSlots()
 	}
 	old := o.shape
 	if old.private {
-		s := old.handOver()
+		s := handOverMode(old, p)
 		s.proto = proto
 		s.family = family
 		if proto != nil {
@@ -1176,19 +1214,23 @@ func (sp *Space) rebuildShape(o *Object, proto *Object, family shapeFamily) {
 	s := SpaceRootShape(sp, proto, old.realm, family)
 	//ekuma:bounded-loop unpolled loop runs only on shared shapes (<= PrivateShapeThreshold or fixed built-ins)
 	for _, k := range old.sharedKeys() {
-		p, _ := old.Lookup(k)
-		s = s.With(k, p.flags)
+		prop, _ := old.Lookup(k)
+		s = shapeWithMode(s, p, k, prop.flags)
 	}
 	o.shape = s
 }
 
 // ObjectMakePrivate gives o a shape of its own, so that no inline cache filled for another object applies to it.
 func ObjectMakePrivate(o *Object) {
+	objectMakePrivateMode(o, &o.shape.space.Poller)
+}
+
+func objectMakePrivateMode[P poll.Mode](o *Object, p P) {
 	if o.flags&objPackedNumSlots != 0 {
 		o.unpackNumSlots()
 	}
 	if !o.shape.private {
-		o.shape = o.shape.privateCopy()
+		o.shape = privateCopyMode(o.shape, p)
 	}
 }
 
