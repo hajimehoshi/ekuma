@@ -1129,6 +1129,7 @@ func (f *fn) finish() *bytecode.Func {
 		b.ClearFrom = b.NumParams
 		b.NumClear = b.NumRegs
 	}
+	b.BuildHandlerSpans(f.c.poll)
 
 	// Give the upvalues of the bindings of outer functions back to those functions.
 	for i, u := range slices.Backward(f.upvals) {

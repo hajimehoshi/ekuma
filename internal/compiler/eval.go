@@ -86,9 +86,12 @@ func isStaticEvalName(name string) bool {
 	return name == "this" || name == "new.target" || len(name) > 0 && (name[0] == '#' || name[0] == '%')
 }
 
+// maxEvalEnvDepth is the maximum captured evalEnv chain depth supported for direct eval.
+const maxEvalEnvDepth = 1 << 20
+
 // flattenEvalBindings populates vars by walking the parent-linked EvalBindings chain of es.
 func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars map[string]*bytecode.EvalVar) {
-	var envDepth uint16
+	var envDepth uint32
 	sameFunc := true
 	inner := true
 	var outerWiths int32
@@ -97,6 +100,9 @@ func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars map[string]*b
 	for node := es.Bindings; node != nil; node = node.Parent {
 		c.step()
 		if node.EnvLink {
+			if envDepth >= maxEvalEnvDepth {
+				c.failAt(0, "direct eval scope nesting limit exceeded")
+			}
 			envDepth++
 		}
 		for i := range node.Vars {
@@ -106,9 +112,12 @@ func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars map[string]*b
 			var depth int32
 			var local bool
 			var index int32
-			var vEnvDepth uint16
+			var vEnvDepth uint32
 
 			if node.IsEvalOuter {
+				if v.EnvDepth > maxEvalEnvDepth || v.VarEnvDepth > maxEvalEnvDepth {
+					c.failAt(0, "direct eval scope nesting limit exceeded")
+				}
 				inVarEnv = sameFunc && !es.Strict && v.InVarEnv
 				blocksVar = sameFunc && !es.Strict && v.BlocksVar
 				if es.Depth > 0 && !isStaticEvalName(v.Name) {

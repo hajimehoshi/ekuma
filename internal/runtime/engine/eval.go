@@ -278,6 +278,29 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 	}
 	var upvals []*heap.Upvalue
 	if n := len(p.Upvals); n > 0 {
+		var maxEnvDepth uint32
+		for j, d := range p.Upvals {
+			cx.PollAt(int64(j))
+			if d.EnvDepth > maxEnvDepth && d.Index >= 0 {
+				maxEnvDepth = d.EnvDepth
+			}
+		}
+		cx.FinishPollAt(int64(n))
+
+		var envs []*evalEnv
+		if maxEnvDepth > 1 {
+			envs = poll.MakeSlice[*evalEnv](cx, limits.NarrowInt(maxEnvDepth))
+			env := evalEnvHead
+			var steps int64
+			for step := uint32(0); step < maxEnvDepth && env != nil; step++ {
+				cx.PollAt(steps)
+				steps++
+				envs[step] = env
+				env = env.parent
+			}
+			cx.FinishPollAt(steps)
+		}
+
 		upvals = poll.MakeSlice[*heap.Upvalue](cx, n)
 		for j, d := range p.Upvals {
 			cx.PollAt(int64(j))
@@ -290,10 +313,11 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 					upvals[j] = heap.NewClosedUpvalue(heap.Undefined)
 				}
 			case d.EnvDepth > 0:
-				env := evalEnvHead
-				//ekuma:bounded-loop walks enclosing evalEnv chain bounded by parser maxDepth
-				for step := uint16(1); step < d.EnvDepth; step++ {
-					env = env.parent
+				var env *evalEnv
+				if maxEnvDepth == 1 {
+					env = evalEnvHead
+				} else {
+					env = envs[d.EnvDepth-1]
 				}
 				upvals[j] = env.upvals[d.Index]
 			case d.Local:

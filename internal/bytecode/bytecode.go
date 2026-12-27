@@ -17,6 +17,7 @@
 package bytecode
 
 import (
+	"cmp"
 	"math/big"
 	"sort"
 
@@ -209,9 +210,26 @@ type Handler struct {
 	Scopes int32
 }
 
+// HandlerSpan records the innermost covering exception handler and finally handler
+// starting at PC. Spans are sorted by strictly increasing PC.
+type HandlerSpan struct {
+	PC      int32
+	Handler int32
+	Finally int32
+}
+
+// handlerSpanThreshold is the minimum handler count at which BuildHandlerSpans builds
+// a binary-searchable span table instead of relying on linear scan.
+const handlerSpanThreshold = 16
+
 // UpvalDesc says where a closure finds a variable of an enclosing function.
 type UpvalDesc struct {
 	Index int32
+
+	// EnvDepth is nonzero for eval code upvalues fetched from the caller's captured evalEnv
+	// chain (1 = innermost evalEnv, 2 = its parent, and so on). When EnvDepth is 1 and Index
+	// is -1, the upvalue receives the caller's evalEnv object itself for nested direct eval.
+	EnvDepth uint32
 
 	// Local says whether [UpvalDesc.Index] is a register of the enclosing function or one of its
 	// upvalues.
@@ -221,11 +239,6 @@ type UpvalDesc struct {
 	// final value of the variable whenever the closure is created, so that the closure can keep
 	// a copy instead of sharing the variable. It is only set with [UpvalDesc.Local].
 	ByValue bool
-
-	// EnvDepth is nonzero for eval code upvalues fetched from the caller's captured evalEnv
-	// chain (1 = innermost evalEnv, 2 = its parent, and so on). When EnvDepth is 1 and Index
-	// is -1, the upvalue receives the caller's evalEnv object itself for nested direct eval.
-	EnvDepth uint16
 }
 
 // EvalEnvDesc lists the registers of one lexical scope captured into a shared evalEnv.
@@ -302,11 +315,12 @@ type Func struct {
 	// larger parent source.
 	SourceBackingLen int
 
-	Code     []Instr
-	Consts   []Const
-	Handlers []Handler
-	Upvals   []UpvalDesc
-	Protos   []*Func
+	Code         []Instr
+	Consts       []Const
+	Handlers     []Handler
+	HandlerSpans []HandlerSpan
+	Upvals       []UpvalDesc
+	Protos       []*Func
 
 	// Keys are the property names and variable names that instructions refer to.
 	Keys []wtf8.String
@@ -512,12 +526,153 @@ type EvalVar struct {
 	// Check says whether a read can find the variable uninitialized.
 	Check bool
 
+	EnvDepth    uint32
+	VarEnvDepth uint32
 	Local       bool
 	VarLocal    bool
 	VarCheck    bool
 	Catch       bool
-	EnvDepth    uint16
-	VarEnvDepth uint16
+}
+
+// BuildHandlerSpans builds a sorted PC-span index for f.Handlers when len(f.Handlers)
+// exceeds handlerSpanThreshold.
+func (f *Func) BuildHandlerSpans(poller poll.Poller) {
+	n := len(f.Handlers)
+	if n <= handlerSpanThreshold {
+		f.HandlerSpans = nil
+		return
+	}
+	order := poll.MakeSliceCap[int32](poller, 0, n)
+	var pacer poll.Pacer
+	for i, h := range f.Handlers {
+		pacer.Step(poller)
+		if h.Start < h.End {
+			order = append(order, int32(i))
+		}
+	}
+	if len(order) == 0 {
+		pacer.Flush(poller)
+		f.HandlerSpans = []HandlerSpan{{
+			PC:      0,
+			Handler: -1,
+			Finally: -1,
+		}}
+		return
+	}
+	poll.SortFunc(poller, order, poll.Interval, func(a, b int32) int {
+		ha, hb := f.Handlers[a], f.Handlers[b]
+		if c := cmp.Compare(ha.Start, hb.Start); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(hb.End, ha.End); c != 0 {
+			return c
+		}
+		return cmp.Compare(b, a)
+	})
+	type stackEntry struct {
+		idx int32
+		end int32
+		fin int32
+	}
+	spans := poll.MakeSliceCap[HandlerSpan](poller, 0, len(order)*2)
+	emit := func(pc, handler, fin int32) {
+		if len(spans) > 0 && spans[len(spans)-1].PC == pc {
+			spans[len(spans)-1].Handler = handler
+			spans[len(spans)-1].Finally = fin
+			if len(spans) >= 2 &&
+				spans[len(spans)-2].Handler == handler &&
+				spans[len(spans)-2].Finally == fin {
+				spans = spans[:len(spans)-1]
+			}
+			return
+		}
+		if len(spans) > 0 &&
+			spans[len(spans)-1].Handler == handler &&
+			spans[len(spans)-1].Finally == fin {
+			return
+		}
+		if len(spans) == 0 && handler < 0 && fin < 0 {
+			return
+		}
+		spans = append(spans, HandlerSpan{
+			PC:      pc,
+			Handler: handler,
+			Finally: fin,
+		})
+	}
+	var stack []stackEntry
+	for _, idx := range order {
+		pacer.Step(poller)
+		h := f.Handlers[idx]
+		for len(stack) > 0 && stack[len(stack)-1].end <= h.Start {
+			pacer.Step(poller)
+			popPC := stack[len(stack)-1].end
+			stack = stack[:len(stack)-1]
+			handler, fin := int32(-1), int32(-1)
+			if len(stack) > 0 {
+				top := stack[len(stack)-1]
+				handler, fin = top.idx, top.fin
+			}
+			emit(popPC, handler, fin)
+		}
+		fin := int32(-1)
+		if len(stack) > 0 {
+			fin = stack[len(stack)-1].fin
+		}
+		if h.Finally {
+			fin = idx
+		}
+		stack = append(stack, stackEntry{
+			idx: idx,
+			end: h.End,
+			fin: fin,
+		})
+		emit(h.Start, idx, fin)
+	}
+	for len(stack) > 0 {
+		pacer.Step(poller)
+		popPC := stack[len(stack)-1].end
+		stack = stack[:len(stack)-1]
+		handler, fin := int32(-1), int32(-1)
+		if len(stack) > 0 {
+			top := stack[len(stack)-1]
+			handler, fin = top.idx, top.fin
+		}
+		emit(popPC, handler, fin)
+	}
+	pacer.Flush(poller)
+	if len(spans) == 0 {
+		spans = []HandlerSpan{{
+			PC:      0,
+			Handler: -1,
+			Finally: -1,
+		}}
+	}
+	f.HandlerSpans = spans
+}
+
+// FindHandler returns the index in f.Handlers of the innermost handler covering pc,
+// or -1 if none covers pc. When closing is true, only Finally handlers match.
+func (f *Func) FindHandler(pc int32, closing bool) int {
+	if len(f.HandlerSpans) > 0 {
+		i := sort.Search(len(f.HandlerSpans), func(i int) bool {
+			return f.HandlerSpans[i].PC > pc
+		}) - 1
+		if i < 0 {
+			return -1
+		}
+		if closing {
+			return int(f.HandlerSpans[i].Finally)
+		}
+		return int(f.HandlerSpans[i].Handler)
+	}
+	//ekuma:bounded-loop linear scan only runs when HandlerSpans is absent (len(Handlers) <= handlerSpanThreshold)
+	for i, h := range f.Handlers {
+		if pc >= h.Start && pc < h.End && (!closing || h.Finally) {
+			return i
+		}
+	}
+	return -1
 }
 
 // Position returns the 1-based source line and column of the instruction at pc,
