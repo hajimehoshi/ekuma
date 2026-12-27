@@ -236,6 +236,42 @@ func TestSingleIndexPartialDrainCompacts(t *testing.T) {
 	})
 }
 
+func TestCompactZeroedTrimsLeadingAndTrailingZeros(t *testing.T) {
+	const n = 256
+	var lists waiterlist.Lists[int]
+	waiters := make([]*waiterlist.Waiter[int], n)
+	for i := range n {
+		waiters[i] = &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(0, waiters[i])
+	}
+	// Remove everything except two live anchors at n/2 and n-1 so the span n/2
+	// stays above backingCap/4 while listed*4 < backingCap triggers compactZeroed.
+	for i := range n {
+		if i == n/2 || i == n-1 {
+			continue
+		}
+		if !lists.Remove(waiters[i]) {
+			t.Fatalf("Remove(%d) = false, want true", i)
+		}
+	}
+	if got := lists.ListEntriesLen(0); got > n-n/2 {
+		t.Errorf("ListEntriesLen after removing leading half = %d, want <= %d", got, n-n/2)
+	}
+	// Removing the trailing anchor should trim trailing zeros down to the single remaining anchor.
+	if !lists.Remove(waiters[n-1]) {
+		t.Fatal("Remove(trailing anchor) = false, want true")
+	}
+	if got := lists.ListEntriesLen(0); got != 1 {
+		t.Errorf("ListEntriesLen after removing trailing anchor = %d, want 1", got)
+	}
+	rem := lists.RemoveFirst(0, math.Inf(1))
+	if len(rem) != 1 || rem[0] != waiters[n/2] {
+		t.Errorf("remaining waiter = %v, want [%v]", rem, waiters[n/2])
+	}
+}
+
 func TestAddNoShadingDeadWaiterDuringConcurrentGC(t *testing.T) {
 	for _, tc := range []struct {
 		name      string

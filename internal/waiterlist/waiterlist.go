@@ -301,6 +301,10 @@ func (l *list[T]) compactZeroed() {
 		l.entries = compacted
 		l.base += lead
 		l.head = 0
+	} else {
+		l.entries = l.entries[lead:tail]
+		l.base += lead
+		l.head += lead
 	}
 }
 

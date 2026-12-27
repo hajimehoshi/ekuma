@@ -21,3 +21,12 @@ func (s *Lists[T]) ListBackingCap(index int) int {
 	}
 	return l.head + cap(l.entries)
 }
+
+// ListEntriesLen returns the active slice length of the list at index, or 0 if absent.
+func (s *Lists[T]) ListEntriesLen(index int) int {
+	l := s.lists.At(index)
+	if l == nil {
+		return 0
+	}
+	return len(l.entries)
+}
