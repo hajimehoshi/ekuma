@@ -136,6 +136,12 @@ func CurrentGCEpoch() uint32 {
 	return currentGCEpoch()
 }
 
+// GCCyclesElapsed reports whether at least two completed GC cycles have elapsed since lastEpoch,
+// returning the current GC epoch.
+func GCCyclesElapsed(lastEpoch uint32) (uint32, bool) {
+	return gcCyclesElapsed(lastEpoch)
+}
+
 // SpaceNeedsSweep reports whether sp has weak or idle tables eligible for epoch sweeping.
 func SpaceNeedsSweep(sp *Space) bool {
 	return sp.sparseIndices.retainedCount() > maxIdleSparseIndices ||

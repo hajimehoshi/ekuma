@@ -1321,3 +1321,175 @@ func TestWeakPrimsRebuildNoShadingDeadKeys(t *testing.T) {
 	runtime.KeepAlive(table)
 	runtime.KeepAlive(liveKeys)
 }
+
+func TestLargeStringTableDefersSweepInSameEpochAndChargesAlloc(t *testing.T) {
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
+	r := heap.NewTestArrayRealm()
+	heap.SpaceInitPrimitiveShapes(r.Space)
+	pad := strings.Repeat("a", 1200)
+
+	// Insert one large string, drop it, and run one GC cycle (< 2 cycles elapsed) so the dead
+	// entry stays in the table unless largeStringSweep runs prematurely.
+	var deadWeak weak.Pointer[heap.Object]
+	func() {
+		o := r.Intern(wtf8.String("dead_" + pad))
+		deadWeak = weak.Make(o)
+	}()
+	ep0 := heap.LargeInternedEpochForTest(r)
+	runtime.GC()
+	if deadWeak.Value() != nil {
+		t.Fatal("dead large interned string was not collected by GC")
+	}
+
+	// Interning > 200 distinct large strings within the same GC epoch must defer largeStringSweep
+	// while advancing sweepAt, leaving the dead entry unswept and epoch unchanged.
+	const count = 250
+	live := make([]*heap.Object, count)
+	for i := range count {
+		live[i] = r.Intern(wtf8.String(fmt.Sprintf("%04d_%s", i, pad)))
+	}
+	if got := heap.LargeInternedCountForTest(r); got != count+1 {
+		t.Errorf("large interned bucket count = %d, want %d (sweep should be deferred)", got, count+1)
+	}
+	if got := heap.LargeInternedEpochForTest(r); got != ep0 {
+		t.Errorf("large interned epoch = %d, want %d (unchanged)", got, ep0)
+	}
+	if got := heap.LargeInternedSweepAtForTest(r); got < count+1 {
+		t.Errorf("large interned sweepAt = %d, want >= %d", got, count+1)
+	}
+	runtime.KeepAlive(live)
+
+	// Verify largeStringStoreHash charges allocation debt for both new map buckets and
+	// hash-collision b.extra growth, as well as RegisteredSymbol churn.
+	var tbl heap.LargeStringTableForTest
+	objs := make([]*heap.Object, 2048)
+	for i := range objs {
+		objs[i] = heap.NewLargeInternedObjectForTest(r, wtf8.String(fmt.Sprintf("k%04d_%s", i, pad)), false)
+	}
+	heap.PollerResetAllocDebt(&r.Space.Poller)
+	heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+	for i, o := range objs {
+		tbl.AddHashPolled(&r.Space.Poller, uint64(i+1), o)
+	}
+	if polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller); polls == 0 {
+		t.Error("largeStringTable distinct-bucket inserts triggered 0 polls, want allocation debt polls")
+	}
+
+	var collTbl heap.LargeStringTableForTest
+	heap.PollerResetAllocDebt(&r.Space.Poller)
+	heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+	for _, o := range objs {
+		collTbl.AddHashPolled(&r.Space.Poller, 42, o)
+	}
+	if polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller); polls == 0 {
+		t.Error("largeStringTable collision-chain growth triggered 0 polls, want allocation debt polls")
+	}
+	runtime.KeepAlive(objs)
+
+	heap.PollerResetAllocDebt(&r.Space.Poller)
+	heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+	syms := make([]*heap.Object, 2000)
+	for i := range syms {
+		syms[i] = r.RegisteredSymbol(wtf8.String(fmt.Sprintf("sym%04d_%s", i, pad)))
+	}
+	if polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller); polls == 0 {
+		t.Error("RegisteredSymbol large-key inserts triggered 0 polls, want allocation debt polls")
+	}
+	runtime.KeepAlive(syms)
+}
+
+func TestLargeStringTableNoShadingDeadEntries(t *testing.T) {
+	pad := strings.Repeat("x", 1200)
+	for _, tc := range []struct {
+		name   string
+		insert func(r *heap.RealmPart, s wtf8.String) *heap.Object
+	}{
+		{
+			name: "InternedStrings",
+			insert: func(r *heap.RealmPart, s wtf8.String) *heap.Object {
+				return r.Intern(s)
+			},
+		},
+		{
+			name: "RegisteredSymbols",
+			insert: func(r *heap.RealmPart, s wtf8.String) *heap.Object {
+				return r.RegisteredSymbol(s)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := heap.NewTestArrayRealm()
+			heap.SpaceInitPrimitiveShapes(r.Space)
+
+			// Seed past largeInternedMinSweep (64) so churn exercises threshold checks.
+			const initial = 80
+			initialLive := make([]*heap.Object, initial)
+			for i := range initial {
+				initialLive[i] = tc.insert(r, wtf8.String(fmt.Sprintf("live_%04d_%s", i, pad)))
+			}
+
+			const deadCount = 32
+			deadRefs := make([]weak.Pointer[heap.Object], deadCount)
+			func() {
+				for i := range deadCount {
+					o := tc.insert(r, wtf8.String(fmt.Sprintf("dead_%04d_%s", i, pad)))
+					deadRefs[i] = weak.Make(o)
+				}
+			}()
+
+			if runtime.GOARCH == "wasm" {
+				for round := range 8 {
+					runtime.GC()
+					for i := range 64 {
+						tc.insert(r, wtf8.String(fmt.Sprintf("churn_%d_%d_%s", round, i, pad)))
+					}
+					allDead := true
+					for _, ref := range deadRefs {
+						if ref.Value() != nil {
+							allDead = false
+							break
+						}
+					}
+					if allDead {
+						break
+					}
+				}
+			} else {
+				var cycles atomic.Int32
+				var stop atomic.Bool
+				var wg sync.WaitGroup
+				wg.Go(func() {
+					for !stop.Load() {
+						runtime.GC()
+						cycles.Add(1)
+						runtime.Gosched()
+					}
+				})
+
+				for i := 0; cycles.Load() < 6; i++ {
+					tc.insert(r, wtf8.String(fmt.Sprintf("churn_%d_%s", i, pad)))
+					if i&63 == 0 {
+						runtime.Gosched()
+					}
+				}
+				stop.Store(true)
+				wg.Wait()
+			}
+
+			var alive int
+			for _, ref := range deadRefs {
+				if ref.Value() != nil {
+					alive++
+				}
+			}
+			if alive != 0 {
+				t.Errorf("%d of %d dead %s were shaded by largeStringSweep during churn", alive, deadCount, tc.name)
+			}
+			runtime.KeepAlive(initialLive)
+			runtime.KeepAlive(r)
+		})
+	}
+}

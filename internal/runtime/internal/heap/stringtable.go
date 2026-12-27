@@ -123,26 +123,34 @@ func largeStringLookupHash[P poll.Mode](t *largeStringTable, p P, h uint64, s wt
 
 func largeStringAddHash[P poll.Mode](t *largeStringTable, p P, h uint64, o *Object) bool {
 	var byteSwept bool
-	var swept bool
 	t.addedBytes += int64(len(ObjectRawString(o)))
-	if t.addedBytes >= internedBytesMinSweep {
-		if currentGCEpoch() != t.epoch {
-			t.addedBytes = 0
-			largeStringSweep(t, p)
-			byteSwept = true
-			swept = true
+	if len(t.entries) > 0 {
+		var swept bool
+		if t.addedBytes >= internedBytesMinSweep {
+			if _, ok := gcCyclesElapsed(t.epoch); ok {
+				t.addedBytes = 0
+				largeStringSweep(t, p)
+				byteSwept = true
+				swept = true
+			}
 		}
-	}
-	if !swept {
-		if len(t.entries) >= max(t.sweepAt, largeInternedMinSweep) {
-			largeStringSweep(t, p)
-		} else if len(t.entries) >= largeInternedMinSweep {
-			t.inserts++
-			if t.inserts >= sweptMinInserts {
-				t.inserts = 0
-				if currentGCEpoch() != t.epoch {
+		if !swept {
+			if n := len(t.entries); n >= max(t.sweepAt, largeInternedMinSweep) {
+				if _, ok := gcCyclesElapsed(t.epoch); ok {
 					t.addedBytes = 0
 					largeStringSweep(t, p)
+				} else {
+					t.sweepAt = n + n/2
+					t.inserts = 0
+				}
+			} else if n >= largeInternedMinSweep {
+				t.inserts++
+				if t.inserts >= sweptMinInserts {
+					t.inserts = 0
+					if _, ok := gcCyclesElapsed(t.epoch); ok {
+						t.addedBytes = 0
+						largeStringSweep(t, p)
+					}
 				}
 			}
 		}
@@ -152,10 +160,6 @@ func largeStringAddHash[P poll.Mode](t *largeStringTable, p P, h uint64, o *Obje
 }
 
 func largeStringStoreHash[P poll.Mode](t *largeStringTable, p P, h uint64, o *Object) {
-	if t.entries == nil {
-		t.entries = map[uint64]largeStringBucket{}
-		t.epoch = currentGCEpoch()
-	}
 	var ref sweptRef[Object]
 	if isKept(o) {
 		ref = sweptRef[Object]{
@@ -168,6 +172,16 @@ func largeStringStoreHash[P poll.Mode](t *largeStringTable, p P, h uint64, o *Ob
 	}
 	b, ok := t.entries[h]
 	if !ok {
+		if poll.Enabled[P]() {
+			poll.BeforeAllocFor[struct {
+				key uint64
+				val largeStringBucket
+			}](p, 1)
+		}
+		if t.entries == nil {
+			t.entries = map[uint64]largeStringBucket{}
+			t.epoch = currentGCEpoch()
+		}
 		t.entries[h] = largeStringBucket{
 			only: ref,
 		}
@@ -191,6 +205,9 @@ func largeStringStoreHash[P poll.Mode](t *largeStringTable, p P, h uint64, o *Ob
 		}
 	}
 	poll.Flush(&pacer, p)
+	if poll.Enabled[P]() && len(b.extra) == cap(b.extra) {
+		poll.BeforeAllocFor[sweptRef[Object]](p, max(1, cap(b.extra)*2))
+	}
 	b.extra = append(b.extra, ref)
 	t.entries[h] = b
 	t.count++
@@ -538,8 +555,10 @@ func stringTableAddLargeHash[P poll.Mode](t *stringTable, p P, h uint64, s wtf8.
 	if units != 0 {
 		o.cacheStringLength(units)
 	}
-	if largeStringAddHash(&t.large, p, h, o) && len(t.interned.entries) < internedMinSweep && currentGCEpoch() != t.interned.epoch {
-		sweptTableSweep(&t.interned, p, isKept)
+	if largeStringAddHash(&t.large, p, h, o) && len(t.interned.entries) > 0 && len(t.interned.entries) < internedMinSweep {
+		if _, ok := gcCyclesElapsed(t.interned.epoch); ok {
+			sweptTableSweep(&t.interned, p, isKept)
+		}
 	}
 	return o
 }

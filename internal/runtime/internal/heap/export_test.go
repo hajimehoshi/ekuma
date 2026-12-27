@@ -209,8 +209,20 @@ func (l *LargeStringTableForTest) AddHash(h uint64, o *Object) {
 	largeStringAddHash(&l.t, poll.Noop{}, h, o)
 }
 
+func (l *LargeStringTableForTest) AddHashPolled(p poll.Poller, h uint64, o *Object) {
+	largeStringAddHash(&l.t, poll.Active{Poller: p}, h, o)
+}
+
 func (l *LargeStringTableForTest) Sweep() {
 	largeStringSweep(&l.t, poll.Noop{})
+}
+
+func (l *LargeStringTableForTest) SweepAt() int {
+	return l.t.sweepAt
+}
+
+func (l *LargeStringTableForTest) Epoch() uint32 {
+	return l.t.epoch
 }
 
 func (l *LargeStringTableForTest) Count() int {
@@ -494,6 +506,16 @@ func PinSlotsForTest(o *Object) []Value {
 // LargeInternedCountForTest returns the number of entries in r.strings.large.entries.
 func LargeInternedCountForTest(r *RealmPart) int {
 	return len(r.strings.large.entries)
+}
+
+// LargeInternedSweepAtForTest returns r.strings.large.sweepAt.
+func LargeInternedSweepAtForTest(r *RealmPart) int {
+	return r.strings.large.sweepAt
+}
+
+// LargeInternedEpochForTest returns r.strings.large.epoch.
+func LargeInternedEpochForTest(r *RealmPart) uint32 {
+	return r.strings.large.epoch
 }
 
 // WeakPrimsIsNilForTest reports whether t.prims is nil.
