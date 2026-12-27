@@ -7019,16 +7019,6 @@ func BadFallthrough(ag *agent, n int64) {
 // modulo or power-of-two bitmask against a poll interval constant without a residual accounting
 // call in the same function. Prefer poll.Pacer + Flush for new code.
 var manualModuloPollAllowlist = map[string]string{
-	"regexp.Matcher.backref":                              "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.Matcher.hasPrefix":                            "chunk remainder calculation for scanChunk",
-	"regexp.Matcher.markIteration":                        "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.Matcher.repEnd":                               "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.Matcher.resultsNonASCIIMany":                  "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.Matcher.resultsSlow":                          "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.Matcher.run":                                  "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.Matcher.runASCII":                             "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.Matcher.unwind":                               "hot matcher loop; migrate to poll.Pacer or caller work accounting",
-	"regexp.charSet.normalizeInto":                        "legacy bitmask poll counter; migrate to poll.Pacer",
 	"runtime/collection.Table.Keys":                       "legacy bitmask poll counter; migrate to poll.Pacer",
 	"runtime/collection.Table.Next":                       "legacy bitmask poll counter; migrate to poll.Pacer",
 	"runtime/collection.Table.copyLive":                   "legacy modulo poll counter; migrate to poll.Pacer",

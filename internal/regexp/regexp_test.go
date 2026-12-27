@@ -2253,3 +2253,120 @@ func TestPollMatchMissPaths(t *testing.T) {
 		})
 	}
 }
+
+type allocChargePoller struct {
+	polls        int
+	charged      int
+	totalCharged int
+}
+
+func (p *allocChargePoller) Poll() {
+	p.polls++
+}
+
+func (p *allocChargePoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+	p.totalCharged += bytes
+	for p.charged >= poll.Interval {
+		p.charged -= poll.Interval
+		p.polls++
+	}
+}
+
+func TestStringsNodeSortFlushResidual(t *testing.T) {
+	const prefixLen = 499
+	makePair := func() [][]rune {
+		a := make([]rune, prefixLen+1)
+		b := make([]rune, prefixLen+1)
+		for i := range prefixLen {
+			a[i] = 'a'
+			b[i] = 'a'
+		}
+		a[prefixLen] = 'b'
+		b[prefixLen] = 'a'
+		return [][]rune{a, b}
+	}
+
+	var p allocChargePoller
+	regexp.SortStringsNodeForTest(&p, makePair())
+	if p.polls != 0 {
+		t.Errorf("single small sort triggered %d polls, want 0", p.polls)
+	}
+	if p.totalCharged < prefixLen {
+		t.Errorf("single small sort charged %d, want at least %d", p.totalCharged, prefixLen)
+	}
+
+	const calls = (poll.Interval / prefixLen) + 10
+	for range calls {
+		regexp.SortStringsNodeForTest(&p, makePair())
+	}
+	if p.polls < 1 {
+		t.Errorf("after %d small sorts (totalCharged=%d), got %d polls, want at least 1", calls+1, p.totalCharged, p.polls)
+	}
+}
+
+func TestPollMatcherResidualAccounting(t *testing.T) {
+	primer := mustCompile(t, `.`, "")
+
+	t.Run("DirtyCaptures", func(t *testing.T) {
+		// 500 capture groups (1000 dirty capture slots cleared per Match attempt) with a leading
+		// [xy] that enters run/runASCII and immediately fails on [z0] so each attempt does almost
+		// no instruction work beyond clearing dirty captures.
+		re := mustCompile(t, wtf8.String("^[xy][z0]"+strings.Repeat("(a)?", 500)), "")
+		asciiInput := wtf8.String("x")
+		nonASCIIInput := wtf8.String("x\u00e9")
+
+		runRepeated := func(input wtf8.String) int {
+			var m regexp.Matcher
+			var p tickPoller
+			// Prime the matcher so the initial step budget is full before the attempts under test.
+			mustMatch(t, primer, &p, &m, "x", 0)
+			p.n = 0
+			for range 50 {
+				if got := mustMatch(t, re, &p, &m, input, 0); got != nil {
+					t.Fatalf("Match(%q) = %v, want nil", input, got)
+				}
+			}
+			return p.n
+		}
+
+		asciiPolls := runRepeated(asciiInput)
+		nonASCIIPolls := runRepeated(nonASCIIInput)
+		if asciiPolls < 2 {
+			t.Errorf("ASCII repeated dirty-capture clears polled %d times, want at least 2", asciiPolls)
+		}
+		if asciiPolls != nonASCIIPolls {
+			t.Errorf("repeated dirty-capture clears polls: ASCII = %d, non-ASCII = %d", asciiPolls, nonASCIIPolls)
+		}
+	})
+
+	t.Run("NegativeLookaheadUnwind", func(t *testing.T) {
+		// Each attempt matches a 200-iteration negative lookahead, pushing < pollInterval frames
+		// and unwinding them on lookahead failure; repeated attempts accumulate in m.steps.
+		re := mustCompile(t, `^(?!(?:a|b){200})[az]`, "")
+		asciiInput := wtf8.String(strings.Repeat("a", 200))
+		nonASCIIInput := wtf8.String(strings.Repeat("a", 200) + "\u00e9")
+
+		runRepeated := func(input wtf8.String) int {
+			var m regexp.Matcher
+			var p tickPoller
+			mustMatch(t, primer, &p, &m, "x", 0)
+			p.n = 0
+			for range 40 {
+				if got := mustMatch(t, re, &p, &m, input, 0); got != nil {
+					t.Fatalf("Match(%q) = %v, want nil", input, got)
+				}
+			}
+			return p.n
+		}
+
+		asciiPolls := runRepeated(asciiInput)
+		nonASCIIPolls := runRepeated(nonASCIIInput)
+		if asciiPolls < 2 {
+			t.Errorf("ASCII repeated negative-lookahead unwinds polled %d times, want at least 2", asciiPolls)
+		}
+		if asciiPolls != nonASCIIPolls {
+			t.Errorf("repeated negative-lookahead unwinds polls: ASCII = %d, non-ASCII = %d", asciiPolls, nonASCIIPolls)
+		}
+	})
+}

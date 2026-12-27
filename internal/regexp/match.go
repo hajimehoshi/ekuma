@@ -980,7 +980,7 @@ func (m *Matcher) resultsSlow() []int {
 	m.out = m.out[:n]
 	if m.ascii {
 		for i := 0; i < n; i += 2 {
-			if i > 0 && i&(pollInterval-1) == 0 {
+			if m.steps--; m.steps <= 0 {
 				m.poll()
 			}
 			a, b := m.caps[i], m.caps[i+1]
@@ -1025,7 +1025,7 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 	// nested or out-of-order captures scans the subject at most once.
 	m.order = m.order[:0]
 	for i := 0; i < n; i += 2 {
-		if i > 0 && i&(pollInterval-1) == 0 {
+		if m.steps--; m.steps <= 0 {
 			m.poll()
 		}
 		if m.caps[i] < 0 || m.caps[i+1] < 0 {
@@ -1053,7 +1053,7 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 	curByte, curUnit := m.last.Byte, m.last.Unit
 	s := m.s
 	for k := 1; k < len(m.order); k++ {
-		if k&(pollInterval-1) == 0 {
+		if m.steps--; m.steps <= 0 {
 			m.poll()
 		}
 		idx := m.order[k]
@@ -1315,7 +1315,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 	if m.dirty > 2 {
 		c := m.caps[2:m.dirty]
 		for i := range c {
-			if i > 0 && i&(pollInterval-1) == 0 {
+			if m.steps--; m.steps <= 0 {
 				m.poll()
 			}
 			c[i] = -1
@@ -1473,8 +1473,8 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			}
 			// Keep the effects but drop the alternatives inside the lookaround.
 			out := mark
-			for i, f := range m.stack[mark+1:] {
-				if i > 0 && i&(pollInterval-1) == 0 {
+			for _, f := range m.stack[mark+1:] {
+				if m.steps--; m.steps <= 0 {
 					m.poll()
 				}
 				if f.kind == fCap || f.kind == fReg {
@@ -1727,17 +1727,11 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 	caps := m.caps
 	if m.dirty > 2 {
 		c := caps[2:m.dirty]
-		if len(c) <= pollInterval {
-			for i := range c {
-				c[i] = -1
+		for i := range c {
+			if m.steps--; m.steps <= 0 {
+				m.poll()
 			}
-		} else {
-			for i := range c {
-				if i > 0 && i&(pollInterval-1) == 0 {
-					m.poll()
-				}
-				c[i] = -1
-			}
+			c[i] = -1
 		}
 	}
 	if len(caps) > 2 {
@@ -1933,8 +1927,8 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				goto fail
 			}
 			out := mark
-			for i, f := range m.stack[mark+1:] {
-				if i > 0 && i&(pollInterval-1) == 0 {
+			for _, f := range m.stack[mark+1:] {
+				if steps--; steps <= 0 {
 					m.poll()
 					steps = m.steps
 				}
@@ -2246,22 +2240,21 @@ func (m *Matcher) hasPrefix(s, prefix wtf8.String) bool {
 		m.chargeScan(len(prefix))
 		return s[:len(prefix)] == prefix
 	}
+	var last int
 	for off := 0; off < len(prefix); {
 		if off > 0 {
 			m.poll()
 		}
-		end := off + min(scanChunk, len(prefix)-off)
+		chunk := min(scanChunk, len(prefix)-off)
+		end := off + chunk
 		if s[off:end] != prefix[off:end] {
-			m.chargeScan(end - off)
+			m.chargeScan(chunk)
 			return false
 		}
+		last = chunk
 		off = end
 	}
-	if rem := len(prefix) % scanChunk; rem > 0 {
-		m.chargeScan(rem)
-	} else {
-		m.chargeScan(scanChunk)
-	}
+	m.chargeScan(last)
 	return true
 }
 
@@ -2273,7 +2266,7 @@ func (m *Matcher) hasPrefix(s, prefix wtf8.String) bool {
 
 func (m *Matcher) markIteration(in *inst, pos int) bool {
 	for i := int(in.y); i < int(in.z); i++ {
-		if k := i - int(in.y); k > 0 && k&(pollInterval-1) == 0 {
+		if m.steps--; m.steps <= 0 {
 			m.poll()
 		}
 		if m.caps[i] >= 0 {
@@ -2312,9 +2305,8 @@ func (m *Matcher) repEnd(in *inst, pos int) bool {
 			// Scan back to markIteration's fReg(startReg) to see whether sub left any choices.
 			bodyMark := len(m.stack)
 			hasChoice := false
-			steps := 0
 			for i, f := range slices.Backward(m.stack) {
-				if steps++; steps&(pollInterval-1) == 0 {
+				if m.steps--; m.steps <= 0 {
 					m.poll()
 				}
 				if f.kind == fReg && f.n == startReg {
@@ -2367,9 +2359,8 @@ func (m *Matcher) repSkipBacktrack(f frame) (pc, pos int, ok bool) {
 
 // unwind pops the frames down to and including the frame at mark, undoing their effects.
 func (m *Matcher) unwind(mark int) {
-	steps := 0
 	for len(m.stack) > mark {
-		if steps++; steps&(pollInterval-1) == 0 {
+		if m.steps--; m.steps <= 0 {
 			m.poll()
 		}
 		f := m.stack[len(m.stack)-1]
@@ -2639,21 +2630,13 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 			start, end = a, b
 		}
 	} else {
-		scanned := 0
-		for i, g := range refs {
-			scanned++
+		for _, g := range refs {
+			if m.steps--; m.steps <= 0 {
+				m.poll()
+			}
 			if a, b := m.caps[2*g], m.caps[2*g+1]; a >= 0 && b >= 0 {
 				start, end = a, b
 				break
-			}
-			if i > 0 && i&(pollInterval-1) == 0 {
-				m.poll()
-				scanned = 0
-			}
-		}
-		if scanned > 0 {
-			if m.steps -= scanned; m.steps <= 0 {
-				m.poll()
 			}
 		}
 	}

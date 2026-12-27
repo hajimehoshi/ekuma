@@ -69,17 +69,17 @@ func (s charSet) normalizeInto(poller poll.Poller, scratch *[]charRange) charSet
 	if n <= 1 {
 		return s
 	}
+	var pacer poll.Pacer
 	ok := true
 	for i := 2; i < len(s); i += 2 {
-		if poller != nil && i&(pollSteps-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if s[i] <= s[i-1]+1 {
 			ok = false
 			break
 		}
 	}
 	if ok {
+		pacer.Flush(poller)
 		return s
 	}
 	var ps []charRange
@@ -96,9 +96,7 @@ func (s charSet) normalizeInto(poller poll.Poller, scratch *[]charRange) charSet
 		out = poll.MakeSlice[rune](poller, len(s))[:0]
 	}
 	for i := range ps {
-		if poller != nil && i&(pollSteps-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		ps[i] = charRange{
 			lo: s[2*i],
 			hi: s[2*i+1],
@@ -107,16 +105,15 @@ func (s charSet) normalizeInto(poller poll.Poller, scratch *[]charRange) charSet
 	poll.SortFunc(poller, ps, charSetCompactThreshold, func(a, b charRange) int {
 		return int(a.lo - b.lo)
 	})
-	for i, p := range ps {
-		if poller != nil && i&(pollSteps-1) == 0 {
-			poller.Poll()
-		}
+	for _, p := range ps {
+		pacer.Step(poller)
 		if k := len(out); k > 0 && p.lo <= out[k-1]+1 {
 			out[k-1] = max(out[k-1], p.hi)
 			continue
 		}
 		out = append(out, p.lo, p.hi)
 	}
+	pacer.Flush(poller)
 	return out
 }
 

@@ -2187,26 +2187,18 @@ func (p *parser) classValueNode(v classValue) *node {
 // set, then of the empty string when it is one of the strings.
 func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 	p.step(len(strs) + 1)
-	var cmpSteps int
+	var cmpPacer poll.Pacer
 	//ekuma:bounded-stdlib sorts and deduplicates string-property alternatives bounded by pattern or Unicode property table
 	slices.SortStableFunc(strs, func(a, b []rune) int {
-		cmpSteps++
-		if cmpSteps >= pollSteps {
-			cmpSteps = 0
-			p.poll()
-		}
+		cmpPacer.Step(p.poller)
 		if len(a) != len(b) {
 			return len(b) - len(a)
 		}
 		for off := 0; off < len(a); {
-			chunk := min(len(a)-off, pollSteps-cmpSteps)
+			chunk := min(len(a)-off, pollSteps)
 			//ekuma:bounded-stdlib sorts and deduplicates string-property alternatives bounded by pattern or Unicode property table
 			c := slices.Compare(a[off:off+chunk], b[off:off+chunk])
-			cmpSteps += chunk
-			if cmpSteps >= pollSteps {
-				cmpSteps = 0
-				p.poll()
-			}
+			cmpPacer.Steps(p.poller, chunk)
 			if c != 0 {
 				return c
 			}
@@ -2214,6 +2206,7 @@ func (p *parser) stringsNode(strs [][]rune, set charSet) *node {
 		}
 		return 0
 	})
+	cmpPacer.Flush(p.poller)
 	return p.stringsNodeSorted(strs, set)
 }
 
