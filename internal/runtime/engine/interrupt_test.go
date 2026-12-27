@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -988,4 +989,170 @@ func TestInterruptSubChunkKernels(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestInterruptControlFlowFixes(t *testing.T) {
+	t.Run("DeepBindInstanceOfTryCatch", func(t *testing.T) {
+		cx := newTestContext(t)
+		cause := errors.New("stop-instanceof")
+		n := limits.MaxEngineNatives + 200
+		setup := `var f = function() {}; for (var i = 0; i < ` + itoa(n) + `; i++) { f = f.bind(null); } var caught = false;`
+		if _, err := runScript(cx, "setup", setup); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		go func() {
+			time.Sleep(10 * time.Millisecond)
+			cx.Interrupt(cause)
+		}()
+		_, err := runScript(cx, "loop", `
+			for (var j = 0; j < 100000; j++) {
+				try {
+					({}) instanceof f;
+				} catch (e) {
+					caught = true;
+				}
+			}
+		`)
+		if !errors.Is(err, cause) {
+			t.Errorf("got %v, want %v", err, cause)
+		}
+		caughtKey := cx.Intern("caught")
+		v, ok := heap.DiagnosticDataProperty(cx.GlobalObject().Object(), caughtKey)
+		if !ok || !v.IsBool() || heap.ToBoolean(v) {
+			t.Errorf("caught = %v (ok=%v), want false", v, ok)
+		}
+	})
+
+	t.Run("UnwindManyHandlers", func(t *testing.T) {
+		cx := newTestContext(t)
+		cause := errors.New("stop-unwind")
+		// Build a function with 2000 unreachable try/catch handlers and recurse 200 frames.
+		src := `function f(n) {
+			if (false) { ` + strings.Repeat("try { a(); } catch (e) {} ", 2000) + ` }
+			if (n > 0) return f(n - 1);
+			throw 1;
+		}`
+		if _, err := runScript(cx, "setup", src); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			cx.Interrupt(cause)
+		}()
+		start := time.Now()
+		_, err := runScript(cx, "loop", `for (var i = 0; i < 100000; i++) { try { f(200); } catch (e) {} }`)
+		elapsed := time.Since(start)
+		if !errors.Is(err, cause) {
+			t.Errorf("got %v, want %v", err, cause)
+		}
+		if elapsed > 2*time.Second {
+			t.Errorf("cancellation took %v, want <= 2s", elapsed)
+		}
+	})
+
+	t.Run("FindScopeAndOpenScopes", func(t *testing.T) {
+		cx := newTestContext(t)
+		cause := errors.New("stop-scopes")
+		const depth = 64
+		setup := `
+			var target = { x: 1 };
+			var empty = {};
+			var lookup;
+			with (target) {
+				` + strings.Repeat("with (empty) { ", depth) + `
+				lookup = function() { return x; };
+				` + strings.Repeat("} ", depth) + `
+			}
+		`
+		if _, err := runScript(cx, "setup", setup); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		go func() {
+			time.Sleep(20 * time.Millisecond)
+			cx.Interrupt(cause)
+		}()
+		start := time.Now()
+		_, err := runScript(cx, "loop", `for (var i = 0; i < 1000000; i++) { lookup(); }`)
+		elapsed := time.Since(start)
+		if !errors.Is(err, cause) {
+			t.Errorf("got %v, want %v", err, cause)
+		}
+		if elapsed > 2*time.Second {
+			t.Errorf("cancellation took %v, want <= 2s", elapsed)
+		}
+	})
+
+	t.Run("ReverseClosureCapture", func(t *testing.T) {
+		for _, isGen := range []bool{false, true} {
+			name := "function"
+			if isGen {
+				name = "generator"
+			}
+			t.Run(name, func(t *testing.T) {
+				cx := newTestContext(t)
+				const n = 2000
+				var b strings.Builder
+				if isGen {
+					b.WriteString("function* outer() {\n")
+				} else {
+					b.WriteString("function outer() {\n")
+				}
+				for i := range n {
+					b.WriteString("let v")
+					b.WriteString(itoa(i))
+					b.WriteString(" = ")
+					b.WriteString(itoa(i))
+					b.WriteString(";\n")
+				}
+				// Capture a high register first so the second closure exercises the merge path
+				// when batch-inserting reverse-ordered open upvalues.
+				b.WriteString("let pre = () => { v")
+				b.WriteString(itoa(n - 1))
+				b.WriteString("++; return v")
+				b.WriteString(itoa(n - 1))
+				b.WriteString("; };\n")
+				// Capture all locals in reverse order as mutable open upvalues.
+				b.WriteString("let c = () => { let s = 0; ")
+				for i := n - 1; i >= 0; i-- {
+					b.WriteString("v")
+					b.WriteString(itoa(i))
+					b.WriteString(" += 0; s += v")
+					b.WriteString(itoa(i))
+					b.WriteString("; ")
+				}
+				b.WriteString("return s; };\n")
+				if isGen {
+					b.WriteString("yield pre() - 1 + c();\n}\nouter().next().value;")
+				} else {
+					b.WriteString("return pre() - 1 + c();\n}\nouter();")
+				}
+				start := time.Now()
+				v, err := runScript(cx, "capture", b.String())
+				if err != nil {
+					t.Fatalf("runScript: %v", err)
+				}
+				want := float64(n-1) + float64(n*(n-1)/2+1)
+				if !v.IsNumber() || v.Number() != want {
+					t.Errorf("got %v, want %v", v, want)
+				}
+				if elapsed := time.Since(start); elapsed > 5*time.Second {
+					t.Errorf("reverse closure capture took %v, want <= 5s", elapsed)
+				}
+			})
+		}
+	})
+}
+
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
 }

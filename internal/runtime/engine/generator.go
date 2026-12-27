@@ -4,9 +4,6 @@
 package engine
 
 import (
-	"slices"
-	"sort"
-
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -101,18 +98,9 @@ func (g *generator) bodyContext() *ExecutionContext {
 	return executionContextOf(g.fp.Realm())
 }
 
-func (g *generator) findUpval(index int) *heap.Upvalue {
-	i := len(g.openUpvals)
-	if i > 0 && g.openUpvals[i-1].Index() > index {
-		i = sort.Search(i-1, func(j int) bool {
-			return g.openUpvals[j].Index() > index
-		})
-	}
-	if i > 0 && g.openUpvals[i-1].Index() == index {
-		return g.openUpvals[i-1]
-	}
-	u := heap.NewOpenUpvalue(&g.regs[index], index)
-	g.openUpvals = slices.Insert(g.openUpvals, i, u)
+func (g *generator) findUpval(poller poll.Poller, index int) *heap.Upvalue {
+	var u *heap.Upvalue
+	g.openUpvals, u = insertOpenUpval(poller, g.openUpvals, &g.regs[index], index)
 	return u
 }
 

@@ -473,7 +473,10 @@ func (cx *ExecutionContext) instanceOf(v, c heap.Value, site *heap.PropCache) bo
 			}
 			return cx.OrdinaryHasInstance(c, v)
 		}
-		if method == defaultMethod && !heap.PollerInterrupted(&cx.space.Poller) {
+		if method == defaultMethod {
+			if heap.PollerInterrupted(&cx.space.Poller) {
+				cx.Poll()
+			}
 			if i >= execFastProtoWalkLimit {
 				cx.FinishPollAt(i + 1)
 			}
@@ -519,7 +522,10 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site 
 	for ; heap.ObjectFn(ctor) != nil && heap.ObjectFn(ctor).Bound() != nil; hops++ {
 		cx.PollAt(hops)
 		target := heap.ObjectFn(ctor).Bound().Target()
-		if heap.PollerInterrupted(&cx.space.Poller) || !heap.RealmInheritsHasInstance(cx.realmPart, target) {
+		if heap.PollerInterrupted(&cx.space.Poller) {
+			cx.Poll()
+		}
+		if !heap.RealmInheritsHasInstance(cx.realmPart, target) {
 			if hops >= execFastProtoWalkLimit {
 				cx.FinishPollAt(hops + 1)
 			}
@@ -1780,16 +1786,20 @@ func (ag *agent) ActiveNativeState() any {
 // function cl that has the variable key, or nil.
 func (cx *ExecutionContext) findScope(cl *heap.Object, key *heap.Object, depth int) *heap.Object {
 	k := heap.NamedKey(key)
+	var pacer poll.Pacer
 	for _, scopes := range [...][]*heap.Object{cx.frames.top().scopes, heap.ObjectFn(cl).CapturedScopes()} {
 		for _, o := range slices.Backward(scopes) {
 			if depth <= 0 {
+				pacer.Flush(cx)
 				return nil
 			}
+			pacer.Step(cx)
 			depth--
 			if !cx.HasProperty(o, k) {
 				continue
 			}
 			if heap.ObjectClass(o) == heap.ClassEvalScope {
+				pacer.Flush(cx)
 				return o
 			}
 			if u := cx.getProp(o, heap.NamedKey(cx.WellKnownSymbol(heap.SymbolUnscopables)), heap.RawObjectValue(o)); u.IsObject() {
@@ -1797,19 +1807,29 @@ func (cx *ExecutionContext) findScope(cl *heap.Object, key *heap.Object, depth i
 					continue
 				}
 			}
+			pacer.Flush(cx)
 			return o
 		}
 	}
+	pacer.Flush(cx)
 	return nil
 }
 
-// openScopes returns a copy of the dynamic scopes that are open in the running function cl,
+// openScopes returns the dynamic scopes that are open in the running function cl,
 // innermost last, or nil when none are.
 func (ag *agent) openScopes(cl *heap.Object) *[]*heap.Object {
-	scopes := slices.Concat(heap.ObjectFn(cl).CapturedScopes(), ag.frames.top().scopes)
-	if len(scopes) == 0 {
-		return nil
+	captured := heap.ObjectFn(cl).Scopes()
+	local := ag.frames.top().scopes
+	if len(local) == 0 {
+		return captured
 	}
+	var capScopes []*heap.Object
+	if captured != nil {
+		capScopes = *captured
+	}
+	scopes := poll.MakeSlice[*heap.Object](&ag.Poller, len(capScopes)+len(local))
+	poll.Copy(&ag.Poller, scopes, capScopes)
+	poll.Copy(&ag.Poller, scopes[len(capScopes):], local)
 	return &scopes
 }
 

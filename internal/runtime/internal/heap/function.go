@@ -73,6 +73,7 @@ func (f *Function) Fields() []ClassElement {
 
 func (f *Function) SetHome(home *Object)             { f.home = home }
 func (f *Function) SetConstructor(v bool)            { f.constructor = v }
+func (f *Function) Scopes() *[]*Object               { return f.scopes }
 func (f *Function) SetScopes(scopes *[]*Object)      { f.scopes = scopes }
 func (f *Function) SetFields(fields *[]ClassElement) { f.fields = fields }
 func (f *Function) SetScript(script any)             { f.script = script }

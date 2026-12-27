@@ -208,19 +208,24 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 			}
 			fnUpvals := fn.Upvals()
-			//ekuma:bounded-loop bytecode dispatch loop polling on backedges and calls; inner loops copy frame args or unwind <= maxFrames
-			for j, d := range p.Upvals {
-				switch {
-				case !d.Local:
-					fnUpvals[j] = heap.ObjectFn(curFr.cl).Upvals()[d.Index]
-				case d.ByValue:
-					u := &copies[0]
-					copies = copies[1:]
-					u.InitClosed(regs[d.Index])
-					fnUpvals[j] = u
-				default:
-					fnUpvals[j] = ag.captureRegister(curFr, int(d.Index))
+			const batchCaptureThreshold = 16
+			if len(p.Upvals) <= batchCaptureThreshold {
+				//ekuma:bounded-loop bounded by batchCaptureThreshold (16)
+				for j, d := range p.Upvals {
+					switch {
+					case !d.Local:
+						fnUpvals[j] = heap.ObjectFn(curFr.cl).Upvals()[d.Index]
+					case d.ByValue:
+						u := &copies[0]
+						copies = copies[1:]
+						u.InitClosed(regs[d.Index])
+						fnUpvals[j] = u
+					default:
+						fnUpvals[j] = ag.captureRegister(curFr, int(d.Index))
+					}
 				}
+			} else {
+				ag.fillClosureUpvals(curFr, regs, p.Upvals, fnUpvals, copies)
 			}
 			regs[i.A] = heap.RawObjectValue(o)
 

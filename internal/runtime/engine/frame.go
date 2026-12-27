@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"slices"
 	"sort"
 	"strconv"
@@ -562,7 +563,7 @@ func (fr *frame) registers(stack []heap.Value) []heap.Value {
 // captureRegister returns the shared upvalue for a register of fr.
 func (ag *agent) captureRegister(fr *frame, index int) *heap.Upvalue {
 	if fr.gen != nil {
-		return fr.gen.findUpval(index)
+		return fr.gen.findUpval(&ag.Poller, index)
 	}
 	return ag.findUpval(fr.base + index)
 }
@@ -588,39 +589,173 @@ func (ag *agent) extraArgs(fr *frame) []heap.Value {
 	return ag.stack[fr.extraBase : fr.extraBase+fr.argc-fr.fp.Nparams()]
 }
 
-// findUpval returns the upvalue for the stack slot index.
-func (ag *agent) findUpval(index int) *heap.Upvalue {
-	i := len(ag.openUpvals)
+// insertOpenUpval finds or inserts the open upvalue for slot at index in the sorted slice open.
+func insertOpenUpval(poller poll.Poller, open []*heap.Upvalue, slot *heap.Value, index int) ([]*heap.Upvalue, *heap.Upvalue) {
+	i := len(open)
 	const tail = 4
-	if i > 2*tail && ag.openUpvals[i-tail].Index() > index {
+	if i > 2*tail && open[i-tail].Index() > index {
 		// Every slot in the tail is above index.
 		i = sort.Search(i-tail, func(j int) bool {
-			return ag.openUpvals[j].Index() > index
+			return open[j].Index() > index
 		})
 	} else {
 		//ekuma:bounded-loop linear tail scan only runs for at most 2*tail (8) elements before binary search
-		for i > 0 && ag.openUpvals[i-1].Index() > index {
+		for i > 0 && open[i-1].Index() > index {
 			i--
 		}
 	}
-	if i > 0 && ag.openUpvals[i-1].Index() == index {
-		return ag.openUpvals[i-1]
+	if i > 0 && open[i-1].Index() == index {
+		return open, open[i-1]
 	}
-	u := heap.NewOpenUpvalue(&ag.stack[index], index)
-	n := len(ag.openUpvals)
-	if n-i > poll.Interval || n >= poll.Interval && n == cap(ag.openUpvals) {
-		next := poll.MakeSliceCap[*heap.Upvalue](&ag.Poller, n+1, max(n+1, n+n/4))
-		heap.Copy(&ag.Poller, next, ag.openUpvals[:i])
+	u := heap.NewOpenUpvalue(slot, index)
+	n := len(open)
+	shift := n - i
+	if shift > poll.Interval || n >= poll.Interval && n == cap(open) {
+		next := poll.MakeSliceCap[*heap.Upvalue](poller, n+1, max(n+1, n+n/4))
+		poll.Copy(poller, next, open[:i])
 		next[i] = u
-		heap.Copy(&ag.Poller, next[i+1:], ag.openUpvals[i:])
-		ag.openUpvals = next
-		return u
+		poll.Copy(poller, next[i+1:], open[i:])
+		return next, u
 	}
-	ag.openUpvals = append(ag.openUpvals, nil)
-	//ekuma:bounded-bulk in-place copy guarded by len(ag.openUpvals)-i <= poll.Interval; larger shifts stage with value.Copy
-	copy(ag.openUpvals[i+1:], ag.openUpvals[i:])
-	ag.openUpvals[i] = u
+	if shift > 0 {
+		poll.Work(poller, shift)
+	}
+	open = append(open, nil)
+	//ekuma:bounded-bulk in-place copy guarded by shift <= poll.Interval and charged via poll.Work; larger shifts stage with poll.Copy
+	copy(open[i+1:], open[i:])
+	open[i] = u
+	return open, u
+}
+
+// findUpval returns the upvalue for the stack slot index.
+func (ag *agent) findUpval(index int) *heap.Upvalue {
+	var u *heap.Upvalue
+	ag.openUpvals, u = insertOpenUpval(&ag.Poller, ag.openUpvals, &ag.stack[index], index)
 	return u
+}
+
+type localCapture struct {
+	index int
+	slot  int
+}
+
+// fillClosureUpvals populates fnUpvals for a closure with many upvalues, batch-inserting
+// local captures in sorted order to avoid quadratic open-upvalue shifts.
+func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []bytecode.UpvalDesc, fnUpvals []*heap.Upvalue, copies []heap.Upvalue) {
+	poller := &ag.Poller
+	var base int
+	if curFr.gen == nil {
+		base = curFr.base
+	}
+	var captures []localCapture
+	parentUpvals := heap.ObjectFn(curFr.cl).Upvals()
+	var pacer poll.Pacer
+	for j, d := range descs {
+		pacer.Step(poller)
+		switch {
+		case !d.Local:
+			fnUpvals[j] = parentUpvals[d.Index]
+		case d.ByValue:
+			u := &copies[0]
+			copies = copies[1:]
+			u.InitClosed(regs[d.Index])
+			fnUpvals[j] = u
+		default:
+			if captures == nil {
+				captures = poll.MakeSliceCap[localCapture](poller, 0, len(descs)-j)
+			}
+			captures = append(captures, localCapture{
+				index: base + int(d.Index),
+				slot:  j,
+			})
+		}
+	}
+	if len(captures) == 0 {
+		pacer.Flush(poller)
+		return
+	}
+	poll.SortFunc(poller, captures, poll.Interval, func(a, b localCapture) int {
+		return cmp.Compare(a.index, b.index)
+	})
+	var openPtr *[]*heap.Upvalue
+	if curFr.gen != nil {
+		openPtr = &curFr.gen.openUpvals
+	} else {
+		openPtr = &ag.openUpvals
+	}
+	open := *openPtr
+	if len(open) == 0 || captures[0].index > open[len(open)-1].Index() {
+		need := len(open) + len(captures)
+		if need > cap(open) {
+			next := poll.MakeSliceCap[*heap.Upvalue](poller, len(open), max(need, len(open)+len(open)/4))
+			poll.Copy(poller, next, open)
+			open = next
+		}
+		lastIdx := -1
+		var lastU *heap.Upvalue
+		for _, c := range captures {
+			pacer.Step(poller)
+			if c.index == lastIdx {
+				fnUpvals[c.slot] = lastU
+				continue
+			}
+			u := heap.NewOpenUpvalue(&regs[c.index-base], c.index)
+			open = append(open, u)
+			fnUpvals[c.slot] = u
+			lastIdx = c.index
+			lastU = u
+		}
+		*openPtr = open
+		pacer.Flush(poller)
+		return
+	}
+	merged := poll.MakeSliceCap[*heap.Upvalue](poller, 0, len(open)+len(captures))
+	var oi, ci int
+	for oi < len(open) && ci < len(captures) {
+		pacer.Step(poller)
+		ou := open[oi]
+		oIdx := ou.Index()
+		cIdx := captures[ci].index
+		switch {
+		case oIdx < cIdx:
+			merged = append(merged, ou)
+			oi++
+		case oIdx == cIdx:
+			merged = append(merged, ou)
+			for ci < len(captures) && captures[ci].index == oIdx {
+				pacer.Step(poller)
+				fnUpvals[captures[ci].slot] = ou
+				ci++
+			}
+			oi++
+		default:
+			u := heap.NewOpenUpvalue(&regs[cIdx-base], cIdx)
+			merged = append(merged, u)
+			for ci < len(captures) && captures[ci].index == cIdx {
+				pacer.Step(poller)
+				fnUpvals[captures[ci].slot] = u
+				ci++
+			}
+		}
+	}
+	if oi < len(open) {
+		start := len(merged)
+		merged = merged[:start+len(open)-oi]
+		poll.Copy(poller, merged[start:], open[oi:])
+	}
+	for ci < len(captures) {
+		pacer.Step(poller)
+		cIdx := captures[ci].index
+		u := heap.NewOpenUpvalue(&regs[cIdx-base], cIdx)
+		merged = append(merged, u)
+		for ci < len(captures) && captures[ci].index == cIdx {
+			pacer.Step(poller)
+			fnUpvals[captures[ci].slot] = u
+			ci++
+		}
+	}
+	*openPtr = merged
+	pacer.Flush(poller)
 }
 
 // closeUpvals detaches the upvalues that refer to the stack from index from on.
@@ -647,11 +782,8 @@ func (ag *agent) unwind(stop int) (heap.Value, execStatus) {
 		fr := ag.frames.at(n)
 		pc := int32(fr.pc - 1)
 		closing := heap.ValueRawObject(ag.thrown) == closeSignal
-		//ekuma:bounded-loop unwinds frames bounded by maxFrames during exception handling; cannot interrupt mid-unwind
-		for _, h := range fr.fp.Handlers {
-			if pc < h.Start || pc >= h.End || (closing && !h.Finally) {
-				continue
-			}
+		if hi := fr.fp.FindHandler(pc, closing); hi >= 0 {
+			h := fr.fp.Handlers[hi]
 			// The registers from h.Reg on belong to the scopes the handler leaves,
 			// so their captured variables are detached before h.Reg is overwritten.
 			if validateExec {
@@ -732,6 +864,9 @@ func (cx *ExecutionContext) runFrame(stop int, r *heap.RealmPart) (heap.Value, b
 		if st == execPanic {
 			v, st = cx.unwind(stop)
 			if st == execCatch {
+				if heap.PollerInterrupted(&cx.space.Poller) {
+					cx.Poll()
+				}
 				r = cx.frames.top().fp.Realm()
 				continue
 			}
