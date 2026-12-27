@@ -299,11 +299,16 @@ func stringRaw(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	var buf [stringPartsOnStack]value.Value
 	parts := buf[:0]
 	var length int
+	var b wtf8.LimitedBuilder
+	var usingBuilder bool
 	for i := range n {
-		parts, length = appendStringPart(cx, parts, length, cx.ToStringValue(getAt(cx, raw, i)))
+		parts, length, usingBuilder = appendStringPartOrBuild(cx, parts, length, &b, usingBuilder, cx.ToStringValue(getAt(cx, raw, i)))
 		if i+1 < n && i+1 < int64(len(args)) {
-			parts, length = appendStringPart(cx, parts, length, cx.ToStringValue(args[i+1]))
+			parts, length, usingBuilder = appendStringPartOrBuild(cx, parts, length, &b, usingBuilder, cx.ToStringValue(args[i+1]))
 		}
+	}
+	if usingBuilder {
+		return cx.NewBuilderString(&b.Builder)
 	}
 	return cx.ConcatStrings(parts)
 }
@@ -442,11 +447,16 @@ func stringConcat(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	}
 	var buf [stringPartsOnStack]value.Value
 	parts, length := append(buf[:0], s), s.StringByteLength()
+	var b wtf8.LimitedBuilder
+	var usingBuilder bool
 	for i, a := range args {
 		cx.PollAt(int64(i))
-		parts, length = appendStringPart(cx, parts, length, cx.ToStringValue(a))
+		parts, length, usingBuilder = appendStringPartOrBuild(cx, parts, length, &b, usingBuilder, cx.ToStringValue(a))
 	}
 	cx.FinishPollAt(int64(len(args)))
+	if usingBuilder {
+		return cx.NewBuilderString(&b.Builder)
+	}
 	return cx.ConcatStrings(parts)
 }
 
@@ -1186,6 +1196,35 @@ func checkStringLength(cx *engine.ExecutionContext, n int) {
 	if n > limits.MaxStringLength {
 		cx.ThrowRangeError("invalid string length")
 	}
+}
+
+// appendStringPartOrBuild appends s to the stack-backed parts slice while it fits, and
+// transitions once to a single non-shared LimitedBuilder when parts is full.
+func appendStringPartOrBuild(cx *engine.ExecutionContext, parts []value.Value, length int, b *wtf8.LimitedBuilder, usingBuilder bool, s value.Value) ([]value.Value, int, bool) {
+	if usingBuilder {
+		if !tryWriteString(cx, b, s) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return nil, 0, true
+	}
+	if s.StringByteLength() == 0 {
+		return parts, length, false
+	}
+	if len(parts) == cap(parts) {
+		b.Limit = limits.MaxStringLength
+		//ekuma:bounded-loop len(parts) bounded by stringPartsOnStack (16)
+		for _, p := range parts {
+			if !tryWriteString(cx, b, p) {
+				cx.ThrowRangeError("invalid string length")
+			}
+		}
+		if !tryWriteString(cx, b, s) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return nil, 0, true
+	}
+	parts, length = appendStringPart(cx, parts, length, s)
+	return parts, length, false
 }
 
 // appendStringPart appends the string s to parts, whose strings have length bytes in all, and

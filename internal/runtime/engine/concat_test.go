@@ -410,3 +410,37 @@ func TestConcatStringsDequeSurrogatePair(t *testing.T) {
 		t.Error("revHigh + revLow is not well-formed")
 	}
 }
+
+// TestConcatStringsDequePrependCachedLength checks that prepending multiple parts onto a deque
+// via ConcatStrings preserves cached UTF-16 length without corrupting shared snapshots or doing
+// an extra copy of the prepended bytes.
+func TestConcatStringsDequePrependCachedLength(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+
+	d := cx.NewString("😀")
+	for range 40 {
+		d = cx.Concat(cx.NewString("éé"), d)
+	}
+	if heap.DequeBuilder(heap.ValueRawObject(d)) == nil {
+		t.Fatalf("d is not a deque")
+	}
+	// Populate cached UTF-16 length on d's stringMeta.
+	wantBaseLen := d.StringLength()
+	wantBaseText := wtf8.Clone(nil, d.String())
+
+	p1 := cx.NewString(wtf8.String(strings.Repeat("😀", 200)))
+	p2 := cx.NewString(wtf8.String(strings.Repeat("é", 200)))
+	res := cx.ConcatStrings([]heap.Value{p1, p2, d})
+
+	wantLen := p1.StringLength() + p2.StringLength() + wantBaseLen
+	if got := res.StringLength(); got != wantLen {
+		t.Errorf("res.StringLength() = %d, want %d", got, wantLen)
+	}
+	wantText := p1.String() + p2.String() + wantBaseText
+	if got := res.String(); got != wantText {
+		t.Errorf("res text mismatch: got len %d, want len %d", len(got), len(wantText))
+	}
+	if got := d.String(); got != wantBaseText {
+		t.Errorf("shared deque snapshot d was mutated")
+	}
+}

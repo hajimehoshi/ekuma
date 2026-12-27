@@ -1052,10 +1052,10 @@ func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen
 
 // RealmExtendDequeString replaces prev as the active string of d after prepending/appending.
 // prevBackingLen is d's capacity before the mutation.
-func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool, prepended, appended wtf8.String, prevBackingLen int) Value {
+func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool, prependedLen, appendedLen, prevBackingLen int) Value {
 	r.detachBuilder(prev, prevBackingLen)
-	if d.start+len(prepended) <= d.end-len(appended) {
-		d.markShared(d.start+len(prepended), d.end-len(appended))
+	if d.start+prependedLen <= d.end-appendedLen {
+		d.markShared(d.start+prependedLen, d.end-appendedLen)
 	}
 	flags := asciiFlags(ascii && ObjectIsASCII(prev)) | objDeque
 	if cap(d.buf) < limits.MinDetachBackingBytes {
@@ -1065,11 +1065,11 @@ func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool,
 	if flags&objASCII == 0 {
 		if m := prev.stringMeta(); m != nil {
 			var meta stringMeta
-			if len(prepended) == 0 {
+			if prependedLen == 0 {
 				meta.cursor = m.cursor
 			}
 			if m.length != 0 {
-				meta.length = m.length + wtf8.Len(&r.Poller, prepended) + wtf8.Len(&r.Poller, appended)
+				meta.length = m.length + wtf8.Len(&r.Poller, s[:prependedLen]) + wtf8.Len(&r.Poller, s[len(s)-appendedLen:])
 			}
 			return r.newBufferedString(s, flags, unsafe.Pointer(d), &meta)
 		}
