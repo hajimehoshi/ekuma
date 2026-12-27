@@ -176,6 +176,12 @@ func SpacePeekOwn(sp *Space, h, key *Object) (p Peeked, why string) {
 		return Peeked{}, "a module namespace"
 	case h.class == ClassLazy:
 		return Peeked{}, "an object whose properties are not defined yet"
+	case h.kind == KindArray && key == sp.Key(KeyLength):
+		return Peeked{
+			kind:   PeekLength,
+			holder: h,
+			length: float64(h.length),
+		}, ""
 	case ObjectIsLazyPrototype(h):
 		if h == h.shape.realm.intrinsics[IntrinsicObjectPrototype] && !IsObjectPrototypeKey(key) {
 			return Peeked{kind: PeekMiss}, ""
@@ -183,12 +189,6 @@ func SpacePeekOwn(sp *Space, h, key *Object) (p Peeked, why string) {
 		return Peeked{}, "a prototype whose properties are not defined yet"
 	case ObjectFn(h) != nil && !h.fn.materialized && SpaceIsLazyKey(sp, key):
 		return Peeked{}, "a function whose initial properties are not stored yet"
-	case h.kind == KindArray && key == sp.Key(KeyLength):
-		return Peeked{
-			kind:   PeekLength,
-			holder: h,
-			length: float64(h.length),
-		}, ""
 	case h.class == ClassTypedArray && IsCanonicalNumericString(key):
 		return Peeked{
 			kind:   PeekNumericMiss,
