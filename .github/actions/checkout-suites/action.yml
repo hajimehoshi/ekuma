@@ -15,7 +15,20 @@ runs:
           echo "EKUMA_V8=$GITHUB_WORKSPACE/.v8"
         } >> "$GITHUB_ENV"
 
+    - name: Cache test suites
+      id: suites-cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          .icu-78
+          .icu-79
+          .icu-zoneinfo.zip
+          .test262
+          .v8
+        key: suites-v1-${{ runner.os }}-${{ hashFiles('internal/jstest/testdata/*-revision.txt', 'internal/icutest/testdata/*-revision.txt', 'internal/icutest/upstream-paths.tsv', 'internal/jstest/checkout-mozilla.sh', '.github/actions/checkout-suites/action.yml') }}
+
     - name: Find the test suite revisions
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       id: suites
       shell: bash
       run: |
@@ -31,6 +44,7 @@ runs:
         done
 
     - name: Select ICU fixtures from the inventory
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       id: icu-fixtures
       shell: bash
       run: |
@@ -49,24 +63,29 @@ runs:
         write_paths icu-79 79.1 >> "$GITHUB_OUTPUT"
 
     - name: Checkout ICU 78 test suites
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       uses: actions/checkout@v4
       with:
         repository: unicode-org/icu
         ref: ${{ steps.suites.outputs.icu-78 }}
         path: .icu-78
+        persist-credentials: false
         sparse-checkout: ${{ steps.icu-fixtures.outputs.icu-78 }}
         sparse-checkout-cone-mode: false
 
     - name: Checkout ICU 79 test suites
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       uses: actions/checkout@v4
       with:
         repository: unicode-org/icu
         ref: ${{ steps.suites.outputs.icu-79 }}
         path: .icu-79
+        persist-credentials: false
         sparse-checkout: ${{ steps.icu-fixtures.outputs.icu-79 }}
         sparse-checkout-cone-mode: false
 
     - name: Fetch pinned zoneinfo for the ICU transition tests
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
         curl --fail --location --retry 3 --output "$EKUMA_ICU_ZONEINFO" https://raw.githubusercontent.com/golang/go/go1.27.4/lib/time/zoneinfo.zip
@@ -77,18 +96,22 @@ runs:
         fi
 
     - name: Checkout test262
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       uses: actions/checkout@v4
       with:
         repository: tc39/test262
         ref: ${{ steps.suites.outputs.test262 }}
         path: .test262
+        persist-credentials: false
 
     - name: Checkout V8 test suites
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       uses: actions/checkout@v4
       with:
         repository: v8/v8
         ref: ${{ steps.suites.outputs.v8 }}
         path: .v8
+        persist-credentials: false
         sparse-checkout: |
           /DEPS
           /test/intl/
@@ -101,5 +124,13 @@ runs:
         sparse-checkout-cone-mode: false
 
     - name: Checkout Mozilla test data
+      if: steps.suites-cache.outputs.cache-hit != 'true'
       shell: bash
       run: bash internal/jstest/checkout-mozilla.sh "$EKUMA_V8"
+
+    - name: Remove unnecessary Git metadata before caching
+      if: steps.suites-cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: |
+        # Keep .icu-78/.git and .icu-79/.git because internal/icutest/verifyinventory.go runs git ls-tree on them.
+        rm -rf .test262/.git .v8/.git .v8/test/mozilla/data/.git

@@ -2,6 +2,10 @@ name: Test
 
 on: [push, pull_request]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 permissions:
   contents: read
 
@@ -34,9 +38,139 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: go vet
+        run: go vet ./...
+
+      - name: go vet (iOS)
+        if: runner.os == 'macOS'
+        run: env CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(go env GOROOT)/misc/ios/clangwrap.sh" go vet ./...
+
+      - name: go test
+        run: |
+          # Only the root package's tests use the suite flags.
+          go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
+          # The full architecture checks run in the checks job on Linux.
+          go list ./... | grep -vxE 'github.com/hajimehoshi/ekuma(/internal/archtest)?' | xargs go test -v -shuffle=on -timeout 30m
+
+  test-386:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    name: Test (386) on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Git
+        run: |
+          # The conformance tests depend on the line terminators of their sources.
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout test suites
+        uses: ./.github/actions/checkout-suites
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go vet (386)
+        # The amd64 runners run 386 binaries natively. macOS has no 32-bit target.
+        run: env GOARCH=386 go vet ./...
+
+      - name: go test (386)
+        run: |
+          export GOARCH=386
+          go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
+          go list ./... | grep -vxE 'github.com/hajimehoshi/ekuma(/internal/archtest)?' |
+            xargs go test -v -shuffle=on -timeout 30m
+
+  test-unicode-18:
+    name: Test (Unicode 18.0.0)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Git
+        run: |
+          # The conformance tests depend on the line terminators of their sources.
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkout test suites
+        uses: ./.github/actions/checkout-suites
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go test (Unicode 18.0.0)
+        run: |
+          go test -v -shuffle=on -timeout 30m -run '^(TestTest262|TestV8|TestV8Test262)$' . -test262.shuffle=on -test262.unicode=18.0.0 -v8.shuffle=on -v8.unicode=18.0.0
+
+  test-race-validate:
+    name: Test (race and bytecode validation)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Git
+        run: |
+          # The conformance tests depend on the line terminators of their sources.
+          git config --global core.autocrlf false
+          git config --global core.eol lf
+
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go test (race)
+        run: |
+          # internal/archtest is pure static analysis and does not benefit from -race.
+          go list ./... | grep -vx 'github.com/hajimehoshi/ekuma/internal/archtest' | xargs go test -race -short -timeout 30m
+
+      - name: go test (bytecode validation)
+        run: |
+          # The external suites take several times as long with the validation, so nightly.yml runs them.
+          go test -v -shuffle=on -timeout 30m -tags=ekumavalidate -short ./...
+
+  checks:
+    name: Checks
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
       - name: gofmt
-        # gofmt gives the same result on every platform, so one of them is enough.
-        if: runner.os == 'Linux'
         run: |
           files=$(git ls-files -z '*.go' | xargs -0 gofmt -l)
           if [ -n "$files" ]; then
@@ -45,11 +179,7 @@ jobs:
             exit 1
           fi
 
-      - name: go vet
-        run: go vet ./...
-
       - name: go vet (cross-target)
-        if: runner.os == 'Linux'
         run: |
           env GOOS=wasip1 GOARCH=wasm go vet ./...
           env GOOS=linux GOARCH=arm64 go vet ./...
@@ -57,18 +187,10 @@ jobs:
           env CGO_ENABLED=0 GOOS=ios GOARCH=arm64 go build ./...
           env CGO_ENABLED=0 GOOS=android GOARCH=arm64 go vet ./...
 
-      - name: go vet (iOS)
-        if: runner.os == 'macOS'
-        run: env CGO_ENABLED=1 GOOS=ios GOARCH=arm64 CC="$(go env GOROOT)/misc/ios/clangwrap.sh" go vet ./...
-
-      - name: Setup Node.js (WASI)
-        if: runner.os == 'Linux'
-        uses: actions/setup-node@v4
-        with:
-          node-version: "24"
+      - name: go test (archtest)
+        run: go test -v -shuffle=on -timeout 30m ./internal/archtest
 
       - name: go test (wasip1/wasm)
-        if: runner.os == 'Linux'
         run: |
           cat <<'EOF' > "$RUNNER_TEMP/wasi_exec.js"
           const fs = require("node:fs");
@@ -98,7 +220,6 @@ jobs:
           env GOOS=wasip1 GOARCH=wasm go test -v -exec "node $RUNNER_TEMP/wasi_exec.js" . -run '^(TestTimeZone|TestTemporalTimeZone|TestTemporalZonedFallbackNudge)$'
 
       - name: go test (Node.js diff)
-        if: runner.os == 'Linux'
         env:
           EKUMA_NODE_DIFF: "1"
         run: |
@@ -106,48 +227,7 @@ jobs:
           go test -count=1 ./internal/runtime/engine -run '^TestModuleModelDiffNode$'
 
       - name: go test (_bench)
-        if: runner.os == 'Linux'
         run: (cd _bench && go test ./cmd/... ./internal/...)
-
-      - name: go test (race)
-        if: runner.os == 'Linux'
-        run: go test -race -short -timeout 30m ./...
-
-      - name: go test
-        run: &native-tests |
-          # Only the root package's tests use the suite flags.
-          go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
-          # The full architecture checks cover all representative targets on Linux.
-          exclude='github.com/hajimehoshi/ekuma(/internal/archtest)?'
-          if [[ "$RUNNER_OS" == Linux && "$(go env GOARCH)" == amd64 ]]; then
-            exclude='github.com/hajimehoshi/ekuma'
-          fi
-          go list ./... | grep -vxE "$exclude" | xargs go test -v -shuffle=on -timeout 30m
-
-      - name: go test (Unicode 18.0.0)
-        if: runner.os == 'Linux'
-        run: |
-          go test -v -shuffle=on -timeout 30m -run '^(TestTest262|TestV8|TestV8Test262)$' . -test262.shuffle=on -test262.unicode=18.0.0 -v8.shuffle=on -v8.unicode=18.0.0
-
-      - name: go test (bytecode validation)
-        if: runner.os == 'Linux'
-        env:
-          # The external suites take several times as long with the validation, so nightly.yml runs them.
-          GOFLAGS: -tags=ekumavalidate -short
-        run: *native-tests
-
-      - name: go vet (386)
-        # The amd64 runners run 386 binaries natively. macOS has no 32-bit target.
-        if: runner.os != 'macOS'
-        run: env GOARCH=386 go vet ./...
-
-      - name: go test (386)
-        if: runner.os != 'macOS'
-        run: |
-          export GOARCH=386
-          go test -v -shuffle=on -timeout 30m . -test262.shuffle=on -v8.shuffle=on
-          go list ./... | grep -vxE 'github.com/hajimehoshi/ekuma(/internal/archtest)?' |
-            xargs go test -v -shuffle=on -timeout 30m
 
   wasm:
     name: Test WebAssembly in Chrome
