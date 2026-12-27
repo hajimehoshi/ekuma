@@ -397,7 +397,7 @@ func (f *Formatter) format(poller poll.Poller, x Decimal, approximately, joined 
 			r.exponent = f.exponentParts(exp)
 			if f.hasOuter() && !rounded.isZero() {
 				// The plural form is that of the number that the notation stands for.
-				r.pluralString = shiftPointForPlural(digits.Str, exp)
+				r.pluralString = shiftPointForPlural(poller, digits.Str, exp)
 			}
 		}
 	}
@@ -430,7 +430,7 @@ func (f *Formatter) pluralOf(poller poll.Poller, s string, e int) string {
 	}
 	if e > 0 {
 		// The operands are those of the number that the compact notation stands for.
-		s = shiftPointForPlural(s, e)
+		s = shiftPointForPlural(poller, s, e)
 	}
 	return plural.Select(poller, f.pluralLocale, false, s, e)
 }
@@ -452,29 +452,61 @@ func isZeroDecimal(s string) bool {
 	return true
 }
 
+func indexDot(poller poll.Poller, s string) int {
+	for start, end := range poll.Ranges(poller, len(s), poll.Interval) {
+		if idx := strings.IndexByte(s[start:end], '.'); idx >= 0 {
+			return start + idx
+		}
+	}
+	return -1
+}
+
 // shiftPointForPlural returns a decimal string with the same CLDR plural operands as s
 // multiplied by 10**e, capping trailing zeros to avoid unbounded allocation on huge exponents.
-func shiftPointForPlural(s string, e int) string {
+func shiftPointForPlural(poller poll.Poller, s string, e int) string {
 	if e == 0 || isZeroDecimal(s) {
 		return s
 	}
-	i, frac, _ := strings.Cut(s, ".")
+	i, frac := s, ""
+	if dot := indexDot(poller, s); dot >= 0 {
+		i, frac = s[:dot], s[dot+1:]
+	}
+	var b poll.StringBuilder
 	if e > 0 {
 		n := min(e, len(frac))
 		zeros := min(e-n, len(pluralShiftZeros))
-		i += frac[:n] + pluralShiftZeros[:zeros]
-		if frac = frac[n:]; frac != "" {
-			return i + "." + frac
+		rest := frac[n:]
+		total := len(i) + n + zeros
+		if rest != "" {
+			total += 1 + len(rest)
 		}
-		return i
+		b.Grow(poller, min(total, poll.Interval))
+		b.WriteString(poller, i)
+		b.WriteString(poller, frac[:n])
+		b.WriteString(poller, pluralShiftZeros[:zeros])
+		if rest != "" {
+			b.AppendByte(poller, '.')
+			b.WriteString(poller, rest)
+		}
+		return b.String()
 	}
 	n := min(-e, len(i))
-	//ekuma:bounded-stdlib strings.Repeat adds at most -e <= 402 zeros (mag >= -400, engineering exponent rounded down)
-	frac = strings.Repeat("0", -e-n) + i[len(i)-n:] + frac
-	if i = i[:len(i)-n]; i == "" {
-		i = "0"
+	intPart := i[:len(i)-n]
+	if intPart == "" {
+		intPart = "0"
 	}
-	return i + "." + frac
+	zeros := -e - n
+	total := len(intPart) + 1 + zeros + n + len(frac)
+	b.Grow(poller, min(total, poll.Interval))
+	b.WriteString(poller, intPart)
+	b.AppendByte(poller, '.')
+	//ekuma:bounded-loop adds at most -e <= 402 zeros (mag >= -400, engineering exponent rounded down)
+	for range zeros {
+		b.AppendByte(poller, '0')
+	}
+	b.WriteString(poller, i[len(i)-n:])
+	b.WriteString(poller, frac)
+	return b.String()
 }
 
 // setMiddle sets the pattern affixes and reports whether the pattern has a number placeholder.

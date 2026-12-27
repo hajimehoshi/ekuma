@@ -91,6 +91,7 @@ var builderStringReturnAllow = map[string]string{
 	"intl/date.splitSkeleton":                "splits bounded CLDR date skeleton",
 	"intl/displaynames.replacePair":          "formats bounded CLDR display name pattern",
 	"intl/number.Decimal.String":             "fmt.Stringer for small decimals and tests",
+	"intl/number.shiftPointForPlural":        "transient shifted decimal string for internal plural selection",
 	"localetag.LanguageID.String":            "pre-grows builder to exact serialized length",
 	"localetag.Tag.String":                   "pre-grows builder to exact serialized length",
 	"localetag.lower":                        "pre-grows builder to exact input length",

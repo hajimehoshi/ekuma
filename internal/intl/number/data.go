@@ -283,7 +283,7 @@ func (pf *PluralFormatter) FormatWithIdentity(poller poll.Poller, x Decimal) (st
 		exp:      exp,
 	}
 	if exp != 0 {
-		s = shiftPointForPlural(s, exp)
+		s = shiftPointForPlural(poller, s, exp)
 	}
 	if pf.o.Notation == "compact" {
 		return s, exp, id

@@ -1697,6 +1697,20 @@ func TestFormatResidualWorkPolls(t *testing.T) {
 				_ = number.Parse(p, "1."+strings.Repeat("0", 4096))
 			},
 		},
+		{
+			name: "ShiftPointForPlural",
+			run: func(p poll.Poller) {
+				pf := number.NewPluralFormatter(locale.CLDR("en"), "compact", false, number.Digits{
+					MinimumIntegerDigits:  1,
+					MaximumFractionDigits: 0,
+					RoundingType:          number.FractionDigits,
+					RoundingIncrement:     1,
+					RoundingMode:          "halfExpand",
+				})
+				bigDec := number.FromInteger(nil, "1"+strings.Repeat("2", 4096))
+				_, _, _ = pf.FormatWithIdentity(p, bigDec)
+			},
+		},
 	}
 
 	for _, tc := range cases {
