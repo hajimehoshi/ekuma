@@ -4,9 +4,12 @@
 package engine_test
 
 import (
+	"fmt"
 	"runtime"
 	"runtime/debug"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 	"weak"
@@ -896,6 +899,245 @@ func (p *countdownPoller) Poll() {
 	if p.remaining == 0 {
 		panic(testPollInterrupt{})
 	}
+}
+
+func TestCodeCacheRotateWithoutPruneAndNoShadingRealms(t *testing.T) {
+	t.Run("RotateWithoutPruneInSameWindow", func(t *testing.T) {
+		oldGC := debug.SetGCPercent(-1)
+		defer debug.SetGCPercent(oldGC)
+		runtime.GC()
+
+		cx := newTestContext(t)
+
+		// Populate one entry in a child realm, drop the realm, and run one GC cycle (< 2 cycles
+		// elapsed since pruneEpoch) so the entry is dead when hot fills up.
+		var childGlobalWeak weak.Pointer[heap.Object]
+		func() {
+			child := cx.CreateRealm(builtin.Install)
+			childGlobalWeak = weak.Make(child.GlobalObject().Object())
+			evalHelperTestScript(t, child, "child.js", `new Function("return -1")`)
+		}()
+		runtime.GC()
+		if childGlobalWeak.Value() != nil {
+			t.Fatal("child realm global was not collected by GC")
+		}
+
+		// Capture hot/cold counts inside the script before exitReclaim runs sweepCodeCache.
+		var gotHot, gotCold int
+		cx.Define(heap.RealmGlobal(engine.RealmPartOf(cx)), cx.Intern("captureCounts"), cx.NewFunction("captureCounts", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			gotHot, gotCold = engine.CodeCacheGenCounts(cx)
+			return heap.Undefined
+		}), heap.FlagsData)
+
+		// 1 dead entry + 255 live entries fill hot (256); the 256th live insert must skip
+		// pruneHotCodeCache (< 2 GC cycles) and rotate hot -> cold directly.
+		evalHelperTestScript(t, cx, "fill.js", `
+			for (let i = 0; i < 256; i++) {
+				new Function("return " + i);
+			}
+			captureCounts();
+		`)
+		if gotHot != 1 || gotCold != 256 {
+			t.Errorf("hot=%d cold=%d after 256 inserts with 1 dead entry, want 1, 256", gotHot, gotCold)
+		}
+		runtime.KeepAlive(cx)
+	})
+
+	t.Run("NoShadingDeadRealmsUnderConcurrentGC", func(t *testing.T) {
+		cx := newTestContext(t)
+
+		const deadCount = 16
+		deadRealms := make([]weak.Pointer[heap.Object], deadCount)
+		func() {
+			for i := range deadCount {
+				child := cx.CreateRealm(builtin.Install)
+				deadRealms[i] = weak.Make(child.GlobalObject().Object())
+				evalHelperTestScript(t, child, fmt.Sprintf("child_%d.js", i), fmt.Sprintf(`new Function("return %d")`, i))
+			}
+		}()
+
+		if runtime.GOARCH == "wasm" {
+			for round := range 8 {
+				runtime.GC()
+				evalHelperTestScript(t, cx, "churn.js", fmt.Sprintf(`
+					for (let i = 0; i < 300; i++) {
+						new Function("return " + (%d * 1000 + i));
+					}
+				`, round))
+				allDead := true
+				for _, ref := range deadRealms {
+					if ref.Value() != nil {
+						allDead = false
+						break
+					}
+				}
+				if allDead {
+					break
+				}
+			}
+		} else {
+			var cycles atomic.Int32
+			var stop atomic.Bool
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				for !stop.Load() {
+					runtime.GC()
+					cycles.Add(1)
+					runtime.Gosched()
+				}
+			})
+
+			cx.Define(heap.RealmGlobal(engine.RealmPartOf(cx)), cx.Intern("shouldStop"), cx.NewFunction("shouldStop", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+				if cycles.Load() >= 6 {
+					return heap.True
+				}
+				runtime.Gosched()
+				return heap.False
+			}), heap.FlagsData)
+
+			evalHelperTestScript(t, cx, "churn.js", `
+				for (let i = 0; !shouldStop(); i++) {
+					new Function("return " + i);
+				}
+			`)
+			stop.Store(true)
+			wg.Wait()
+		}
+
+		var alive int
+		for _, ref := range deadRealms {
+			if ref.Value() != nil {
+				alive++
+			}
+		}
+		if alive != 0 {
+			t.Errorf("%d of %d dead child realms were shaded by code cache churn", alive, deadCount)
+		}
+		runtime.KeepAlive(cx)
+	})
+}
+
+func TestAsyncParentListDefersSweepAndReclaimsModules(t *testing.T) {
+	t.Run("DefersSweepWithinTwoCycles", func(t *testing.T) {
+		oldGC := debug.SetGCPercent(-1)
+		defer debug.SetGCPercent(oldGC)
+		runtime.GC()
+
+		cx := newTestContext(t)
+		var l engine.TestAsyncParentList
+
+		// Weaken one module, drop it, and run one GC cycle (< 2 cycles elapsed).
+		var deadWeak weak.Pointer[engine.Module]
+		func() {
+			m := cx.CreateDefaultExportSyntheticModule(heap.Number(0), nil)
+			deadWeak = weak.Make(m)
+			l.Weaken(cx, l.Push(m))
+		}()
+		runtime.GC()
+		if deadWeak.Value() != nil {
+			t.Fatal("dead module was not collected by GC")
+		}
+
+		// Weakening 15 more modules crosses minWeakParentSweep (8) and 16 without sweeping
+		// the dead entry, raising sweepAt instead.
+		const extra = 15
+		live := make([]*engine.Module, extra)
+		for i := range extra {
+			live[i] = cx.CreateDefaultExportSyntheticModule(heap.Number(float64(i+1)), nil)
+			l.Weaken(cx, l.Push(live[i]))
+		}
+		if got := l.RetiredLen(); got != extra+1 {
+			t.Errorf("retiredLen = %d, want %d (sweep should be deferred)", got, extra+1)
+		}
+		if got := l.SweepAt(); got < (extra+1)*2 {
+			t.Errorf("sweepAt = %d, want >= %d", got, (extra+1)*2)
+		}
+		runtime.KeepAlive(live)
+	})
+
+	t.Run("ReclaimsModulesAcrossGCCycles", func(t *testing.T) {
+		cx := newTestContext(t)
+		var l engine.TestAsyncParentList
+
+		const deadCount = 16
+		deadMods := make([]weak.Pointer[engine.Module], deadCount)
+		func() {
+			for i := range deadCount {
+				m := cx.CreateDefaultExportSyntheticModule(heap.Number(float64(i)), nil)
+				deadMods[i] = weak.Make(m)
+				l.Weaken(cx, l.Push(m))
+			}
+		}()
+
+		if runtime.GOARCH == "wasm" {
+			for range 8 {
+				runtime.GC()
+				for i := range 32 {
+					m := cx.CreateDefaultExportSyntheticModule(heap.Number(float64(i)), nil)
+					l.Weaken(cx, l.Push(m))
+				}
+				allDead := true
+				for _, ref := range deadMods {
+					if ref.Value() != nil {
+						allDead = false
+						break
+					}
+				}
+				if allDead {
+					break
+				}
+			}
+		} else {
+			var cycles atomic.Int32
+			var stop atomic.Bool
+			var wg sync.WaitGroup
+			wg.Go(func() {
+				for !stop.Load() {
+					runtime.GC()
+					cycles.Add(1)
+					runtime.Gosched()
+				}
+			})
+
+			for i := 0; cycles.Load() < 6; i++ {
+				m := cx.CreateDefaultExportSyntheticModule(heap.Number(float64(i)), nil)
+				l.Weaken(cx, l.Push(m))
+				if i&63 == 0 {
+					runtime.Gosched()
+				}
+			}
+			stop.Store(true)
+			wg.Wait()
+		}
+
+		var alive int
+		for _, ref := range deadMods {
+			if ref.Value() != nil {
+				alive++
+			}
+		}
+		if alive != 0 {
+			t.Errorf("%d of %d dead modules were shaded by asyncParentList.sweep during churn", alive, deadCount)
+		}
+
+		// After two explicit GC cycles and enough weakens to hit sweepAt, dead nodes are swept.
+		runtime.GC()
+		runtime.GC()
+		need := max(8, l.SweepAt())
+		live := make([]*engine.Module, 0, need)
+		for l.RetiredLen() < need {
+			m := cx.CreateDefaultExportSyntheticModule(heap.Undefined, nil)
+			live = append(live, m)
+			l.Weaken(cx, l.Push(m))
+			if l.RetiredLen() <= len(live) {
+				break
+			}
+		}
+		if got := l.RetiredLen(); got > len(live)+1 {
+			t.Errorf("retiredLen after >= 2 GC cycles = %d, want <= %d", got, len(live)+1)
+		}
+		runtime.KeepAlive(live)
+	})
 }
 
 var _ poll.Poller = (*countdownPoller)(nil)

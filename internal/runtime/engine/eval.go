@@ -63,11 +63,12 @@ type codeCacheEntry struct {
 
 // agentCodeCache is a bounded two-generation cache of compiled dynamic code owned by an agent.
 type agentCodeCache struct {
-	hot       map[codeCacheKey]codeCacheEntry
-	cold      map[codeCacheKey]codeCacheEntry
-	hotBytes  int
-	coldBytes int
-	epoch     uint32
+	hot        map[codeCacheKey]codeCacheEntry
+	cold       map[codeCacheKey]codeCacheEntry
+	hotBytes   int
+	coldBytes  int
+	epoch      uint32
+	pruneEpoch uint32
 }
 
 func (c *agentCodeCache) hasEntries() bool {
@@ -115,8 +116,20 @@ func (ag *agent) rotateCodeCache() {
 
 func (ag *agent) insertHotCodeCache(poller poll.Poller, e codeCacheEntry) {
 	c := &ag.codeCache
+	if c.pruneEpoch == 0 {
+		c.pruneEpoch = heap.CurrentGCEpoch()
+	}
+	if old, ok := c.hot[e.key]; ok {
+		c.hotBytes -= old.size
+		c.hot[e.key] = e
+		c.hotBytes += e.size
+		return
+	}
 	if len(c.hot) >= maxCodeCacheGenEntries || c.hotBytes+e.size > maxCodeCacheGenBytes {
-		ag.pruneHotCodeCache(poller)
+		if ep, ok := heap.GCCyclesElapsed(c.pruneEpoch); ok {
+			ag.pruneHotCodeCache(poller)
+			c.pruneEpoch = ep
+		}
 		if len(c.hot) >= maxCodeCacheGenEntries || c.hotBytes+e.size > maxCodeCacheGenBytes {
 			ag.rotateCodeCache()
 		}
@@ -165,7 +178,9 @@ func (cx *ExecutionContext) linkDynamicCode(k codeCacheKey, bc *bytecode.Func, s
 	fp := cx.linkFunc(cx, bc, script, false)
 	c := &cx.codeCache
 	if !c.hasEntries() {
-		c.epoch = heap.CurrentGCEpoch()
+		ep := heap.CurrentGCEpoch()
+		c.epoch = ep
+		c.pruneEpoch = ep
 	}
 	cx.insertHotCodeCache(cx, codeCacheEntry{
 		key:  k,
@@ -200,6 +215,7 @@ func (ag *agent) sweepCodeCache(poller poll.Poller, epoch uint32) {
 	pacer.Flush(poller)
 	ag.rotateCodeCache()
 	c.epoch = epoch
+	c.pruneEpoch = epoch
 }
 
 func bytecodeFuncHasTemplates(bc *bytecode.Func) bool {

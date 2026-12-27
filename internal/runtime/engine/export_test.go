@@ -950,6 +950,34 @@ func AsyncParentSweep(cx *ExecutionContext, strong, retired, remove int) (before
 	return before, l.sweepAt
 }
 
+// TestAsyncParentNode wraps an asyncParentNode for black-box asyncParentList tests.
+type TestAsyncParentNode struct {
+	node *asyncParentNode
+}
+
+// TestAsyncParentList wraps asyncParentList for black-box weak-sweep tests.
+type TestAsyncParentList struct {
+	list asyncParentList
+}
+
+func (l *TestAsyncParentList) Push(m *Module) *TestAsyncParentNode {
+	return &TestAsyncParentNode{
+		node: l.list.push(m),
+	}
+}
+
+func (l *TestAsyncParentList) Weaken(cx *ExecutionContext, n *TestAsyncParentNode) {
+	l.list.weaken(cx, n.node)
+}
+
+func (l *TestAsyncParentList) RetiredLen() int {
+	return l.list.retiredLen
+}
+
+func (l *TestAsyncParentList) SweepAt() int {
+	return l.list.sweepAt
+}
+
 func PromiseReactionStorage(p heap.Value) (int, int, weak.Pointer[pendingReaction]) {
 	r := promiseOf(heap.ValueRawObject(p)).reactions
 	var backing weak.Pointer[pendingReaction]

@@ -177,6 +177,7 @@ type asyncParentList struct {
 	retiredTail *asyncParentNode
 	retiredLen  int
 	sweepAt     int
+	sweepEpoch  uint32
 }
 
 const minWeakParentSweep = 8
@@ -237,6 +238,9 @@ func (l *asyncParentList) weaken(cx *ExecutionContext, n *asyncParentNode) {
 	if n.isRetired {
 		return
 	}
+	if l.sweepEpoch == 0 {
+		l.sweepEpoch = heap.CurrentGCEpoch()
+	}
 	n.weak = weak.Make(n.strong)
 	n.strong = nil
 	n.isRetired = true
@@ -249,7 +253,12 @@ func (l *asyncParentList) weaken(cx *ExecutionContext, n *asyncParentNode) {
 	l.retiredTail = n
 	l.retiredLen++
 	if l.retiredLen >= max(minWeakParentSweep, l.sweepAt) {
-		l.sweep(cx)
+		if ep, ok := heap.GCCyclesElapsed(l.sweepEpoch); ok {
+			l.sweep(cx)
+			l.sweepEpoch = ep
+		} else {
+			l.sweepAt = max(minWeakParentSweep, l.retiredLen*2)
+		}
 	}
 }
 
@@ -260,6 +269,7 @@ func (l *asyncParentList) remove(n *asyncParentNode) *Module {
 		l.unlinkRetired(n)
 		if l.retiredLen == 0 {
 			l.sweepAt = 0
+			l.sweepEpoch = 0
 		} else if l.retiredLen <= l.sweepAt/4 {
 			l.sweepAt = max(minWeakParentSweep, 2*l.retiredLen)
 		}
