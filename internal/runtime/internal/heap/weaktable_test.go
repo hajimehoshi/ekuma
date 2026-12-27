@@ -1364,8 +1364,10 @@ func TestLargeStringTableDefersSweepInSameEpochAndChargesAlloc(t *testing.T) {
 
 	// Verify largeStringStoreHash charges allocation debt for both new map buckets and
 	// hash-collision b.extra growth, as well as RegisteredSymbol churn.
+	// On 32-bit targets each new bucket charges 28 bytes (uint64 key + 20-byte bucket),
+	// so 4096 distinct inserts exceed poll.Interval (65536) on both 32-bit and 64-bit.
 	var tbl heap.LargeStringTableForTest
-	objs := make([]*heap.Object, 2048)
+	objs := make([]*heap.Object, 4096)
 	for i := range objs {
 		objs[i] = heap.NewLargeInternedObjectForTest(r, wtf8.String(fmt.Sprintf("k%04d_%s", i, pad)), false)
 	}
@@ -1381,7 +1383,7 @@ func TestLargeStringTableDefersSweepInSameEpochAndChargesAlloc(t *testing.T) {
 	var collTbl heap.LargeStringTableForTest
 	heap.PollerResetAllocDebt(&r.Space.Poller)
 	heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
-	for _, o := range objs {
+	for _, o := range objs[:2048] {
 		collTbl.AddHashPolled(&r.Space.Poller, 42, o)
 	}
 	if polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller); polls == 0 {
