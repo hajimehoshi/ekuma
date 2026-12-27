@@ -13,7 +13,7 @@ class C extends function (o) { return o; } {
 	static has(o) { return #a in o && #b in o && #f in o && #g in o; } }
 var p = new Proxy({}, trap("x"));
 new C(p);
-assert.compareArray(log, ["x", "x", "f", "x", "x"]);
+assert.compareArray(log, ["x", "f", "x", "x"]);
 assert.sameValue(C.has(p), true);
 log = [];
 var q = new Proxy(Object.preventExtensions({}), trap("y"));

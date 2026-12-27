@@ -720,13 +720,6 @@ func (cx *ExecutionContext) definePrivate(v heap.Value, name *heap.Object, val h
 	if _, ok := heap.ObjectShape(o).Lookup(name); ok {
 		cx.ThrowTypeError("cannot initialize #" + wtf8.DisplayUTF8(heap.ObjectRawString(name)) + " twice on the same object")
 	}
-	if !cx.IsExtensible(o) {
-		cx.ThrowTypeError("cannot define private member #" + wtf8.DisplayUTF8(heap.ObjectRawString(name)) + " on an object that is not extensible")
-	}
-	// Re-check after IsExtensible, which may run a proxy trap that adds the same private element.
-	if _, ok := heap.ObjectShape(o).Lookup(name); ok {
-		cx.ThrowTypeError("cannot initialize #" + wtf8.DisplayUTF8(heap.ObjectRawString(name)) + " twice on the same object")
-	}
 	flags := heap.FlagWritable
 	switch {
 	case !val.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(val)) == heap.KindAccessor:
@@ -736,6 +729,16 @@ func (cx *ExecutionContext) definePrivate(v heap.Value, name *heap.Object, val h
 		flags = 0
 	}
 	heap.SpaceAdd(cx.space, o, name, val, flags)
+}
+
+// ensureCanAddPrivate throws a TypeError if private element name cannot be added to v.
+func (cx *ExecutionContext) ensureCanAddPrivate(v heap.Value, name *heap.Object) {
+	if !v.IsObject() {
+		cx.ThrowTypeError("cannot define a private member on a non-object")
+	}
+	if !cx.IsExtensible(cx.privateStorage(heap.ValueRawObject(v))) {
+		cx.ThrowTypeError("cannot define private member #" + wtf8.DisplayUTF8(heap.ObjectRawString(name)) + " on an object that is not extensible")
+	}
 }
 
 // bigIntOp maps a binary arithmetic or bitwise opcode to its [heap.BigIntOp].
@@ -1056,9 +1059,14 @@ func (cx *ExecutionContext) addClassElement(ctor *heap.Object, key, v, v2 heap.V
 func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
 	fields := heap.ObjectFn(ctor).Fields()
 	// Private methods and accessors exist before any field initializer runs.
+	checked := false
 	for i := range fields {
 		cx.PollAt(int64(i))
 		if e := &fields[i]; e.Kind != bytecode.ElemField && e.Kind != elemInitializer {
+			if !checked {
+				cx.ensureCanAddPrivate(this, heap.ValueRawObject(e.Key))
+				checked = true
+			}
 			cx.defineClassElement(this, e)
 		}
 	}
@@ -1089,6 +1097,7 @@ func (cx *ExecutionContext) defineClassElement(this heap.Value, e *heap.ClassEle
 			}
 		}
 		if private {
+			cx.ensureCanAddPrivate(this, heap.ValueRawObject(e.Key))
 			cx.definePrivate(this, heap.ValueRawObject(e.Key), v)
 		} else {
 			cx.definePublicField(heap.ValueRawObject(this), e.Key, v, &e.Cache)

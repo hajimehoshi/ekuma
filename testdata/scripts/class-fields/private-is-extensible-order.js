@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "PrivateFieldAdd and PrivateMethodOrAccessorAdd check duplicates before IsExtensible and check IsExtensible per distinct PrivateElement"
+description: "PrivateFieldAdd and InitializeInstanceElements check IsExtensible before duplicate checks and check IsExtensible once for private methods/accessors without partial initialization"
 ---*/
 
 function assertThrows(Ctor, fn) {
@@ -15,7 +15,7 @@ function assertThrows(Ctor, fn) {
 	assert.sameValue(caught instanceof Ctor, true);
 }
 
-// 1. Duplicate check must precede IsExtensible for fields, methods, and accessors.
+// 1. IsExtensible must precede duplicate checks for fields, methods, and accessors.
 {
 	class Base {
 		constructor(o) {
@@ -29,8 +29,22 @@ function assertThrows(Ctor, fn) {
 			isExtensible(t) {
 				calls++;
 				if (calls > 1) {
-					throw new RangeError("unexpected second isExtensible trap");
+					throw new RangeError("second isExtensible trap");
 				}
+				return Reflect.isExtensible(t);
+			},
+		});
+		return {
+			proxy,
+			get calls() { return calls; },
+		};
+	}
+
+	function makeCountingProxy() {
+		let calls = 0;
+		const proxy = new Proxy({}, {
+			isExtensible(t) {
+				calls++;
 				return Reflect.isExtensible(t);
 			},
 		});
@@ -44,24 +58,43 @@ function assertThrows(Ctor, fn) {
 		#x = 1;
 	}
 	{
-		const { proxy, calls: _ } = makeThrowOnSecondProxy();
-		new FieldDup(proxy);
-		assertThrows(TypeError, () => {
-			new FieldDup(proxy);
+		const p = makeThrowOnSecondProxy();
+		new FieldDup(p.proxy);
+		assert.sameValue(p.calls, 1);
+		assertThrows(RangeError, () => {
+			new FieldDup(p.proxy);
 		});
+		assert.sameValue(p.calls, 2);
+
+		const p2 = makeCountingProxy();
+		new FieldDup(p2.proxy);
+		assert.sameValue(p2.calls, 1);
+		assertThrows(TypeError, () => {
+			new FieldDup(p2.proxy);
+		});
+		assert.sameValue(p2.calls, 2);
 	}
 
 	class MethodDup extends Base {
-		#m() { return 1; }
+		#m1() { return 1; }
+		#m2() { return 2; }
 	}
 	{
 		const p = makeThrowOnSecondProxy();
 		new MethodDup(p.proxy);
 		assert.sameValue(p.calls, 1);
-		assertThrows(TypeError, () => {
+		assertThrows(RangeError, () => {
 			new MethodDup(p.proxy);
 		});
-		assert.sameValue(p.calls, 1);
+		assert.sameValue(p.calls, 2);
+
+		const p2 = makeCountingProxy();
+		new MethodDup(p2.proxy);
+		assert.sameValue(p2.calls, 1);
+		assertThrows(TypeError, () => {
+			new MethodDup(p2.proxy);
+		});
+		assert.sameValue(p2.calls, 2);
 	}
 
 	class AccessorDup extends Base {
@@ -72,14 +105,23 @@ function assertThrows(Ctor, fn) {
 		const p = makeThrowOnSecondProxy();
 		new AccessorDup(p.proxy);
 		assert.sameValue(p.calls, 1);
-		assertThrows(TypeError, () => {
+		assertThrows(RangeError, () => {
 			new AccessorDup(p.proxy);
 		});
-		assert.sameValue(p.calls, 1);
+		assert.sameValue(p.calls, 2);
+
+		const p2 = makeCountingProxy();
+		new AccessorDup(p2.proxy);
+		assert.sameValue(p2.calls, 1);
+		assertThrows(TypeError, () => {
+			new AccessorDup(p2.proxy);
+		});
+		assert.sameValue(p2.calls, 2);
 	}
 }
 
-// 2. IsExtensible runs once per distinct PrivateElement (paired getter+setter counts as one).
+// 2. IsExtensible runs once for all private methods/accessors of a class (atomically)
+// and once per private field.
 {
 	class Base {
 		constructor(o) {
@@ -90,6 +132,8 @@ function assertThrows(Ctor, fn) {
 	class TwoMethods extends Base {
 		#m1() { return 1; }
 		#m2() { return 2; }
+		static hasM1(o) { return #m1 in o; }
+		static hasM2(o) { return #m2 in o; }
 	}
 	let calls = 0;
 	const p1 = new Proxy({}, {
@@ -99,44 +143,77 @@ function assertThrows(Ctor, fn) {
 		},
 	});
 	new TwoMethods(p1);
-	assert.sameValue(calls, 2);
+	assert.sameValue(calls, 1);
+	assert.sameValue(TwoMethods.hasM1(p1), true);
+	assert.sameValue(TwoMethods.hasM2(p1), true);
 
-	// Returning false on the 2nd private method must throw TypeError.
+	// Returning false from isExtensible must throw TypeError without partial initialization.
 	let calls2 = 0;
-	const target2 = {};
-	const p2 = new Proxy(target2, {
+	const p2 = new Proxy(Object.preventExtensions({}), {
 		isExtensible(t) {
 			calls2++;
-			if (calls2 === 2) {
-				Object.preventExtensions(t);
-				return false;
-			}
-			return true;
+			return Reflect.isExtensible(t);
 		},
 	});
 	assertThrows(TypeError, () => {
 		new TwoMethods(p2);
 	});
-	assert.sameValue(calls2, 2);
+	assert.sameValue(calls2, 1);
+	assert.sameValue(TwoMethods.hasM1(p2), false);
+	assert.sameValue(TwoMethods.hasM2(p2), false);
 
-	// Combined getter+setter pair is one PrivateElement; a separate method is a second.
+	// Throwing from isExtensible must propagate without partial initialization.
+	let calls3 = 0;
+	const p3 = new Proxy({}, {
+		isExtensible() {
+			calls3++;
+			throw new RangeError("trap failed");
+		},
+	});
+	assertThrows(RangeError, () => {
+		new TwoMethods(p3);
+	});
+	assert.sameValue(calls3, 1);
+	assert.sameValue(TwoMethods.hasM1(p3), false);
+	assert.sameValue(TwoMethods.hasM2(p3), false);
+
+	// Combined getter+setter pair and another method still only invoke isExtensible once.
 	class AccessorAndMethod extends Base {
 		get #a() { return 1; }
 		set #a(v) {}
 		#m() { return 2; }
+		static check(o) { return o.#a + o.#m(); }
 	}
-	let calls3 = 0;
-	const p3 = new Proxy({}, {
+	let calls4 = 0;
+	const p4 = new Proxy({}, {
 		isExtensible(t) {
-			calls3++;
+			calls4++;
 			return Reflect.isExtensible(t);
 		},
 	});
-	new AccessorAndMethod(p3);
-	assert.sameValue(calls3, 2);
+	new AccessorAndMethod(p4);
+	assert.sameValue(calls4, 1);
+	assert.sameValue(AccessorAndMethod.check(p4), 3);
+
+	// Methods/accessors check once; each private field checks once after its initializer runs.
+	class MethodsAndFields extends Base {
+		#m1() { return 1; }
+		#m2() { return 2; }
+		#f1 = 10;
+		#f2 = 20;
+	}
+	let calls5 = 0;
+	const p5 = new Proxy({}, {
+		isExtensible(t) {
+			calls5++;
+			return Reflect.isExtensible(t);
+		},
+	});
+	new MethodsAndFields(p5);
+	assert.sameValue(calls5, 3);
 }
 
-// 3. Reentrant isExtensible trap adding the same private field throws TypeError cleanly.
+// 3. Reentrant isExtensible trap adding the same private field or methods throws TypeError cleanly.
 {
 	class Base {
 		constructor(o) {
@@ -160,6 +237,27 @@ function assertThrows(Ctor, fn) {
 		new ReentrantField(p);
 	});
 	assert.sameValue(reentered, true);
+
+	let reenteredM = false;
+	class ReentrantMethods extends Base {
+		#m1() { return 1; }
+		#m2() { return 2; }
+		static check(o) { return o.#m1() + o.#m2(); }
+	}
+	const pm = new Proxy({}, {
+		isExtensible(t) {
+			if (!reenteredM) {
+				reenteredM = true;
+				new ReentrantMethods(pm);
+			}
+			return Reflect.isExtensible(t);
+		},
+	});
+	assertThrows(TypeError, () => {
+		new ReentrantMethods(pm);
+	});
+	assert.sameValue(reenteredM, true);
+	assert.sameValue(ReentrantMethods.check(pm), 3);
 }
 
 // 4. Decorated class static private methods/accessors install on original F (not P),
@@ -185,7 +283,7 @@ function assertThrows(Ctor, fn) {
 	assert.sameValue(calls, 2);
 }
 
-// 5. Non-adjacent private getter/setter pair installs atomically at the first position
+// 5. Non-adjacent private getter/setter pair installs atomically with one IsExtensible check
 // (ordinary class: getter, then method, then setter).
 {
 	class Base {
@@ -211,32 +309,38 @@ function assertThrows(Ctor, fn) {
 		static read(o) { return o.#x; }
 		static write(o, v) { o.#x = v; }
 		static callM(o) { return o.#m(); }
+		static hasX(o) { return #x in o; }
+		static hasM(o) { return #m in o; }
 	}
 
-	let calls = 0;
-	const proxy = new Proxy({}, {
+	let failCalls = 0;
+	const nonExt = new Proxy(Object.preventExtensions({}), {
 		isExtensible(t) {
-			calls++;
-			if (calls === 2) {
-				NonAdjacent.write(proxy, "trap");
-				Object.preventExtensions(t);
-				return false;
-			}
+			failCalls++;
 			return Reflect.isExtensible(t);
 		},
 	});
-
 	assertThrows(TypeError, () => {
-		new NonAdjacent(proxy);
+		new NonAdjacent(nonExt);
 	});
-	assert.sameValue(calls, 2);
-	assert.sameValue(NonAdjacent.read(proxy), "trap");
+	assert.sameValue(failCalls, 1);
+	assert.sameValue(NonAdjacent.hasX(nonExt), false);
+	assert.sameValue(NonAdjacent.hasM(nonExt), false);
+
+	let okCalls = 0;
+	const proxy = new Proxy({}, {
+		isExtensible(t) {
+			okCalls++;
+			return Reflect.isExtensible(t);
+		},
+	});
+	new NonAdjacent(proxy);
+	assert.sameValue(okCalls, 1);
+	assert.sameValue(NonAdjacent.read(proxy), "init");
 	NonAdjacent.write(proxy, "after");
 	assert.sameValue(NonAdjacent.read(proxy), "after");
-	assert.compareArray(log, ["set:trap", "get:trap", "set:after", "get:after"]);
-	assertThrows(TypeError, () => {
-		NonAdjacent.callM(proxy);
-	});
+	assert.sameValue(NonAdjacent.callM(proxy), "m");
+	assert.compareArray(log, ["get:init", "set:after", "get:after"]);
 }
 
 // 6. Decorated class with opposite declaration order (setter, then method, then getter),
@@ -289,41 +393,40 @@ function assertThrows(Ctor, fn) {
 		static read(o) { return o.#x; }
 		static write(o, v) { o.#x = v; }
 		static callM(o) { return o.#m(); }
+		static hasX(o) { return #x in o; }
+		static hasM(o) { return #m in o; }
 	}
 
-	let calls = 0;
-	const proxy = new Proxy({}, {
+	let failCalls = 0;
+	const nonExt = new Proxy(Object.preventExtensions({}), {
 		isExtensible(t) {
-			calls++;
-			if (calls === 2) {
-				assert.sameValue(DecoratedNonAdjacent.read(proxy), "init");
-				DecoratedNonAdjacent.write(proxy, "trap");
-				Object.preventExtensions(t);
-				return false;
-			}
+			failCalls++;
 			return Reflect.isExtensible(t);
 		},
 	});
-
 	assertThrows(TypeError, () => {
-		new DecoratedNonAdjacent(proxy);
+		new DecoratedNonAdjacent(nonExt);
 	});
-	assert.sameValue(calls, 2);
-	assert.sameValue(DecoratedNonAdjacent.read(proxy), "trap");
-	DecoratedNonAdjacent.write(proxy, "after");
-	assert.sameValue(DecoratedNonAdjacent.read(proxy), "after");
-	assert.compareArray(log, [
-		"wrapped-get:init", "wrapped-set:trap", "wrapped-get:trap", "wrapped-set:after",
-		"wrapped-get:after",
-	]);
+	assert.sameValue(failCalls, 1);
+	assert.sameValue(DecoratedNonAdjacent.hasX(nonExt), false);
+	assert.sameValue(DecoratedNonAdjacent.hasM(nonExt), false);
 	assert.sameValue(inits.length, 0);
-	assertThrows(TypeError, () => {
-		DecoratedNonAdjacent.callM(proxy);
-	});
 
-	// On a normal extensible instance, method initializers run in declaration order.
-	const ok = new DecoratedNonAdjacent({});
+	// On a normal extensible proxy, isExtensible runs once and method initializers run in declaration order.
+	let okCalls = 0;
+	const ok = new Proxy({}, {
+		isExtensible(t) {
+			okCalls++;
+			return Reflect.isExtensible(t);
+		},
+	});
+	new DecoratedNonAdjacent(ok);
+	assert.sameValue(okCalls, 1);
 	assert.compareArray(inits, ["set", "m", "get"]);
+	assert.sameValue(DecoratedNonAdjacent.read(ok), "init");
+	DecoratedNonAdjacent.write(ok, "after");
+	assert.sameValue(DecoratedNonAdjacent.read(ok), "after");
+	assert.compareArray(log, ["wrapped-get:init", "wrapped-set:after", "wrapped-get:after"]);
 	assert.sameValue(DecoratedNonAdjacent.callM(ok), "m");
 }
 
@@ -390,7 +493,7 @@ function assertThrows(Ctor, fn) {
 	assert.sameValue(GetterOnly.read(gp), 42);
 	assertThrows(TypeError, () => GetterOnly.write(gp, 1));
 	assertThrows(TypeError, () => new GetterOnly(gp));
-	assert.sameValue(gCalls, 1);
+	assert.sameValue(gCalls, 2);
 
 	let sCalls = 0;
 	const sp = new Proxy({}, {
@@ -405,5 +508,5 @@ function assertThrows(Ctor, fn) {
 	assert.sameValue(SetterOnly.getVal(sp), 99);
 	assertThrows(TypeError, () => SetterOnly.read(sp));
 	assertThrows(TypeError, () => new SetterOnly(sp));
-	assert.sameValue(sCalls, 2);
+	assert.sameValue(sCalls, 3);
 }

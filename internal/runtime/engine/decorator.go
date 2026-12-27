@@ -313,6 +313,9 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 	}
 	cx.FinishPollAt(int64(len(st.elements)))
 	fVal := heap.RawObjectValue(f)
+	if len(staticPrivate) > 0 {
+		cx.ensureCanAddPrivate(fVal, heap.ValueRawObject(staticPrivate[0].Key))
+	}
 	for i := range staticPrivate {
 		cx.PollAt(int64(i))
 		cx.defineClassElement(fVal, &staticPrivate[i])
