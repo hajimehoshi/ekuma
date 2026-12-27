@@ -232,39 +232,46 @@ func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (
 		}) {
 			result, err = heap.Undefined, cx.takeException()
 		}
-		cx.ResumeInterruption()
-		completed = true
-		return result, err
-	}
-	ok := cx.protect(func() {
-		result = f()
-	})
-	cx.ResumeInterruption()
-	var thrown heap.Value
-	if !ok {
-		thrown = cx.takeThrown()
+	} else {
+		ok := cx.protect(func() {
+			result = f()
+		})
+		cx.checkBoundaryInterrupt()
+		var thrown heap.Value
+		if !ok {
+			thrown = cx.takeThrown()
+			if outermost {
+				cx.reportUncaughtException(thrown, cx.thrownAt)
+			}
+		}
+		var jobErr error
 		if outermost {
-			cx.reportUncaughtException(thrown, cx.thrownAt)
+			heap.SpaceClearKeptObjects(cx.space)
+			cx.clearStale()
+			if !cx.protect(func() {
+				cx.runJobs()
+			}) {
+				jobErr = cx.takeException()
+			}
+		}
+		if jobErr != nil {
+			result, err = heap.Undefined, jobErr
+		} else if !ok {
+			result, err = heap.Undefined, heap.SpaceErrorOf(cx.space, thrown)
 		}
 	}
-	if outermost {
-		heap.SpaceClearKeptObjects(cx.space)
-		cx.clearStale()
-		if !cx.protect(func() {
-			cx.runJobs()
-		}) {
-			cx.ResumeInterruption()
-			result, err = heap.Undefined, cx.takeException()
-			completed = true
-			return result, err
-		}
-		cx.ResumeInterruption()
-	}
-	if !ok {
-		result, err = heap.Undefined, heap.SpaceErrorOf(cx.space, thrown)
-	}
+	cx.checkBoundaryInterrupt()
 	completed = true
 	return result, err
+}
+
+// checkBoundaryInterrupt resumes an active interruption or polls a pending interrupt request
+// while polling is active at the engine boundary.
+func (cx *ExecutionContext) checkBoundaryInterrupt() {
+	cx.ResumeInterruption()
+	if cx.canPoll() && heap.PollerInterrupted(&cx.space.Poller) {
+		cx.Poll()
+	}
 }
 
 // exitReclaim runs outermost exit cleanup in two phases: O(1) non-polling idle buffer release,

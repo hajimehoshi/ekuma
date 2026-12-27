@@ -2468,12 +2468,11 @@ func TestCancelNestedUnobserved(t *testing.T) {
 	checkUnusable(t, func() { vm.Global() })
 }
 
-// TestCancelNestedContextUnobserved checks that the context of a nested call that returned
-// without observing that it was done does not stop the calls around it.
+// TestCancelNestedContextUnobserved checks that a nested call whose context is canceled
+// before it exits observes the cancellation at the boundary, stops the outer call, and
+// poisons the VM even if the inner operation did not hit an intermediate poll point.
 func TestCancelNestedContextUnobserved(t *testing.T) {
 	var vm ekuma.VM
-	// An engine-level clock without a context-cancellation check lets the nested call return
-	// without observing its cancelled context.
 	var cancelNested context.CancelFunc
 	ekuma.SetUnobservedClock(&vm, func() time.Time {
 		if cancelNested != nil {
@@ -2501,13 +2500,10 @@ func TestCancelNestedContextUnobserved(t *testing.T) {
 	})); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
-	v, err := runScript(t.Context(), &vm, "nested", `h(); var n = 0; for (var i = 0; i < 1000; i++) n += i; n`)
-	if err != nil {
-		t.Fatalf("runScript: %v", err)
+	if _, err := runScript(t.Context(), &vm, "nested", `h(); var n = 0; for (var i = 0; i < 1000; i++) n += i; n`); !errors.Is(err, context.Canceled) {
+		t.Errorf("runScript err = %v, want %v", err, context.Canceled)
 	}
-	if got, want := v.Int(), 499500; got != want {
-		t.Errorf("got %d, want %d", got, want)
-	}
+	checkUnusable(t, func() { vm.Global() })
 }
 
 func TestCancelNestedIgnored(t *testing.T) {

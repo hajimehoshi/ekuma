@@ -1268,3 +1268,165 @@ func TestLegacyCallerArgumentsHostBoundary(t *testing.T) {
 		t.Errorf("results = %q, want %q", got, want)
 	}
 }
+
+func TestContextCancellationBoundaries(t *testing.T) {
+	t.Run("outermost Evaluate uncaught throw after cancel", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			sentinel := errors.New("outermost evaluate canceled")
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			stop := vm.FuncOf("stop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				cancel(sentinel)
+				synctest.Wait()
+				return nil, nil
+			})
+			if err := vm.Global().Set(t.Context(), "stop", stop); err != nil {
+				t.Fatal(err)
+			}
+			script, err := vm.ParseScript(t.Context(), "throw.js", `stop(); throw 1;`)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = script.Evaluate(ctx)
+			if !errors.Is(err, sentinel) {
+				t.Errorf("Evaluate err = %v, want %v", err, sentinel)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	})
+
+	t.Run("outermost Evaluate uncaught throw with pending interrupt", func(t *testing.T) {
+		var vm ekuma.VM
+		sentinel := errors.New("pending interrupt before uncaught throw")
+		script, err := vm.ParseScript(t.Context(), "throw.js", `throw 1;`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ekuma.InterruptVM(&vm, sentinel)
+		_, err = script.Evaluate(t.Context())
+		if !errors.Is(err, sentinel) {
+			t.Errorf("Evaluate err = %v, want %v", err, sentinel)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("outermost Value.Get getter throw after cancel", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			sentinel := errors.New("getter canceled")
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+
+			stop := vm.FuncOf("stop", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				cancel(sentinel)
+				synctest.Wait()
+				return nil, nil
+			})
+			if err := vm.Global().Set(t.Context(), "stop", stop); err != nil {
+				t.Fatal(err)
+			}
+			obj, err := runScript(t.Context(), &vm, "getter.js", `({ get prop() { stop(); throw 1; } })`)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			_, err = obj.Get(ctx, "prop")
+			if !errors.Is(err, sentinel) {
+				t.Errorf("Get err = %v, want %v", err, sentinel)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	})
+
+	t.Run("outermost Value.Get getter throw with pending interrupt", func(t *testing.T) {
+		var vm ekuma.VM
+		sentinel := errors.New("pending interrupt before getter throw")
+		obj, err := runScript(t.Context(), &vm, "getter.js", `({ get prop() { throw 1; } })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		ekuma.InterruptVM(&vm, sentinel)
+		_, err = obj.Get(t.Context(), "prop")
+		if !errors.Is(err, sentinel) {
+			t.Errorf("Get err = %v, want %v", err, sentinel)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	nestedCases := []struct {
+		name     string
+		innerSrc string
+	}{
+		{
+			name:     "normal completion",
+			innerSrc: `cancelInner(); 42`,
+		},
+		{
+			name:     "uncaught throw",
+			innerSrc: `cancelInner(); throw 1;`,
+		},
+	}
+	for _, tc := range nestedCases {
+		t.Run("nested child cancel swallowed by host/"+tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var vm ekuma.VM
+				sentinel := errors.New("inner context canceled")
+
+				var innerCancel context.CancelCauseFunc
+				cancelInner := vm.FuncOf("cancelInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					innerCancel(sentinel)
+					synctest.Wait()
+					return nil, nil
+				})
+				if err := vm.Global().Set(t.Context(), "cancelInner", cancelInner); err != nil {
+					t.Fatal(err)
+				}
+
+				var outerContinued bool
+				markOuter := vm.FuncOf("markOuter", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					outerContinued = true
+					return nil, nil
+				})
+				if err := vm.Global().Set(t.Context(), "markOuter", markOuter); err != nil {
+					t.Fatal(err)
+				}
+
+				innerScript, err := vm.ParseScript(t.Context(), "inner.js", tc.innerSrc)
+				if err != nil {
+					t.Fatal(err)
+				}
+
+				var innerErr error
+				host := vm.FuncOf("host", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					var innerCtx context.Context
+					innerCtx, innerCancel = context.WithCancelCause(context.Background())
+					defer innerCancel(nil)
+
+					_, innerErr = innerScript.Evaluate(innerCtx)
+					// Swallow the inner error and return a normal value.
+					return 999, nil
+				})
+				if err := vm.Global().Set(t.Context(), "host", host); err != nil {
+					t.Fatal(err)
+				}
+
+				_, err = runScript(context.Background(), &vm, "outer.js", `host(); markOuter(); 1`)
+				if !errors.Is(innerErr, sentinel) {
+					t.Errorf("inner Evaluate err = %v, want %v", innerErr, sentinel)
+				}
+				if !errors.Is(err, sentinel) {
+					t.Errorf("outer Evaluate err = %v, want %v", err, sentinel)
+				}
+				if outerContinued {
+					t.Error("outer JS continued after nested child context canceled")
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+		})
+	}
+}

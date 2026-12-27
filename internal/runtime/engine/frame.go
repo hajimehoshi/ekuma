@@ -863,10 +863,10 @@ func (cx *ExecutionContext) runFrame(stop int, r *heap.RealmPart) (heap.Value, b
 		}
 		if st == execPanic {
 			v, st = cx.unwind(stop)
+			if heap.PollerInterrupted(&cx.space.Poller) {
+				cx.Poll()
+			}
 			if st == execCatch {
-				if heap.PollerInterrupted(&cx.space.Poller) {
-					cx.Poll()
-				}
 				r = cx.frames.top().fp.Realm()
 				continue
 			}

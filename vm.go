@@ -794,14 +794,25 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func(vm *V
 			vm.e.Discard()
 			return
 		}
-		if stop := vm.resume(); stop != nil {
-			res, err = Value{}, stop
-		}
 	}()
 	var v value.Value
 	v, err = f(vm, cx)
 	finished = true
+	if !isFatalEngineError(err) {
+		vm.checkInterrupt()
+	}
 	return vm.fromEngine(cx, v), vm.operationError(cx, err)
+}
+
+func isFatalEngineError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := errors.AsType[*engine.InterruptedError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*xerrors.InternalError](err)
+	return ok
 }
 
 func (vm *VM) currentCtx() context.Context {
