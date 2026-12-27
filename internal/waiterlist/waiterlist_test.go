@@ -333,3 +333,68 @@ func TestAddNoShadingDeadWaiterDuringConcurrentGC(t *testing.T) {
 		})
 	}
 }
+
+func TestHighWaterPeakDropsAfterRemoval(t *testing.T) {
+	for _, useRemoveFirst := range []bool{false, true} {
+		name := "Remove"
+		if useRemoveFirst {
+			name = "RemoveFirst"
+		}
+		t.Run(name, func(t *testing.T) {
+			var lists waiterlist.Lists[int]
+			const peak = 512
+			waiters := make([]*waiterlist.Waiter[int], peak)
+			for i := range peak {
+				waiters[i] = &waiterlist.Waiter[int]{
+					Data: i,
+				}
+				lists.Add(i*4, waiters[i])
+			}
+			// Sweep while all peak waiters are live so lastSweptTotal reaches peak.
+			lists.Sweep()
+			if got := lists.Len(); got != peak {
+				t.Fatalf("Len after peak Sweep = %d, want %d", got, peak)
+			}
+
+			// Remove all peak waiters; lastSweptTotal must drop with them.
+			for i := range peak {
+				if useRemoveFirst {
+					got := lists.RemoveFirst(i*4, 1)
+					if len(got) != 1 || got[0] != waiters[i] {
+						t.Fatalf("RemoveFirst(%d) = %v, want [%v]", i*4, got, waiters[i])
+					}
+				} else if !lists.Remove(waiters[i]) {
+					t.Fatalf("Remove(%d) = false, want true", i)
+				}
+			}
+			if got := lists.Len(); got != 0 {
+				t.Fatalf("Len after removing peak = %d, want 0", got)
+			}
+
+			// Add a small batch of waiters that become dead and wait for GC.
+			const batch = 64
+			var dropped []weak.Pointer[waiterlist.Waiter[int]]
+			for i := range batch {
+				w := &waiterlist.Waiter[int]{
+					Data: i,
+				}
+				lists.Add(10000+i*4, w)
+				dropped = append(dropped, weak.Make(w))
+			}
+			waitForCollected(t, dropped)
+			// Advance GC epoch by at least 2 cycles so Add's periodic full sweep is eligible.
+			runtime.GC()
+			runtime.GC()
+
+			// One more Add should trigger the amortized full sweep (threshold 64, not 2*peak).
+			survivor := &waiterlist.Waiter[int]{
+				Data: 9999,
+			}
+			lists.Add(99999, survivor)
+			if got := lists.Len(); got != 1 {
+				t.Errorf("Len after amortized sweep = %d, want 1", got)
+			}
+			runtime.KeepAlive(survivor)
+		})
+	}
+}

@@ -73,7 +73,11 @@ type Lists[T any] struct {
 	// addsSinceSweep is the number of Add calls since the last full Sweep.
 	addsSinceSweep int
 
-	// lastSweptTotal is the number of live waiters remaining after the last full Sweep.
+	// totalListed is the sum of l.listed across all lists in lists.
+	totalListed int
+
+	// lastSweptTotal is the number of live waiters remaining after the last full Sweep,
+	// capped by totalListed as waiters are removed or swept.
 	lastSweptTotal int
 	lastSweepEpoch uint32
 	needsSweep     atomic.Bool
@@ -107,7 +111,9 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 	}
 	if threshold := 2 * max(l.swept, minSweep); len(l.entries) >= threshold {
 		if ep := currentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
+			before := l.listed
 			l.sweep(ep)
+			s.noteRemoved(before - l.listed)
 		} else {
 			l.swept = len(l.entries)/2 + minSweep
 		}
@@ -123,7 +129,18 @@ func (s *Lists[T]) Add(index int, w *Waiter[T]) {
 		l.head = 0
 	}
 	l.listed++
+	s.totalListed++
 	s.addsSinceSweep++
+}
+
+func (s *Lists[T]) noteRemoved(n int) {
+	if n <= 0 {
+		return
+	}
+	s.totalListed -= n
+	if s.lastSweptTotal > s.totalListed {
+		s.lastSweptTotal = s.totalListed
+	}
 }
 
 // Remove removes w, which must not be in the lists of another Lists, from its list and reports
@@ -135,6 +152,7 @@ func (s *Lists[T]) Remove(w *Waiter[T]) bool {
 	}
 	l := s.lists.At(w.index)
 	l.remove(w)
+	s.noteRemoved(1)
 	s.compactList(w.index, l)
 	return true
 }
@@ -163,6 +181,7 @@ func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Wai
 	l := s.lists.At(index)
 	var ws []*Waiter[T]
 	n := 0
+	removed := 0
 	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
 	for ; n < len(l.entries) && float64(len(ws)) < count; n++ {
 		e := l.entries[n]
@@ -174,11 +193,13 @@ func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Wai
 			break
 		}
 		l.listed--
+		removed++
 		if w != nil {
 			w.listed = false
 			ws = append(ws, w)
 		}
 	}
+	s.noteRemoved(removed)
 	//ekuma:bounded-bulk clears removed waiter slots under mutex lock during Atomics.notify
 	clear(l.entries[:n])
 	l.entries = l.entries[n:]
@@ -196,7 +217,9 @@ func (s *Lists[T]) compactList(index int, l *list[T]) {
 	}
 	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && l.listed*4 < backingCap {
 		if ep := currentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
+			before := l.listed
 			l.sweep(ep)
+			s.noteRemoved(before - l.listed)
 			if l.listed == 0 {
 				s.lists.Delete(index)
 				s.compact()
@@ -229,6 +252,7 @@ func (s *Lists[T]) sweepAt(epoch uint32) {
 			total += l.listed
 		}
 	}
+	s.totalListed = total
 	s.lastSweptTotal = total
 	s.addsSinceSweep = 0
 	s.lastSweepEpoch = epoch
