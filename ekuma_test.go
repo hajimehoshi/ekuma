@@ -3333,8 +3333,8 @@ func TestRepeatedCopyInterrupt(t *testing.T) {
 		{
 			name: "object rest",
 			src: `var source = { get a() { stop(); } };
-				for (var i = 0; i < 300; i++) source["k" + i] = 0;
-				var rest = new Function("source", "var { " + Array.from({ length: 300 }, (_, i) => "k" + i + ": v").join() + ", ...r } = source; done = true");
+				for (var i = 0; i < 400; i++) source["k" + i] = 0;
+				var rest = new Function("source", "var { " + Array.from({ length: 400 }, (_, i) => "k" + i + ": v").join() + ", ...r } = source; done = true");
 				rest(source)`,
 		},
 		{
