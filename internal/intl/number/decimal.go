@@ -369,6 +369,8 @@ func parseDecimal(poller poll.Poller, text wtf8.BackedString, s string) (Decimal
 		b.WriteString(poller, w)
 		b.WriteString(poller, f)
 		return decimalFromAdjusted(wtf8.FromStringBuilder(poller, &b), exp, -int64(len(f))), true
+	} else {
+		poll.BeforeAllocBytes(poller, int64(n))
 	}
 	return decimalFromAdjusted(wtf8.OwnedBackedString(w+f), exp, -int64(len(f))), true
 }
@@ -500,6 +502,7 @@ func concatZeros(poller poll.Poller, prefix wtf8.BackedString, zeros int) wtf8.B
 		return prefix
 	}
 	if poller == nil || len(prefix.Str)+zeros <= scanStep {
+		poll.BeforeAllocBytes(poller, int64(len(prefix.Str)+zeros))
 		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
 		return wtf8.OwnedBackedString(prefix.Str + strings.Repeat("0", zeros))
 	}
@@ -523,6 +526,7 @@ func concatZeros(poller poll.Poller, prefix wtf8.BackedString, zeros int) wtf8.B
 
 func concatWithDot(poller poll.Poller, a, b string) wtf8.BackedString {
 	if poller == nil || len(a)+1+len(b) <= scanStep {
+		poll.BeforeAllocBytes(poller, int64(len(a)+1+len(b)))
 		return wtf8.OwnedBackedString(a + "." + b)
 	}
 	var sb poll.StringBuilder
@@ -539,6 +543,7 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf
 			return suffix
 		}
 		if poller == nil || len(prefix)+len(suffix.Str) <= scanStep {
+			poll.BeforeAllocBytes(poller, int64(len(prefix)+len(suffix.Str)))
 			return wtf8.OwnedBackedString(prefix + suffix.Str)
 		}
 		var sb poll.StringBuilder
@@ -548,6 +553,7 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf
 		return wtf8.FromStringBuilder(poller, &sb)
 	}
 	if poller == nil || len(prefix)+zeros+len(suffix.Str) <= scanStep {
+		poll.BeforeAllocBytes(poller, int64(len(prefix)+zeros+len(suffix.Str)))
 		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
 		return wtf8.OwnedBackedString(prefix + strings.Repeat("0", zeros) + suffix.Str)
 	}
@@ -597,9 +603,7 @@ func roundTo(poller poll.Poller, x Decimal, mag int, inc int64, m unsignedRoundi
 	if inc == 1 {
 		out = n
 	} else {
-		var q string
-		q, rem = divSmall(poller, n.Str, inc)
-		out = wtf8.OwnedBackedString(q)
+		out, rem = divSmall(poller, n.Str, inc)
 	}
 	if rem == 0 && f == "" {
 		return out
@@ -656,26 +660,27 @@ func cmpInt(a, b int64) int {
 
 // divSmall returns the quotient and the remainder of the non-negative integer of the decimal
 // digits n divided by d, which is from 1 to 5000. The quotient has no leading zeros.
-func divSmall(poller poll.Poller, n string, d int64) (string, int64) {
+func divSmall(poller poll.Poller, n string, d int64) (wtf8.BackedString, int64) {
 	if d == 1 {
-		return n, 0
+		return wtf8.OwnedBackedString(n), 0
 	}
-	q := poll.MakeSliceCap[byte](poller, 0, len(n))
+	var q poll.StringBuilder
+	q.Grow(poller, min(len(n), scanStep))
 	var r int64
 	var pacer poll.Pacer
 	for i := 0; i < len(n); i++ {
 		pacer.Step(poller)
 		r = r*10 + int64(n[i]-'0')
-		if len(q) > 0 || r >= d {
-			q = append(q, byte('0'+r/d))
+		if q.Len() > 0 || r >= d {
+			q.AppendByte(poller, byte('0'+r/d))
 		}
 		r %= d
 	}
 	pacer.Flush(poller)
-	if len(q) == 0 {
-		return "0", r
+	if q.Len() == 0 {
+		return wtf8.OwnedBackedString("0"), r
 	}
-	return string(q), r
+	return wtf8.FromStringBuilder(poller, &q), r
 }
 
 // mulSmall returns the decimal digits of the non-negative integer of the decimal digits n
@@ -700,25 +705,30 @@ func mulSmall(poller poll.Poller, n string, m int64) string {
 		out[i] = byte('0' + carry%10)
 		carry /= 10
 	}
+	poll.BeforeAllocBytes(poller, int64(len(out)-i))
 	return string(out[i:])
 }
 
 // addOne returns the decimal digits of the non-negative integer of the decimal digits n plus
 // one.
 func addOne(poller poll.Poller, n string) string {
-	b := []byte(n)
+	b := poll.MakeSlice[byte](poller, len(n)+1)
+	b[0] = '1'
+	poll.CopyString(poller, b[1:], n)
 	var pacer poll.Pacer
-	for i := len(b) - 1; i >= 0; i-- {
+	for i := len(b) - 1; i >= 1; i-- {
 		pacer.Step(poller)
 		if b[i] != '9' {
 			b[i]++
 			pacer.Flush(poller)
-			return string(b)
+			poll.BeforeAllocBytes(poller, int64(len(n)))
+			return string(b[1:])
 		}
 		b[i] = '0'
 	}
 	pacer.Flush(poller)
-	return "1" + string(b)
+	poll.BeforeAllocBytes(poller, int64(len(b)))
+	return string(b)
 }
 
 // rawResult is the result of ToRawPrecision or ToRawFixed.

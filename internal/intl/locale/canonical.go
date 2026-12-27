@@ -28,6 +28,24 @@ func parseReplacement(s string) LanguageID {
 	return t.LanguageID
 }
 
+func appendCharged[T any](poller poll.Poller, s []T, v T) []T {
+	if len(s) == cap(s) {
+		var newCap int
+		switch {
+		case cap(s) == 0:
+			newCap = 1
+		case cap(s) < 8:
+			newCap = cap(s) * 2
+		default:
+			newCap = cap(s) + cap(s)/2
+		}
+		grown := poll.MakeSliceCap[T](poller, len(s), newCap)
+		poll.Copy(poller, grown, s)
+		s = grown
+	}
+	return append(s, v)
+}
+
 // applyAlias replaces the fields of id that the alias rule with the type rule matches by the
 // fields of repl. The other fields of repl fill the fields of id that are empty.
 func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
@@ -46,7 +64,7 @@ func applyAlias(poller poll.Poller, id *LanguageID, rule, repl LanguageID) {
 	for _, v := range repl.Variants {
 		//ekuma:bounded-stdlib operates on CLDR alias replacement (bounded)
 		if _, found := slices.BinarySearch(vs[:origLen], v); !found && !slices.Contains(vs[origLen:], v) {
-			vs = append(vs, v)
+			vs = appendCharged(poller, vs, v)
 		}
 	}
 	if len(vs) != origLen {
@@ -98,7 +116,7 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 			if id.Language != "und" && replaceLanguageAlias(poller, id, id.Language+"-"+v) {
 				return true
 			}
-			variants = append(variants, v)
+			variants = appendCharged(poller, variants, v)
 		}
 	}
 	for i, v := range variants {
@@ -149,7 +167,7 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 				id.Variants[len(id.Variants)-1] = ""
 				vs := id.Variants[:len(id.Variants)-1]
 				if _, found := slices.BinarySearch(vs, r); !found {
-					vs = append(vs, r)
+					vs = appendCharged(poller, vs, r)
 					poll.Sort(poller, vs, sortChunk)
 				}
 				id.Variants = vs
@@ -225,12 +243,12 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		if localetag.HasDuplicate(poller, &seen, keys, k.Key) {
 			continue
 		}
-		keys = append(keys, k.Key)
+		keys = appendCharged(poller, keys, k.Key)
 		k.Value = canonicalValue(k.Key, k.Value)
 		if k.Value == "true" {
 			k.Value = ""
 		}
-		kws = append(kws, k)
+		kws = appendCharged(poller, kws, k)
 	}
 	poll.SortFunc(poller, kws, sortChunk, compareKeyword)
 	t.Keywords = kws
@@ -242,7 +260,7 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 	for _, k := range t.TFields {
 		pacer.Step(poller)
 		k.Value = canonicalValue(k.Key, k.Value)
-		tfs = append(tfs, k)
+		tfs = appendCharged(poller, tfs, k)
 	}
 	pacer.Flush(poller)
 	poll.SortFunc(poller, tfs, sortChunk, compareKeyword)
