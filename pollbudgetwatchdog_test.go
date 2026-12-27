@@ -563,6 +563,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			const LONG_ZEROS = "0".repeat(%d) + "1";
 			const LONG_RU = "а".repeat(%d);
 			const SEG_STR = "a".repeat(%d);
+			const SEG_NON_ASCII = "\u0301".repeat(%d);
 		`,
 			pickLarge(700000, 100000),
 			pickSize(100000, 70000),
@@ -571,6 +572,7 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			pickSize(500000, 100000),
 			pickSize(500000, 100000),
 			pickSize(1<<20, 128<<10),
+			pickSize(1<<19, 64<<10),
 		)
 		evalSetup("setup_intl.js", setupIntl)
 		digits := 1000000
@@ -603,6 +605,8 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "Collator_compare_ru", "new Intl.Collator('ru').compare(LONG_RU, LONG_RU + 'б')", 5, defaultMaxGap, false)
 		runJS(t, "Segmenter_containing", "new Intl.Segmenter('en', {granularity:'word'}).segment(SEG_STR).containing(0).segment.length", 5, defaultMaxGap, false)
 		runJS(t, "Segmenter_iterator_next", "new Intl.Segmenter('en', {granularity:'word'}).segment(SEG_STR)[Symbol.iterator]().next().value.segment.length", 5, defaultMaxGap, false)
+		runJS(t, "Segmenter_containing_non_ascii", "new Intl.Segmenter('en', {granularity:'grapheme'}).segment(SEG_NON_ASCII).containing(0).segment.length", 5, defaultMaxGap, false)
+		runJS(t, "Segmenter_iterator_next_non_ascii", "new Intl.Segmenter('en', {granularity:'grapheme'}).segment(SEG_NON_ASCII)[Symbol.iterator]().next().value.segment.length", 5, defaultMaxGap, false)
 		evalSetup("temporal.js", `const invalid = "0".repeat((8 << 20) - 3) + "\uD800";`)
 		for _, expr := range []string{
 			"Temporal.PlainDate.from(invalid)",
@@ -1509,6 +1513,53 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 					s += ta.indexOf(1);
 				}
 				s;
+			`,
+		},
+		{
+			name: "BigIntToStringRadix2OutputGate",
+			setup: `
+				const b = 1n << 8190n;
+			`,
+			run: `
+				let n = 0;
+				for (let i = 0; i < 16; i++) {
+					n += b.toString(2).length;
+				}
+				n;
+			`,
+		},
+		{
+			name: "NumberToStringRadix2",
+			run: `
+				let n = 0;
+				for (let i = 0; i < 80; i++) {
+					n += Number.MAX_VALUE.toString(2).length;
+				}
+				n;
+			`,
+		},
+		{
+			name: "BigIntAsIntNTrailingZeroBits",
+			setup: `
+				const width = 1 << 20;
+				const neg = -(1n << BigInt(width - 1));
+			`,
+			run: `
+				let ok = true;
+				for (let i = 0; i < 8; i++) {
+					ok = ok && BigInt.asIntN(width, neg) === neg;
+				}
+				ok;
+			`,
+		},
+		{
+			name: "BigIntExpSubStepBits",
+			run: `
+				let last = 0n;
+				for (let i = 0; i < 16; i++) {
+					last = 2n ** 60000n;
+				}
+				last > 0n;
 			`,
 		},
 		{
