@@ -110,7 +110,7 @@ var builderStringReturnAllow = map[string]string{
 // fromValidUTF8Allow lists functions audited to call wtf8.FromValidUTF8 instead of
 // wtf8.FromValidUTF8Backed.
 var fromValidUTF8Allow = map[string]string{
-	"datetime.parseFormatted":                         "compares zone label without retaining result",
+	"datetime.scanner.parseFormatted":                 "compares zone label without retaining result",
 	"runtime/engine.ExecutionContext.propertyKeyList": "converts int64 index (<= 20 bytes) to property key",
 	"runtime/internal/heap.writeLocation":             "writes frame prefix into errorStackBuilder without retaining",
 	"runtime/quiet.DateToStringKernel":                "converts bounded stack-formatted date string",

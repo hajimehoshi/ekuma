@@ -68,6 +68,9 @@ func (o *Options) unicodeVersion() unicodeversion.Version {
 // pollTokens is the number of tokens between two calls of [Options.Poll].
 const pollTokens = 1 << 14
 
+// pollTokenWeight advances a [poll.Pacer] so token scanning polls every [pollTokens] tokens.
+const pollTokenWeight = poll.Interval / pollTokens
+
 // pollBytes is the number of source bytes scanned between two calls of [Options.Poll].
 const pollBytes = 1 << 16
 
@@ -134,13 +137,14 @@ func isPropertyNameSlow(src wtf8.String, opts *Options) (ok bool) {
 	if len(src) > math.MaxInt32-1 {
 		return false
 	}
+	var p parser
 	defer func() {
 		if r := recover(); r != nil {
 			_ = recovered(r)
 			ok = false
 		}
+		p.pacer.Flush(opts.Poll)
 	}()
-	var p parser
 	// Module syntax excludes HTML comments and implies strict mode.
 	// PropertyName[~Yield, ~Await] does not admit an await expression.
 	p.init(string(src), opts, true)
@@ -374,8 +378,8 @@ type parser struct {
 	// prevEnd is the end offset of the token before the current one.
 	prevEnd int32
 
-	// tokens counts the tokens toward the next call of the Poll option.
-	tokens int
+	// pacer counts tokens toward the next call of the Poll option.
+	pacer poll.Pacer
 
 	f        fnState
 	scope    *scope
@@ -551,14 +555,7 @@ func (p *parser) peek2() (peeked, peeked) {
 }
 
 func (p *parser) step() {
-	if p.opts.Poll == nil {
-		return
-	}
-	p.tokens++
-	if p.tokens >= pollTokens {
-		p.tokens = 0
-		p.opts.Poll.Poll()
-	}
+	p.pacer.Steps(p.opts.Poll, pollTokenWeight)
 }
 
 func (p *parser) enter() {
@@ -687,13 +684,14 @@ func invalidWTF8(poller poll.Poller, src string) int {
 }
 
 func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Program, err error) {
+	var p parser
 	defer func() {
 		if r := recover(); r != nil {
 			prog, err = nil, recovered(r)
 		}
+		p.pacer.Flush(opts.Poll)
 	}()
 
-	var p parser
 	p.init(string(src), opts, module)
 	defer p.release()
 	if len(src) >= 2 && src[0] == '#' && src[1] == '!' {
@@ -734,6 +732,7 @@ func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Progra
 
 // parseFunctionPart checks a parameter list or function body in isolation.
 func parseFunctionPart(part wtf8.String, kind FunctionKind, opts *Options, params bool) (err *Error) {
+	var p parser
 	defer func() {
 		if r := recover(); r != nil {
 			err = recovered(r)
@@ -743,9 +742,9 @@ func parseFunctionPart(part wtf8.String, kind FunctionKind, opts *Options, param
 				err.Column++
 			}
 		}
+		p.pacer.Flush(opts.Poll)
 	}()
 
-	var p parser
 	p.init(string(part), opts, false)
 	defer p.release()
 	p.scan()
@@ -767,13 +766,14 @@ func parseFunctionPart(part wtf8.String, kind FunctionKind, opts *Options, param
 }
 
 func parseFunctionSource(src wtf8.String, opts *Options) (prog *ast.Program, err error) {
+	var p parser
 	defer func() {
 		if r := recover(); r != nil {
 			prog, err = nil, recovered(r)
 		}
+		p.pacer.Flush(opts.Poll)
 	}()
 
-	var p parser
 	p.init(string(src), opts, false)
 	defer p.release()
 	p.scan()

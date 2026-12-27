@@ -878,6 +878,11 @@ func (it *ceCursor) nextWeight(p poll.Poller, level int) uint32 {
 	}
 }
 
+func (it *ceCursor) flush(p poll.Poller) {
+	it.pace.Flush(p)
+	it.stream.Flush(p)
+}
+
 func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer, size int) int {
 	x, y := c.cursor(ba, a, size), c.cursor(bb, b, size)
 	var diffs [numLevels]levelDiff
@@ -888,6 +893,8 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 		pace.Step(p)
 		left, right := x.primary(p, &diffs, 1), y.primary(p, &diffs, -1)
 		if left != right {
+			x.flush(p)
+			y.flush(p)
 			pace.Flush(p)
 			return cmp.Compare(left, right)
 		}
@@ -907,9 +914,13 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 	for level, d := range diffs {
 		pace.Step(p)
 		if d.replay {
+			x.flush(p)
+			y.flush(p)
 			x, y = c.cursor(ba, a, size), c.cursor(bb, b, size)
 			if d.reverse {
 				if order := c.reverseSecondary(p, a, b, &x, &y, size); order != 0 {
+					x.flush(p)
+					y.flush(p)
 					pace.Flush(p)
 					return order
 				}
@@ -919,6 +930,8 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 				pace.Step(p)
 				l, r := x.nextWeight(p, level), y.nextWeight(p, level)
 				if l != r {
+					x.flush(p)
+					y.flush(p)
 					pace.Flush(p)
 					return cmp.Compare(l, r)
 				}
@@ -928,14 +941,20 @@ func (c *Collator) compareStream(p poll.Poller, a, b wtf8.String, ba, bb *buffer
 			}
 		}
 		if d.order != 0 {
+			x.flush(p)
+			y.flush(p)
 			pace.Flush(p)
 			return d.order
 		}
 		if d.n != 0 && !d.replay {
+			x.flush(p)
+			y.flush(p)
 			pace.Flush(p)
 			return d.side
 		}
 	}
+	x.flush(p)
+	y.flush(p)
 	pace.Flush(p)
 	if c.strength == StrengthIdentical {
 		return identical(p, c.ver, a, b, size)
@@ -984,6 +1003,8 @@ func (c *Collator) reverseSecondary(p poll.Poller, a, b wtf8.String, x, y *ceCur
 			}
 		}
 		if order != 0 || !more {
+			xc.flush(p)
+			yc.flush(p)
 			pace.Flush(p)
 			return order
 		}
@@ -1013,10 +1034,14 @@ func identical(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String, size
 		pace.Step(p)
 		l, r := next(&x, &left), next(&y, &right)
 		if l != r {
+			x.Flush(p)
+			y.Flush(p)
 			pace.Flush(p)
 			return cmp.Compare(l, r)
 		}
 		if l == -2 {
+			x.Flush(p)
+			y.Flush(p)
 			pace.Flush(p)
 			return 0
 		}

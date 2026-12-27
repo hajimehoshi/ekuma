@@ -31,6 +31,7 @@ func CompileModule(poller poll.Poller, prog *ast.Program, file string) (f *bytec
 			}
 			f, m, err = nil, nil, e
 		}
+		c.pacer.Flush(poller)
 	}()
 	f, m = c.compileModule()
 	return validated(f), m, nil

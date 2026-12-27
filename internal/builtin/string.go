@@ -781,6 +781,8 @@ func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int
 		y.fill(p)
 		n := min(len(x.text), len(y.text))
 		if n == 0 {
+			x.stream.Flush(p)
+			y.stream.Flush(p)
 			pace.Flush(p)
 			return cmp.Compare(len(x.text), len(y.text))
 		}
@@ -789,6 +791,8 @@ func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int
 			// of a supplementary character. Include the next unit in the tie.
 			x.extendHigh(p)
 			y.extendHigh(p)
+			x.stream.Flush(p)
+			y.stream.Flush(p)
 			pace.Flush(p)
 			return wtf8.Compare(p, x.text, y.text)
 		}
@@ -1070,6 +1074,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 					break
 				}
 			}
+			subst.pacer.Flush(cx)
 			if end < n {
 				writeLimited(cx, &b, s.Substring(cx, end, n))
 			}

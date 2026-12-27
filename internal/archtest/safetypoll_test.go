@@ -4773,6 +4773,1384 @@ func BadLoopLocal(p poll.Poller, n int) {
 	}
 }
 
+// unflushedStructPacerAllowlist lists non-test functions that own a struct with a poll.Pacer
+// field whose accumulated steps are intentionally not flushed on exit. Keep this list empty
+// unless a long-lived/cross-call pacer has a documented justification.
+var unflushedStructPacerAllowlist = map[string]string{}
+
+type structPacerViolation struct {
+	owner  string
+	target string
+	reason string
+	pos    token.Position
+}
+
+// TestStructPacerFlushed checks that every struct field of type poll.Pacer in non-test runtime
+// and polling-target packages is flushed on every normal exit path of the owning operation after
+// being stepped, and is never overwritten (directly or by reassigning the owning struct) while
+// holding unflushed steps.
+func TestStructPacerFlushed(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		violations := checkStructPacerFlushed(t, prog)
+		usedAllow := map[string]bool{}
+		for _, v := range violations {
+			if unflushedStructPacerAllowlist[v.owner] != "" {
+				usedAllow[v.owner] = true
+				continue
+			}
+			t.Errorf("%v: %s %s (%s)", v.pos, v.owner, v.reason, v.target)
+		}
+		for _, name := range slices.Sorted(maps.Keys(unflushedStructPacerAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no unflushedStructPacerAllowlist entry", name)
+			}
+		}
+	})
+}
+
+func checkStructPacerFlushed(t *testing.T, prog *program) []structPacerViolation {
+	t.Helper()
+
+	var pacerTypeObj types.Object
+	var pacerFlushMethod *types.Func
+	var pollFlushFunc *types.Func
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if p.path != modulePath+"/internal/poll" {
+			continue
+		}
+		if tn, ok := p.pkg.Scope().Lookup("Pacer").(*types.TypeName); ok {
+			pacerTypeObj = tn
+			if named, ok := tn.Type().(*types.Named); ok {
+				for m := range named.Methods() {
+					if m.Name() == "Flush" {
+						pacerFlushMethod = m.Origin()
+					}
+				}
+			}
+		}
+		if fn, ok := p.pkg.Scope().Lookup("Flush").(*types.Func); ok {
+			pollFlushFunc = fn.Origin()
+		}
+		break
+	}
+	if pacerTypeObj == nil || pacerFlushMethod == nil || pollFlushFunc == nil {
+		t.Fatal("poll.Pacer, (*poll.Pacer).Flush, or poll.Flush not found")
+	}
+
+	isPacerType := func(typ types.Type) bool {
+		if typ == nil {
+			return false
+		}
+		named, ok := types.Unalias(typ).(*types.Named)
+		return ok && named.Obj() == pacerTypeObj
+	}
+
+	// unwrapStruct returns the named struct TypeName for T or *T, or nil.
+	unwrapNamedStruct := func(typ types.Type) (*types.TypeName, *types.Struct) {
+		if typ == nil {
+			return nil, nil
+		}
+		if ptr, ok := types.Unalias(typ).(*types.Pointer); ok {
+			typ = ptr.Elem()
+		}
+		named, ok := types.Unalias(typ).(*types.Named)
+		if !ok {
+			return nil, nil
+		}
+		st, ok := named.Underlying().(*types.Struct)
+		if !ok {
+			return nil, nil
+		}
+		return named.Obj(), st
+	}
+
+	// Collect all named struct types in checked packages that directly or transitively contain
+	// a value field of type poll.Pacer.
+	type pacerFieldPath struct {
+		fields []*types.Var // chain of struct fields ending in poll.Pacer
+		name   string       // dotted field path, e.g. "pace" or "stream.pace"
+	}
+
+	structPacers := map[*types.TypeName][]pacerFieldPath{}
+	var collectPaths func(st *types.Struct, visiting map[*types.TypeName]bool) []pacerFieldPath
+	collectPaths = func(st *types.Struct, visiting map[*types.TypeName]bool) []pacerFieldPath {
+		var out []pacerFieldPath
+		for f := range st.Fields() {
+			if isPacerType(f.Type()) {
+				out = append(out, pacerFieldPath{
+					fields: []*types.Var{f},
+					name:   f.Name(),
+				})
+				continue
+			}
+			// Only recurse into value struct fields (not pointers, which are borrowed).
+			named, ok := types.Unalias(f.Type()).(*types.Named)
+			if !ok || named.Obj() == pacerTypeObj {
+				continue
+			}
+			subSt, ok := named.Underlying().(*types.Struct)
+			if !ok || visiting[named.Obj()] {
+				continue
+			}
+			visiting[named.Obj()] = true
+			for _, sp := range collectPaths(subSt, visiting) {
+				chain := make([]*types.Var, 0, 1+len(sp.fields))
+				chain = append(chain, f)
+				chain = append(chain, sp.fields...)
+				out = append(out, pacerFieldPath{
+					fields: chain,
+					name:   f.Name() + "." + sp.name,
+				})
+			}
+			delete(visiting, named.Obj())
+		}
+		return out
+	}
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) && p.path != modulePath+"/internal/poll" {
+			continue
+		}
+		scope := p.pkg.Scope()
+		for _, name := range scope.Names() {
+			tn, ok := scope.Lookup(name).(*types.TypeName)
+			if !ok || tn == pacerTypeObj {
+				continue
+			}
+			st, ok := tn.Type().Underlying().(*types.Struct)
+			if !ok {
+				continue
+			}
+			if paths := collectPaths(st, map[*types.TypeName]bool{tn: true}); len(paths) > 0 {
+				structPacers[tn] = paths
+			}
+		}
+	}
+
+	calleeIdent := func(expr ast.Expr) *ast.Ident {
+		switch fun := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return fun
+		case *ast.SelectorExpr:
+			return fun.Sel
+		case *ast.IndexExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		case *ast.IndexListExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		}
+		return nil
+	}
+
+	isTerminatingExprStmt := func(stmt ast.Stmt) bool {
+		es, ok := stmt.(*ast.ExprStmt)
+		if !ok {
+			return false
+		}
+		call, ok := ast.Unparen(es.X).(*ast.CallExpr)
+		if !ok {
+			return false
+		}
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			return fun.Name == "panic"
+		case *ast.SelectorExpr:
+			return strings.HasPrefix(fun.Sel.Name, "Throw")
+		}
+		return false
+	}
+
+	// matchFieldChain checks if expr is baseVar.f0.f1... matching path.fields.
+	matchFieldChain := func(p *checkedPackage, expr ast.Expr, baseVar *types.Var, fields []*types.Var) bool {
+		cur := ast.Unparen(expr)
+		for _, field := range slices.Backward(fields) {
+			sel, ok := cur.(*ast.SelectorExpr)
+			if !ok {
+				return false
+			}
+			if p.info.Uses[sel.Sel] != field {
+				return false
+			}
+			cur = ast.Unparen(sel.X)
+		}
+		id, ok := cur.(*ast.Ident)
+		return ok && p.info.Uses[id] == baseVar
+	}
+
+	// isDirectPacerFlush checks if call is baseVar.<fields>.Flush(...) or poll.Flush(&baseVar.<fields>, ...).
+	isDirectPacerFlush := func(p *checkedPackage, call *ast.CallExpr, baseVar *types.Var, fields []*types.Var) bool {
+		if call == nil {
+			return false
+		}
+		if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+			if fn, ok := used(p.info.Uses[sel.Sel]).(*types.Func); ok && fn == pacerFlushMethod {
+				x := ast.Unparen(sel.X)
+				if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
+					x = ast.Unparen(u.X)
+				}
+				if matchFieldChain(p, x, baseVar, fields) {
+					return true
+				}
+			}
+		}
+		if id := calleeIdent(call.Fun); id != nil {
+			if fn, ok := used(p.info.Uses[id]).(*types.Func); ok && fn == pollFlushFunc {
+				if len(call.Args) >= 1 {
+					if u, ok := ast.Unparen(call.Args[0]).(*ast.UnaryExpr); ok && u.Op == token.AND {
+						if matchFieldChain(p, u.X, baseVar, fields) {
+							return true
+						}
+					}
+				}
+			}
+		}
+		return false
+	}
+
+	// First pass: summarize methods and functions on each pacer-bearing struct:
+	// - flushMethods[fn][pathName]: fn unconditionally flushes recv.<pathName>
+	// - stepMethods[fn][pathName]: fn may step recv.<pathName>
+	// - stepFuncs[fn]: map of paramIdx -> set of pathNames stepped by fn
+	// - ctorSteps[fn][pathName]: constructor returning T/*T steps <pathName> before returning
+	flushMethods := map[*types.Func]map[string]bool{}
+	stepMethods := map[*types.Func]map[string]bool{}
+	stepFuncs := map[*types.Func]map[int]map[string]bool{}
+	ctorSteps := map[*types.Func]map[string]bool{}
+
+	type funcSummaryEntry struct {
+		p    *checkedPackage
+		fn   *ast.FuncDecl
+		fobj *types.Func
+	}
+	var allFuncs []funcSummaryEntry
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) && p.path != modulePath+"/internal/poll" {
+			continue
+		}
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+					continue
+				}
+				if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok {
+					allFuncs = append(allFuncs, funcSummaryEntry{p: p, fn: fn, fobj: fobj.Origin()})
+				}
+			}
+		}
+	}
+
+	// Fixed-point propagation for flushMethods, stepMethods, stepFuncs, ctorSteps.
+	for range 6 {
+		changed := false
+		for _, entry := range allFuncs {
+			p, fn, fobj := entry.p, entry.fn, entry.fobj
+			sig, _ := fobj.Type().(*types.Signature)
+			if sig == nil {
+				continue
+			}
+
+			// Helper: check if call flushes baseVar.<path>.
+			callFlushes := func(call *ast.CallExpr, baseVar *types.Var, path pacerFieldPath) bool {
+				if isDirectPacerFlush(p, call, baseVar, path.fields) {
+					return true
+				}
+				sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+				if !ok {
+					return false
+				}
+				callee, ok := used(p.info.Uses[sel.Sel]).(*types.Func)
+				if !ok || !flushMethods[callee][path.name] {
+					// Check sub-field method flush, e.g. it.stream.Flush(p) for path "stream.pace".
+					if len(path.fields) > 1 {
+						subName := strings.Join(strings.Split(path.name, ".")[1:], ".")
+						if flushMethods[callee][subName] && matchFieldChain(p, sel.X, baseVar, path.fields[:1]) {
+							return true
+						}
+					}
+					return false
+				}
+				x := ast.Unparen(sel.X)
+				if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
+					x = ast.Unparen(u.X)
+				}
+				id, ok := x.(*ast.Ident)
+				return ok && p.info.Uses[id] == baseVar
+			}
+
+			// Helper: check if expr references baseVar.<path> (excluding flush calls) or calls a stepping method/func.
+			bodyStepsVar := func(body *ast.BlockStmt, baseVar *types.Var, tn *types.TypeName, path pacerFieldPath) bool {
+				found := false
+				ast.Inspect(body, func(n ast.Node) bool {
+					if found {
+						return false
+					}
+					call, ok := n.(*ast.CallExpr)
+					if ok {
+						if callFlushes(call, baseVar, path) {
+							return false
+						}
+						if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+							if callee, ok := used(p.info.Uses[sel.Sel]).(*types.Func); ok {
+								x := ast.Unparen(sel.X)
+								if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
+									x = ast.Unparen(u.X)
+								}
+								if id, ok := x.(*ast.Ident); ok && p.info.Uses[id] == baseVar {
+									if stepMethods[callee][path.name] {
+										found = true
+										return false
+									}
+								}
+								if len(path.fields) > 1 {
+									subName := strings.Join(strings.Split(path.name, ".")[1:], ".")
+									if stepMethods[callee][subName] && matchFieldChain(p, x, baseVar, path.fields[:1]) {
+										found = true
+										return false
+									}
+								}
+							}
+						}
+						if id := calleeIdent(call.Fun); id != nil {
+							if callee, ok := used(p.info.Uses[id]).(*types.Func); ok {
+								if pm := stepFuncs[callee]; pm != nil {
+									for idx, arg := range call.Args {
+										if !pm[idx][path.name] {
+											continue
+										}
+										a := ast.Unparen(arg)
+										if u, ok := a.(*ast.UnaryExpr); ok && u.Op == token.AND {
+											a = ast.Unparen(u.X)
+										}
+										if aid, ok := a.(*ast.Ident); ok && p.info.Uses[aid] == baseVar {
+											found = true
+											return false
+										}
+									}
+								}
+							}
+						}
+						return true
+					}
+					if sel, ok := n.(*ast.SelectorExpr); ok {
+						if matchFieldChain(p, sel, baseVar, path.fields) {
+							found = true
+							return false
+						}
+					}
+					return true
+				})
+				return found
+			}
+
+			// Receiver methods on a pacer-bearing struct.
+			if fn.Recv != nil && len(fn.Recv.List) > 0 && len(fn.Recv.List[0].Names) > 0 {
+				recvVar, _ := p.info.Defs[fn.Recv.List[0].Names[0]].(*types.Var)
+				if recvVar != nil {
+					if tn, _ := unwrapNamedStruct(recvVar.Type()); tn != nil && len(structPacers[tn]) > 0 {
+						for _, path := range structPacers[tn] {
+							// Check if the method unconditionally flushes recv.<path> at top-level or via defer.
+							flushes := false
+							for _, stmt := range fn.Body.List {
+								switch st := stmt.(type) {
+								case *ast.ExprStmt:
+									if call, ok := ast.Unparen(st.X).(*ast.CallExpr); ok && callFlushes(call, recvVar, path) {
+										flushes = true
+									}
+								case *ast.DeferStmt:
+									if callFlushes(st.Call, recvVar, path) {
+										flushes = true
+									} else if lit, ok := ast.Unparen(st.Call.Fun).(*ast.FuncLit); ok && lit.Body != nil {
+										for _, ds := range lit.Body.List {
+											if _, isRet := ds.(*ast.ReturnStmt); isRet {
+												break
+											}
+											if es, ok := ds.(*ast.ExprStmt); ok {
+												if call, ok := ast.Unparen(es.X).(*ast.CallExpr); ok && callFlushes(call, recvVar, path) {
+													flushes = true
+													break
+												}
+											}
+										}
+									}
+								}
+								if flushes {
+									break
+								}
+							}
+							if flushes {
+								if flushMethods[fobj] == nil {
+									flushMethods[fobj] = map[string]bool{}
+								}
+								if !flushMethods[fobj][path.name] {
+									flushMethods[fobj][path.name] = true
+									changed = true
+								}
+							} else if bodyStepsVar(fn.Body, recvVar, tn, path) {
+								if stepMethods[fobj] == nil {
+									stepMethods[fobj] = map[string]bool{}
+								}
+								if !stepMethods[fobj][path.name] {
+									stepMethods[fobj][path.name] = true
+									changed = true
+								}
+							}
+						}
+					}
+				}
+			}
+
+			// Functions taking *T or T as a parameter.
+			paramIdx := 0
+			if fn.Type.Params != nil {
+				for _, field := range fn.Type.Params.List {
+					if len(field.Names) == 0 {
+						paramIdx++
+						continue
+					}
+					for _, name := range field.Names {
+						if pv, ok := p.info.Defs[name].(*types.Var); ok {
+							if tn, _ := unwrapNamedStruct(pv.Type()); tn != nil && len(structPacers[tn]) > 0 {
+								for _, path := range structPacers[tn] {
+									if bodyStepsVar(fn.Body, pv, tn, path) {
+										if stepFuncs[fobj] == nil {
+											stepFuncs[fobj] = map[int]map[string]bool{}
+										}
+										if stepFuncs[fobj][paramIdx] == nil {
+											stepFuncs[fobj][paramIdx] = map[string]bool{}
+										}
+										if !stepFuncs[fobj][paramIdx][path.name] {
+											stepFuncs[fobj][paramIdx][path.name] = true
+											changed = true
+										}
+									}
+								}
+							}
+						}
+						paramIdx++
+					}
+				}
+			}
+
+			// Constructors returning T or *T that step a local variable before returning it.
+			if sig.Results().Len() == 1 {
+				if tn, _ := unwrapNamedStruct(sig.Results().At(0).Type()); tn != nil && len(structPacers[tn]) > 0 {
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						ret, ok := n.(*ast.ReturnStmt)
+						if !ok || len(ret.Results) != 1 {
+							return true
+						}
+						res := ast.Unparen(ret.Results[0])
+						if u, ok := res.(*ast.UnaryExpr); ok && u.Op == token.AND {
+							res = ast.Unparen(u.X)
+						}
+						id, ok := res.(*ast.Ident)
+						if !ok {
+							return true
+						}
+						rv, ok := p.info.Uses[id].(*types.Var)
+						if !ok {
+							return true
+						}
+						for _, path := range structPacers[tn] {
+							if bodyStepsVar(fn.Body, rv, tn, path) {
+								if ctorSteps[fobj] == nil {
+									ctorSteps[fobj] = map[string]bool{}
+								}
+								if !ctorSteps[fobj][path.name] {
+									ctorSteps[fobj][path.name] = true
+									changed = true
+								}
+							}
+						}
+						return true
+					})
+				}
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	type pacerState struct {
+		reachable bool
+		dirty     bool
+		deferred  bool
+	}
+	joinState := func(a, b pacerState) pacerState {
+		if !a.reachable {
+			return b
+		}
+		if !b.reachable {
+			return a
+		}
+		return pacerState{
+			reachable: true,
+			dirty:     a.dirty || b.dirty,
+			deferred:  a.deferred && b.deferred,
+		}
+	}
+
+	type localStructDecl struct {
+		v           *types.Var
+		tn          *types.TypeName
+		declBlock   *ast.BlockStmt
+		declIdx     int
+		inLoop      bool
+		initDirtyFn func(pathName string) bool
+	}
+
+	var violations []structPacerViolation
+
+	checkFuncBody := func(p *checkedPackage, owner string, body *ast.BlockStmt) {
+		// Class A: flag any direct overwrite of a poll.Pacer struct field (e.g. c.pace = poll.Pacer{}).
+		ast.Inspect(body, func(n ast.Node) bool {
+			if _, isLit := n.(*ast.FuncLit); isLit {
+				return false
+			}
+			assign, ok := n.(*ast.AssignStmt)
+			if !ok || assign.Tok != token.ASSIGN {
+				return true
+			}
+			for _, lhs := range assign.Lhs {
+				sel, ok := ast.Unparen(lhs).(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				if isPacerType(p.info.TypeOf(sel)) {
+					violations = append(violations, structPacerViolation{
+						owner:  owner,
+						target: types.ExprString(sel),
+						reason: "overwrites poll.Pacer field directly without flushing",
+						pos:    p.fset.Position(assign.Pos()),
+					})
+				}
+			}
+			return true
+		})
+
+		// Class B: collect local variables owning a pacer-bearing struct (not returned to caller).
+		returnedVars := map[*types.Var]bool{}
+		ast.Inspect(body, func(n ast.Node) bool {
+			if _, isLit := n.(*ast.FuncLit); isLit {
+				return false
+			}
+			ret, ok := n.(*ast.ReturnStmt)
+			if !ok {
+				return true
+			}
+			for _, res := range ret.Results {
+				r := ast.Unparen(res)
+				if u, ok := r.(*ast.UnaryExpr); ok && u.Op == token.AND {
+					r = ast.Unparen(u.X)
+				}
+				if id, ok := r.(*ast.Ident); ok {
+					if v, ok := p.info.Uses[id].(*types.Var); ok {
+						returnedVars[v] = true
+					}
+				}
+			}
+			return true
+		})
+
+		rhsInitDirty := func(rhs ast.Expr) func(string) bool {
+			call, ok := ast.Unparen(rhs).(*ast.CallExpr)
+			if !ok {
+				return nil
+			}
+			id := calleeIdent(call.Fun)
+			if id == nil {
+				return nil
+			}
+			callee, ok := used(p.info.Uses[id]).(*types.Func)
+			if !ok || ctorSteps[callee] == nil {
+				return nil
+			}
+			return func(pathName string) bool {
+				return ctorSteps[callee][pathName]
+			}
+		}
+
+		// isLocalOwnerRHS reports whether rhs constructs a fresh local T or *T (as opposed to
+		// aliasing a field or parameter owned elsewhere).
+		isLocalOwnerRHS := func(rhs ast.Expr) bool {
+			r := ast.Unparen(rhs)
+			switch e := r.(type) {
+			case *ast.CompositeLit:
+				return true
+			case *ast.UnaryExpr:
+				if e.Op == token.AND {
+					_, ok := ast.Unparen(e.X).(*ast.CompositeLit)
+					return ok
+				}
+			case *ast.CallExpr:
+				if id, ok := ast.Unparen(e.Fun).(*ast.Ident); ok && id.Name == "new" {
+					return true
+				}
+				if id := calleeIdent(e.Fun); id != nil {
+					if _, ok := used(p.info.Uses[id]).(*types.Func); ok {
+						return true
+					}
+				}
+			}
+			return false
+		}
+
+		var decls []localStructDecl
+		var collectDecls func(block *ast.BlockStmt, inLoop bool)
+		collectDecls = func(block *ast.BlockStmt, inLoop bool) {
+			if block == nil {
+				return
+			}
+			var walkStmt func(stmt ast.Stmt, idx int, parentBlock *ast.BlockStmt, loop bool)
+			walkStmt = func(stmt ast.Stmt, idx int, parentBlock *ast.BlockStmt, loop bool) {
+				if stmt == nil {
+					return
+				}
+				switch s := stmt.(type) {
+				case *ast.DeclStmt:
+					gd, ok := s.Decl.(*ast.GenDecl)
+					if !ok || gd.Tok != token.VAR {
+						return
+					}
+					for _, spec := range gd.Specs {
+						vs, ok := spec.(*ast.ValueSpec)
+						if !ok {
+							continue
+						}
+						for j, name := range vs.Names {
+							v, ok := p.info.Defs[name].(*types.Var)
+							if !ok || returnedVars[v] {
+								continue
+							}
+							// Only value declarations (`var x T`) or locally constructed `*T`.
+							_, isPtr := types.Unalias(v.Type()).(*types.Pointer)
+							if isPtr && (j >= len(vs.Values) || !isLocalOwnerRHS(vs.Values[j])) {
+								continue
+							}
+							if tn, _ := unwrapNamedStruct(v.Type()); tn != nil && len(structPacers[tn]) > 0 {
+								var initFn func(string) bool
+								if j < len(vs.Values) {
+									initFn = rhsInitDirty(vs.Values[j])
+								}
+								decls = append(decls, localStructDecl{
+									v:           v,
+									tn:          tn,
+									declBlock:   parentBlock,
+									declIdx:     idx,
+									inLoop:      loop,
+									initDirtyFn: initFn,
+								})
+							}
+						}
+					}
+				case *ast.AssignStmt:
+					if s.Tok == token.DEFINE {
+						for j, lhs := range s.Lhs {
+							id, ok := ast.Unparen(lhs).(*ast.Ident)
+							if !ok {
+								continue
+							}
+							v, ok := p.info.Defs[id].(*types.Var)
+							if !ok || returnedVars[v] {
+								continue
+							}
+							var rhs ast.Expr
+							if len(s.Rhs) == len(s.Lhs) {
+								rhs = s.Rhs[j]
+							} else if len(s.Rhs) == 1 {
+								rhs = s.Rhs[0]
+							}
+							if rhs == nil || !isLocalOwnerRHS(rhs) {
+								continue
+							}
+							if tn, _ := unwrapNamedStruct(v.Type()); tn != nil && len(structPacers[tn]) > 0 {
+								decls = append(decls, localStructDecl{
+									v:           v,
+									tn:          tn,
+									declBlock:   parentBlock,
+									declIdx:     idx,
+									inLoop:      loop,
+									initDirtyFn: rhsInitDirty(rhs),
+								})
+							}
+						}
+					}
+				case *ast.BlockStmt:
+					collectDecls(s, loop)
+				case *ast.IfStmt:
+					collectDecls(s.Body, loop)
+					if s.Else != nil {
+						walkStmt(s.Else, -1, nil, loop)
+					}
+				case *ast.ForStmt:
+					collectDecls(s.Body, true)
+				case *ast.RangeStmt:
+					collectDecls(s.Body, true)
+				case *ast.SwitchStmt:
+					for _, cc := range s.Body.List {
+						if clause, ok := cc.(*ast.CaseClause); ok {
+							for i, cs := range clause.Body {
+								walkStmt(cs, i, &ast.BlockStmt{Lbrace: clause.Colon, List: clause.Body, Rbrace: clause.End()}, loop)
+							}
+						}
+					}
+				case *ast.TypeSwitchStmt:
+					for _, cc := range s.Body.List {
+						if clause, ok := cc.(*ast.CaseClause); ok {
+							for i, cs := range clause.Body {
+								walkStmt(cs, i, &ast.BlockStmt{Lbrace: clause.Colon, List: clause.Body, Rbrace: clause.End()}, loop)
+							}
+						}
+					}
+				case *ast.SelectStmt:
+					for _, cc := range s.Body.List {
+						if clause, ok := cc.(*ast.CommClause); ok {
+							for i, cs := range clause.Body {
+								walkStmt(cs, i, &ast.BlockStmt{Lbrace: clause.Colon, List: clause.Body, Rbrace: clause.End()}, loop)
+							}
+						}
+					}
+				case *ast.LabeledStmt:
+					walkStmt(s.Stmt, idx, parentBlock, loop)
+				}
+			}
+			for i, stmt := range block.List {
+				walkStmt(stmt, i, block, inLoop)
+			}
+		}
+		collectDecls(body, false)
+
+		for _, decl := range decls {
+			v := decl.v
+			for _, path := range structPacers[decl.tn] {
+				isFlushCall := func(call *ast.CallExpr) bool {
+					if isDirectPacerFlush(p, call, v, path.fields) {
+						return true
+					}
+					sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+					if !ok {
+						return false
+					}
+					callee, ok := used(p.info.Uses[sel.Sel]).(*types.Func)
+					if !ok {
+						return false
+					}
+					x := ast.Unparen(sel.X)
+					if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
+						x = ast.Unparen(u.X)
+					}
+					if id, ok := x.(*ast.Ident); ok && p.info.Uses[id] == v {
+						if flushMethods[callee][path.name] {
+							return true
+						}
+					}
+					if len(path.fields) > 1 {
+						subName := strings.Join(strings.Split(path.name, ".")[1:], ".")
+						if flushMethods[callee][subName] && matchFieldChain(p, x, v, path.fields[:1]) {
+							return true
+						}
+					}
+					return false
+				}
+
+				isDeferFlush := func(d *ast.DeferStmt) bool {
+					if isFlushCall(d.Call) {
+						return true
+					}
+					lit, ok := ast.Unparen(d.Call.Fun).(*ast.FuncLit)
+					if !ok || lit.Body == nil {
+						return false
+					}
+					for _, stmt := range lit.Body.List {
+						if _, isRet := stmt.(*ast.ReturnStmt); isRet {
+							return false
+						}
+						if es, ok := stmt.(*ast.ExprStmt); ok {
+							if call, ok := ast.Unparen(es.X).(*ast.CallExpr); ok && isFlushCall(call) {
+								return true
+							}
+						}
+					}
+					return false
+				}
+
+				var reportedPos token.Pos
+				var reportedReason string
+				reportAt := func(pos token.Pos, reason string) {
+					if reportedPos == token.NoPos {
+						reportedPos = pos
+						reportedReason = reason
+					}
+				}
+
+				evalNode := func(root ast.Node, st pacerState) pacerState {
+					if root == nil || !st.reachable {
+						return st
+					}
+					ast.Inspect(root, func(n ast.Node) bool {
+						if call, ok := n.(*ast.CallExpr); ok {
+							if isFlushCall(call) {
+								st.dirty = false
+								return false
+							}
+							if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+								if callee, ok := used(p.info.Uses[sel.Sel]).(*types.Func); ok {
+									x := ast.Unparen(sel.X)
+									if u, ok := x.(*ast.UnaryExpr); ok && u.Op == token.AND {
+										x = ast.Unparen(u.X)
+									}
+									if id, ok := x.(*ast.Ident); ok && p.info.Uses[id] == v {
+										if stepMethods[callee][path.name] {
+											st.dirty = true
+										}
+										return true
+									}
+									if len(path.fields) > 1 {
+										subName := strings.Join(strings.Split(path.name, ".")[1:], ".")
+										if stepMethods[callee][subName] && matchFieldChain(p, x, v, path.fields[:1]) {
+											st.dirty = true
+											return true
+										}
+									}
+								}
+							}
+							if id := calleeIdent(call.Fun); id != nil {
+								if callee, ok := used(p.info.Uses[id]).(*types.Func); ok {
+									if pm := stepFuncs[callee]; pm != nil {
+										for idx, arg := range call.Args {
+											if !pm[idx][path.name] {
+												continue
+											}
+											a := ast.Unparen(arg)
+											if u, ok := a.(*ast.UnaryExpr); ok && u.Op == token.AND {
+												a = ast.Unparen(u.X)
+											}
+											if aid, ok := a.(*ast.Ident); ok && p.info.Uses[aid] == v {
+												st.dirty = true
+											}
+										}
+									}
+								}
+							}
+							return true
+						}
+						if sel, ok := n.(*ast.SelectorExpr); ok {
+							if matchFieldChain(p, sel, v, path.fields) {
+								st.dirty = true
+							}
+						}
+						return true
+					})
+					return st
+				}
+
+				type breakTarget struct {
+					label   string
+					isLoop  bool
+					breakSt pacerState
+					contSt  pacerState
+				}
+				var targets []*breakTarget
+				findTarget := func(label string, wantLoop bool) *breakTarget {
+					for _, tgt := range slices.Backward(targets) {
+						if label != "" {
+							if tgt.label == label {
+								return tgt
+							}
+						} else if !wantLoop || tgt.isLoop {
+							return tgt
+						}
+					}
+					return nil
+				}
+
+				var walkStmts func(stmts []ast.Stmt, st pacerState, pendingLabel string) pacerState
+				walkStmts = func(stmts []ast.Stmt, st pacerState, pendingLabel string) pacerState {
+					for _, stmt := range stmts {
+						if !st.reachable {
+							break
+						}
+						lbl := pendingLabel
+						pendingLabel = ""
+						switch s := stmt.(type) {
+						case *ast.LabeledStmt:
+							st = walkStmts([]ast.Stmt{s.Stmt}, st, s.Label.Name)
+						case *ast.DeferStmt:
+							if isDeferFlush(s) {
+								st.deferred = true
+							} else {
+								st = evalNode(s.Call, st)
+							}
+						case *ast.AssignStmt:
+							// Evaluate RHS first.
+							for _, rhs := range s.Rhs {
+								st = evalNode(rhs, st)
+							}
+							// Check if v itself is overwritten while dirty.
+							overwritten := false
+							var newDirty bool
+							if s.Tok == token.ASSIGN {
+								for j, lhs := range s.Lhs {
+									if id, ok := ast.Unparen(lhs).(*ast.Ident); ok && p.info.Uses[id] == v {
+										if st.dirty {
+											reportAt(s.Pos(), "overwrites struct with unflushed poll.Pacer field")
+										}
+										overwritten = true
+										if len(s.Rhs) == len(s.Lhs) {
+											if fn := rhsInitDirty(s.Rhs[j]); fn != nil && fn(path.name) {
+												newDirty = true
+											}
+										}
+									}
+								}
+							}
+							if overwritten {
+								st.dirty = newDirty
+							} else {
+								for _, lhs := range s.Lhs {
+									st = evalNode(lhs, st)
+								}
+							}
+						case *ast.ReturnStmt:
+							for _, res := range s.Results {
+								st = evalNode(res, st)
+							}
+							if st.dirty && !st.deferred {
+								reportAt(s.Pos(), "exits without flushing struct poll.Pacer field")
+							}
+							st.reachable = false
+						case *ast.BranchStmt:
+							switch s.Tok {
+							case token.BREAK:
+								label := ""
+								if s.Label != nil {
+									label = s.Label.Name
+								}
+								if tgt := findTarget(label, false); tgt != nil {
+									tgt.breakSt = joinState(tgt.breakSt, st)
+								} else if st.dirty && (!st.deferred || decl.inLoop) {
+									reportAt(s.Pos(), "exits without flushing struct poll.Pacer field")
+								}
+								st.reachable = false
+							case token.CONTINUE:
+								label := ""
+								if s.Label != nil {
+									label = s.Label.Name
+								}
+								if tgt := findTarget(label, true); tgt != nil {
+									tgt.contSt = joinState(tgt.contSt, st)
+								} else if st.dirty && (!st.deferred || decl.inLoop) {
+									reportAt(s.Pos(), "exits without flushing struct poll.Pacer field")
+								}
+								st.reachable = false
+							case token.GOTO:
+								if st.dirty && !st.deferred {
+									reportAt(s.Pos(), "exits without flushing struct poll.Pacer field")
+								}
+								st.reachable = false
+							}
+						case *ast.BlockStmt:
+							st = walkStmts(s.List, st, "")
+						case *ast.IfStmt:
+							st = evalNode(s.Init, st)
+							st = evalNode(s.Cond, st)
+							thenSt := walkStmts(s.Body.List, st, "")
+							var elseSt pacerState
+							if s.Else != nil {
+								elseSt = walkStmts([]ast.Stmt{s.Else}, st, "")
+							} else {
+								elseSt = st
+							}
+							st = joinState(thenSt, elseSt)
+						case *ast.ForStmt:
+							st = evalNode(s.Init, st)
+							st = evalNode(s.Cond, st)
+							infinite := s.Cond == nil
+							inSt := st
+							var exitSt pacerState
+							if !infinite {
+								exitSt = st
+							}
+							for range 3 {
+								tgt := &breakTarget{label: lbl, isLoop: true}
+								targets = append(targets, tgt)
+								bodyOut := walkStmts(s.Body.List, inSt, "")
+								targets = targets[:len(targets)-1]
+								contSt := joinState(bodyOut, tgt.contSt)
+								contSt = evalNode(s.Post, contSt)
+								contSt = evalNode(s.Cond, contSt)
+								exitSt = joinState(exitSt, tgt.breakSt)
+								if !infinite {
+									exitSt = joinState(exitSt, contSt)
+								}
+								nextIn := joinState(inSt, contSt)
+								if nextIn == inSt {
+									break
+								}
+								inSt = nextIn
+							}
+							st = exitSt
+						case *ast.RangeStmt:
+							st = evalNode(s.X, st)
+							inSt := st
+							exitSt := st
+							for range 3 {
+								tgt := &breakTarget{label: lbl, isLoop: true}
+								targets = append(targets, tgt)
+								bodyOut := walkStmts(s.Body.List, inSt, "")
+								targets = targets[:len(targets)-1]
+								contSt := joinState(bodyOut, tgt.contSt)
+								exitSt = joinState(exitSt, tgt.breakSt)
+								exitSt = joinState(exitSt, contSt)
+								nextIn := joinState(inSt, contSt)
+								if nextIn == inSt {
+									break
+								}
+								inSt = nextIn
+							}
+							st = exitSt
+						case *ast.SwitchStmt:
+							st = evalNode(s.Init, st)
+							st = evalNode(s.Tag, st)
+							tgt := &breakTarget{label: lbl, isLoop: false}
+							targets = append(targets, tgt)
+							var exitSt pacerState
+							hasDefault := false
+							var fallSt pacerState
+							for _, cc := range s.Body.List {
+								clause, ok := cc.(*ast.CaseClause)
+								if !ok {
+									continue
+								}
+								caseIn := st
+								for _, expr := range clause.List {
+									caseIn = evalNode(expr, caseIn)
+								}
+								if len(clause.List) == 0 {
+									hasDefault = true
+								}
+								caseIn = joinState(caseIn, fallSt)
+								fallSt = pacerState{}
+								hasFallthrough := len(clause.Body) > 0
+								if hasFallthrough {
+									br, ok := clause.Body[len(clause.Body)-1].(*ast.BranchStmt)
+									hasFallthrough = ok && br.Tok == token.FALLTHROUGH
+								}
+								out := walkStmts(clause.Body, caseIn, "")
+								if hasFallthrough {
+									fallSt = out
+								} else {
+									exitSt = joinState(exitSt, out)
+								}
+							}
+							targets = targets[:len(targets)-1]
+							exitSt = joinState(exitSt, tgt.breakSt)
+							if !hasDefault {
+								exitSt = joinState(exitSt, st)
+							}
+							st = exitSt
+						case *ast.TypeSwitchStmt:
+							st = evalNode(s.Init, st)
+							st = evalNode(s.Assign, st)
+							tgt := &breakTarget{label: lbl, isLoop: false}
+							targets = append(targets, tgt)
+							var exitSt pacerState
+							hasDefault := false
+							for _, cc := range s.Body.List {
+								clause, ok := cc.(*ast.CaseClause)
+								if !ok {
+									continue
+								}
+								if len(clause.List) == 0 {
+									hasDefault = true
+								}
+								out := walkStmts(clause.Body, st, "")
+								exitSt = joinState(exitSt, out)
+							}
+							targets = targets[:len(targets)-1]
+							exitSt = joinState(exitSt, tgt.breakSt)
+							if !hasDefault {
+								exitSt = joinState(exitSt, st)
+							}
+							st = exitSt
+						case *ast.SelectStmt:
+							tgt := &breakTarget{label: lbl, isLoop: false}
+							targets = append(targets, tgt)
+							var exitSt pacerState
+							for _, cc := range s.Body.List {
+								clause, ok := cc.(*ast.CommClause)
+								if !ok {
+									continue
+								}
+								caseIn := evalNode(clause.Comm, st)
+								out := walkStmts(clause.Body, caseIn, "")
+								exitSt = joinState(exitSt, out)
+							}
+							targets = targets[:len(targets)-1]
+							exitSt = joinState(exitSt, tgt.breakSt)
+							st = exitSt
+						default:
+							st = evalNode(s, st)
+							if isTerminatingExprStmt(s) {
+								st.reachable = false
+							}
+						}
+					}
+					return st
+				}
+
+				initDirty := decl.initDirtyFn != nil && decl.initDirtyFn(path.name)
+				out := walkStmts(decl.declBlock.List[decl.declIdx+1:], pacerState{reachable: true, dirty: initDirty}, "")
+				if out.reachable && out.dirty && (!out.deferred || decl.inLoop) {
+					reportAt(decl.declBlock.Rbrace, "exits without flushing struct poll.Pacer field")
+				}
+				if reportedPos != token.NoPos {
+					violations = append(violations, structPacerViolation{
+						owner:  owner,
+						target: v.Name() + "." + path.name,
+						reason: reportedReason,
+						pos:    p.fset.Position(reportedPos),
+					})
+				}
+			}
+		}
+	}
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) && p.path != modulePath+"/internal/poll" {
+			continue
+		}
+		onceOnly := collectOnceOnlyFuncs(p)
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+					continue
+				}
+				if fn.Name.Name == "init" {
+					continue
+				}
+				fobj, _ := p.info.Defs[fn.Name].(*types.Func)
+				if fobj != nil && onceOnly[fobj] {
+					continue
+				}
+				owner := shortOwner(p, fn)
+				checkFuncBody(p, owner, fn.Body)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok && isSyncOnceCall(p, call) {
+						return false
+					}
+					if lit, ok := n.(*ast.FuncLit); ok && lit.Body != nil {
+						checkFuncBody(p, owner, lit.Body)
+					}
+					return true
+				})
+			}
+		}
+	}
+	return violations
+}
+
+// TestStructPacerFlushedUnit verifies checkStructPacerFlushed on synthetic structs covering
+// explicit flush, defer flush, flushing helper method, direct field overwrite, struct
+// reassignment while dirty, early return, and unused pacer.
+func TestStructPacerFlushedUnit(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	type srcPkg struct {
+		path string
+		src  string
+	}
+	sources := []srcPkg{
+		{
+			path: modulePath + "/internal/poll",
+			src: `package poll
+type Poller interface { Poll() }
+type Mode interface { Poll(); isPollMode() }
+type Pacer struct { steps int }
+func (p *Pacer) Step(Poller) {}
+func (p *Pacer) Flush(Poller) {}
+func Step[P Mode](*Pacer, P) {}
+func Flush[P Mode](*Pacer, P) {}
+`,
+		},
+		{
+			path: modulePath,
+			src: `package ekuma
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
+type scanner struct {
+	p    poll.Poller
+	pace poll.Pacer
+}
+
+func (s *scanner) step() { s.pace.Step(s.p) }
+func (s *scanner) flush() { s.pace.Flush(s.p) }
+func (s *scanner) badReset() { s.pace = poll.Pacer{} }
+
+func newScanner(p poll.Poller) scanner {
+	s := scanner{p: p}
+	s.step()
+	return s
+}
+
+func GoodExplicit(p poll.Poller, n int) {
+	s := scanner{p: p}
+	for range n {
+		s.step()
+	}
+	s.pace.Flush(p)
+}
+
+func GoodDefer(p poll.Poller, n int) int {
+	s := newScanner(p)
+	defer s.pace.Flush(p)
+	for i := range n {
+		s.step()
+		if i == 5 {
+			return i
+		}
+	}
+	return n
+}
+
+func GoodFlushBeforeOverwrite(p poll.Poller, n int) {
+	s := scanner{p: p}
+	for range n {
+		s.step()
+	}
+	s.flush()
+	s = scanner{p: p}
+	s.step()
+	s.flush()
+}
+
+func GoodUnused(p poll.Poller) {
+	s := scanner{p: p}
+	_ = s
+}
+
+func BadUnflushedExit(p poll.Poller, n int) {
+	s := scanner{p: p}
+	for range n {
+		s.step()
+	}
+}
+
+func BadUnflushedCtor(p poll.Poller) {
+	s := newScanner(p)
+	_ = s
+}
+
+func BadOverwriteDirty(p poll.Poller, n int) {
+	s := scanner{p: p}
+	for range n {
+		s.step()
+	}
+	s = scanner{p: p}
+	s.flush()
+}
+
+func BadEarlyReturn(p poll.Poller, n int) int {
+	s := scanner{p: p}
+	for i := range n {
+		s.step()
+		if i == 5 {
+			return i
+		}
+	}
+	s.flush()
+	return n
+}
+`,
+		},
+	}
+
+	imported := mapImporter{}
+	var pkgs []checkedPackage
+	for _, sp := range sources {
+		f, err := parser.ParseFile(fset, sp.path+".go", sp.src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", sp.path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Importer: imported,
+		}
+		pkg, err := cfg.Check(sp.path, fset, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", sp.path, err)
+		}
+		imported[sp.path] = pkg
+		pkgs = append(pkgs, checkedPackage{
+			path:  sp.path,
+			fset:  fset,
+			files: []*ast.File{f},
+			pkg:   pkg,
+			info:  *info,
+		})
+	}
+
+	prog := &program{pkgs: pkgs}
+	violations := checkStructPacerFlushed(t, prog)
+	got := map[string]bool{}
+	for _, v := range violations {
+		got[v.owner] = true
+	}
+	wantFail := []string{
+		"ekuma.scanner.badReset",
+		"ekuma.BadUnflushedExit",
+		"ekuma.BadUnflushedCtor",
+		"ekuma.BadOverwriteDirty",
+		"ekuma.BadEarlyReturn",
+	}
+	for _, name := range wantFail {
+		if !got[name] {
+			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
+		}
+	}
+	wantPass := []string{
+		"ekuma.GoodExplicit",
+		"ekuma.GoodDefer",
+		"ekuma.GoodFlushBeforeOverwrite",
+		"ekuma.GoodUnused",
+	}
+	for _, name := range wantPass {
+		if got[name] {
+			t.Errorf("unexpected violation for %s (violations: %+v)", name, violations)
+		}
+	}
+}
+
 // unaccountedPollAtAllowlist lists non-test functions that call agent.PollAt or
 // heap.PollerPollAtIndex without a residual accounting call in the same function,
 // each with a documented justification.
@@ -5634,5 +7012,317 @@ func BadFallthrough(ag *agent, n int64) {
 		if got[name] {
 			t.Errorf("unexpected violation for %s (violations: %+v)", name, violations)
 		}
+	}
+}
+
+// manualModuloPollAllowlist lists existing non-test functions that pace loops with a manual
+// modulo or power-of-two bitmask against a poll interval constant without a residual accounting
+// call in the same function. Prefer poll.Pacer + Flush for new code.
+var manualModuloPollAllowlist = map[string]string{
+	"builtin/intl.parseVariants":                          "legacy modulo poll counter; migrate to poll.Pacer",
+	"intl/locale.Tag.Canonicalize":                        "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/locale.compactStrings":                          "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/locale.filterVariants":                          "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/locale.replaceAliases":                          "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/locale.replaceCompoundAlias":                    "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.Formatter.FormatLimited":                 "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.Formatter.FormatRangeToStringBacked":     "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.Formatter.digitParts":                    "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.addOne":                                  "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.appendWithSource":                        "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.divSmall":                                "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.mergeLiterals":                           "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.mergeRangeLiterals":                      "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.mulSmall":                                "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.rangeBytesWithin":                        "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.stringLimitedBacked":                     "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/number.transliterateBacked":                     "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/plural.orCondition.matches":                     "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/plural.relation.matches":                        "legacy bitmask poll counter; migrate to poll.Pacer",
+	"intl/segment.contextualWordStatus":                   "legacy modulo poll counter; migrate to poll.Pacer",
+	"parser.parser.scanUnicodeEscape":                     "legacy modulo poll counter; migrate to poll.Pacer",
+	"regexp.Matcher.backref":                              "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.Matcher.hasPrefix":                            "chunk remainder calculation for scanChunk",
+	"regexp.Matcher.markIteration":                        "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.Matcher.repEnd":                               "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.Matcher.resultsNonASCIIMany":                  "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.Matcher.resultsSlow":                          "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.Matcher.run":                                  "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.Matcher.runASCII":                             "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.Matcher.unwind":                               "hot matcher loop; migrate to poll.Pacer or caller work accounting",
+	"regexp.charSet.normalizeInto":                        "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/collection.Table.Keys":                       "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/collection.Table.Next":                       "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/collection.Table.copyLive":                   "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/collection.Table.growSlots":                  "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/collection.Table.nextAfterDeletion":          "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/collection.Table.reindex":                    "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/engine.agent.PollAt":                         "PollAt primitive; callers enforced by TestPollAtResidualAccounting",
+	"runtime/internal/heap.Object.compact":                "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.ObjectHasElement":              "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.RealmPart.joinShort":           "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.RealmPart.newPackedFromValues": "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.Shape.HasEnumerableString":     "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.allNumeric":                    "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.classifyItems":                 "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.widenInts":                     "legacy bitmask poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.writeInts":                     "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.writeNums":                     "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/internal/heap.writePacked":                   "legacy modulo poll counter; migrate to poll.Pacer",
+	"unorm.composeCanonically":                            "legacy modulo poll counter; migrate to poll.Pacer",
+	"unorm.cut":                                           "legacy modulo poll counter; migrate to poll.Pacer",
+	"unorm.isCanonicallyOrdered":                          "legacy modulo poll counter; migrate to poll.Pacer",
+	"unorm.reverse":                                       "legacy modulo poll counter; migrate to poll.Pacer",
+	"wtf8.MapWellFormed":                                  "legacy bitmask poll counter; migrate to poll.Pacer",
+	"wtf8.MapWellFormedLimited":                           "legacy bitmask poll counter; migrate to poll.Pacer",
+	"xstrings.endsWithCasedLetter":                        "legacy modulo poll counter; migrate to poll.Pacer",
+	"xstrings.startsWithCasedLetter":                      "legacy modulo poll counter; migrate to poll.Pacer",
+}
+
+type manualModuloPollViolation struct {
+	owner string
+	expr  string
+	pos   token.Position
+}
+
+// TestManualModuloPollAccounting rejects un-flushed manual modulo/bitmask poll counters
+// (such as x%pollRunes, x%(poll.Interval), or x&(poll.Interval-1)) in functions that call
+// Poll without residual work accounting (poll.Work, ChargeWork, FinishPollAt, or Flush),
+// unless audited in manualModuloPollAllowlist.
+func TestManualModuloPollAccounting(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		violations := checkManualModuloPollAccounting(t, prog)
+		usedAllow := map[string]bool{}
+		for _, v := range violations {
+			if manualModuloPollAllowlist[v.owner] != "" {
+				usedAllow[v.owner] = true
+				continue
+			}
+			t.Errorf("%v: %s uses manual modulo poll %q without residual work accounting; use poll.Pacer with Flush", v.pos, v.owner, v.expr)
+		}
+		for _, name := range slices.Sorted(maps.Keys(manualModuloPollAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no manualModuloPollAllowlist entry", name)
+			}
+		}
+	})
+}
+
+func checkManualModuloPollAccounting(t *testing.T, prog *program) []manualModuloPollViolation {
+	t.Helper()
+
+	isPollIntervalMask := func(p *checkedPackage, expr ast.Expr) bool {
+		sub, ok := ast.Unparen(expr).(*ast.BinaryExpr)
+		if !ok || sub.Op != token.SUB {
+			return false
+		}
+		one := p.info.Types[sub.Y].Value
+		if one == nil || one.Kind() != constant.Int || constant.Compare(one, token.NEQ, constant.MakeInt64(1)) {
+			return false
+		}
+		return pollOffset(p, sub.X)
+	}
+
+	isManualModuloExpr := func(p *checkedPackage, expr *ast.BinaryExpr) bool {
+		if expr.Op == token.REM && pollOffset(p, expr.Y) {
+			return true
+		}
+		if expr.Op == token.AND && (isPollIntervalMask(p, expr.Y) || isPollIntervalMask(p, expr.X)) {
+			return true
+		}
+		return false
+	}
+
+	isResidualCall := func(p *checkedPackage, call *ast.CallExpr) bool {
+		var name string
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			name = fun.Name
+		case *ast.SelectorExpr:
+			name = fun.Sel.Name
+		case *ast.IndexExpr:
+			if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+				name = sel.Sel.Name
+			} else if id, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+				name = id.Name
+			}
+		case *ast.IndexListExpr:
+			if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+				name = sel.Sel.Name
+			} else if id, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+				name = id.Name
+			}
+		}
+		switch name {
+		case "Work", "BeforeAllocBytes", "BeforeAllocFor", "ChargeWork", "ChargeAlloc", "FinishPollAt", "PollerFinishPollAt", "Flush":
+			return true
+		}
+		return false
+	}
+
+	isPollCall := func(call *ast.CallExpr) bool {
+		sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr)
+		return ok && (sel.Sel.Name == "Poll" || sel.Sel.Name == "poll")
+	}
+
+	var violations []manualModuloPollViolation
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		onceOnly := collectOnceOnlyFuncs(p)
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+					continue
+				}
+				if fn.Name.Name == "init" {
+					continue
+				}
+				fobj, _ := p.info.Defs[fn.Name].(*types.Func)
+				if fobj != nil && onceOnly[fobj] {
+					continue
+				}
+				var modPos token.Pos
+				var modExpr string
+				hasPoll := false
+				hasResidual := false
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					switch x := n.(type) {
+					case *ast.BinaryExpr:
+						if modPos == token.NoPos && isManualModuloExpr(p, x) {
+							modPos = x.Pos()
+							modExpr = types.ExprString(x)
+						}
+					case *ast.CallExpr:
+						if isPollCall(x) {
+							hasPoll = true
+						}
+						if isResidualCall(p, x) {
+							hasResidual = true
+						}
+					}
+					return true
+				})
+				if modPos != token.NoPos && hasPoll && !hasResidual {
+					violations = append(violations, manualModuloPollViolation{
+						owner: shortOwner(p, fn),
+						expr:  modExpr,
+						pos:   p.fset.Position(modPos),
+					})
+				}
+			}
+		}
+	}
+	return violations
+}
+
+// TestManualModuloPollAccountingUnit verifies checkManualModuloPollAccounting on synthetic
+// functions with manual modulo/bitmask poll counters.
+func TestManualModuloPollAccountingUnit(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	type srcPkg struct {
+		path string
+		src  string
+	}
+	sources := []srcPkg{
+		{
+			path: modulePath + "/internal/poll",
+			src: `package poll
+type Poller interface { Poll() }
+const Interval = 1 << 16
+func Work(Poller, int) {}
+`,
+		},
+		{
+			path: modulePath,
+			src: `package ekuma
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
+const pollRunes = 1 << 14
+
+func BadModulo(p poll.Poller, s string) {
+	var k int
+	for range s {
+		if k++; k%pollRunes == 0 {
+			p.Poll()
+		}
+	}
+}
+
+func BadMask(p poll.Poller, n int) {
+	for i := range n {
+		if i&(poll.Interval-1) == 0 {
+			p.Poll()
+		}
+	}
+}
+
+func GoodWithWork(p poll.Poller, s string) {
+	var k int
+	for range s {
+		if k++; k%pollRunes == 0 {
+			p.Poll()
+		}
+	}
+	poll.Work(p, k)
+}
+`,
+		},
+	}
+
+	imported := mapImporter{}
+	var pkgs []checkedPackage
+	for _, sp := range sources {
+		f, err := parser.ParseFile(fset, sp.path+".go", sp.src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", sp.path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Importer: imported,
+		}
+		pkg, err := cfg.Check(sp.path, fset, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", sp.path, err)
+		}
+		imported[sp.path] = pkg
+		pkgs = append(pkgs, checkedPackage{
+			path:  sp.path,
+			fset:  fset,
+			files: []*ast.File{f},
+			pkg:   pkg,
+			info:  *info,
+		})
+	}
+
+	prog := &program{pkgs: pkgs}
+	violations := checkManualModuloPollAccounting(t, prog)
+	got := map[string]bool{}
+	for _, v := range violations {
+		got[v.owner] = true
+	}
+	for _, name := range []string{"ekuma.BadModulo", "ekuma.BadMask"} {
+		if !got[name] {
+			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
+		}
+	}
+	if got["ekuma.GoodWithWork"] {
+		t.Errorf("unexpected violation for ekuma.GoodWithWork (violations: %+v)", violations)
 	}
 }

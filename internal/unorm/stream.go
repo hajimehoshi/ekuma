@@ -40,6 +40,11 @@ type Span struct {
 	marks *markReader
 }
 
+// Flush charges any accumulated pacing steps to p and resets the stream's pacer.
+func (s *Stream) Flush(p poll.Poller) {
+	s.pace.Flush(p)
+}
+
 // Next returns the next span, or an empty span at end of input.
 func (s *Stream) Next(p poll.Poller) Span {
 	for {
@@ -51,6 +56,7 @@ func (s *Stream) Next(p poll.Poller) Span {
 			s.long = nil
 		}
 		if len(s.input) == 0 {
+			s.pace.Flush(p)
 			return Span{}
 		}
 		n := len(s.input)
@@ -165,12 +171,14 @@ type markReader struct {
 	source    decomposition
 	class     uint8
 	remaining int
-	pace      poll.Pacer
+	pace      *poll.Pacer
 }
 
 func (m *markReader) read(p poll.Poller) normChar {
 	for {
-		m.pace.Step(p)
+		if m.pace != nil {
+			m.pace.Step(p)
+		}
 		c, _ := m.source.peek()
 		m.source.i++
 		if c.ccc() == m.class {
@@ -222,6 +230,7 @@ func (l *longRun) next(p poll.Poller, form Form, pace *poll.Pacer) (Span, bool) 
 					l.groups[k] = &markReader{
 						source: l.source,
 						class:  k,
+						pace:   pace,
 					}
 				}
 				l.groups[k].remaining++

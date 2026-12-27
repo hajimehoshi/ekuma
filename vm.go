@@ -239,6 +239,7 @@ func (vm *VM) valueOf(cx *engine.ExecutionContext, x any) value.Value {
 // valueOfState tracks total converted elements across a single ValueOf traversal.
 type valueOfState struct {
 	steps    int64
+	pacer    poll.Pacer
 	overflow engine.OverflowMode
 }
 
@@ -254,10 +255,9 @@ func stepValueOf[P poll.Mode](s *valueOfState, cx *engine.ExecutionContext, p P,
 		panic("ekuma: ValueOf: maximum value size exceeded")
 	}
 	if poll.Enabled[P]() {
-		const valueOfPollInterval = 1 << 13
-		if s.steps&(valueOfPollInterval-1) == 0 {
-			p.Poll()
-		}
+		const valueOfPollWeight = poll.Interval / (1 << 13)
+		//ekuma:bounded-narrow n <= maxValueElements (1 << 24) after the ceiling check above
+		poll.Steps(&s.pacer, p, int(n)*valueOfPollWeight)
 	}
 }
 
@@ -435,7 +435,9 @@ func valueOfMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, o
 	state := valueOfState{
 		overflow: overflow,
 	}
-	return valueOfRecMode(vm, cx, p, x, &state)
+	v := valueOfRecMode(vm, cx, p, x, &state)
+	poll.Flush(&state.pacer, p)
+	return v
 }
 
 func valueOfRecMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x any, state *valueOfState) value.Value {

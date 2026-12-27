@@ -217,7 +217,7 @@ type compiler struct {
 	ver     unicodeversion.Version
 	unicode bool
 	poller  poll.Poller
-	steps   int
+	pacer   poll.Pacer
 
 	// foldClasses are the classes of the characters that match their case variants, by the
 	// character.
@@ -317,11 +317,13 @@ func compile(poller poll.Poller, ver unicodeversion.Version, t *tree, pattern wt
 			c.prog.prefix, c.prog.whole, c.prog.plainASCII = pattern, true, true
 		}
 		c.prog.byteSize = c.computeByteSize()
+		c.pacer.Flush(poller)
 		return c.prog
 	}
 	c.analyze(t.root)
 	c.prog.parkPC = c.findParkPC()
 	c.prog.byteSize = c.computeByteSize()
+	c.pacer.Flush(poller)
 	return c.prog
 }
 
@@ -675,15 +677,9 @@ func (c *compiler) plainASCII(s wtf8.String) bool {
 	return true
 }
 
-// step counts n steps of the compiler, and calls the poller every pollSteps steps.
+// step counts n steps of the compiler, and checks the poller periodically.
 func (c *compiler) step(n int) {
-	c.steps += n
-	if c.steps >= pollSteps {
-		c.steps = 0
-		if c.poller != nil {
-			c.poller.Poll()
-		}
-	}
+	c.pacer.Steps(c.poller, n)
 }
 
 func (c *compiler) emit(i inst) int {

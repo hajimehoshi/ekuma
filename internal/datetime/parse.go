@@ -37,15 +37,25 @@ func Parse(p poll.Poller, s string, tz TimeZone) float64 {
 	if tz == nil {
 		panic("datetime: Parse requires a non-nil TimeZone")
 	}
-	if f, ok := parseDateTime(p, s, tz); ok {
+	sc := scanner{
+		s:    s,
+		poll: p,
+	}
+	if f, ok := sc.parseDateTime(tz); ok {
+		sc.pacer.Flush(p)
 		return f
 	}
 	if len(s) >= 29 && (s[3] == ' ' || s[3] == ',') {
-		if f, ok := parseFormatted(p, s, tz); ok {
+		sc.pos = 4
+		if f, ok := sc.parseFormatted(tz); ok {
+			sc.pacer.Flush(p)
 			return f
 		}
 	}
-	return parseLegacy(p, s, tz)
+	sc.pos = 0
+	f := sc.parseLegacy(tz)
+	sc.pacer.Flush(p)
+	return f
 }
 
 // fields are the components of a parsed date. month is from 1 to 12.
@@ -83,28 +93,19 @@ func isLetter(c byte) bool {
 	return 'a' <= c|0x20 && c|0x20 <= 'z'
 }
 
-// pollSteps is the number of bytes that a scanner reads between two calls of its poll function.
-const pollSteps = 1 << 16
-
 // scanner reads a string byte by byte.
 type scanner struct {
 	s   string
 	pos int
 
-	// poll, which may be nil, is called every pollSteps steps.
+	// poll, which may be nil, is checked periodically via pacer.
 	poll  poll.Poller
-	steps int
+	pacer poll.Pacer
 }
 
 // step counts a step of a loop over the string.
 func (sc *scanner) step() {
-	sc.steps++
-	if sc.steps == pollSteps {
-		sc.steps = 0
-		if sc.poll != nil {
-			sc.poll.Poll()
-		}
-	}
+	sc.pacer.Step(sc.poll)
 }
 
 func (sc *scanner) done() bool {
@@ -256,11 +257,7 @@ func (sc *scanner) utcOffset(relaxed bool) (float64, bool) {
 }
 
 // parseDateTime parses ISO and space-separated date-time strings.
-func parseDateTime(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
-	sc := scanner{
-		s:    s,
-		poll: poll,
-	}
+func (sc *scanner) parseDateTime(tz TimeZone) (float64, bool) {
 	f := fields{
 		month: 1,
 		day:   1,
@@ -380,7 +377,8 @@ func parseDateTime(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 }
 
 // parseFormatted parses the formats of String and UTCString.
-func parseFormatted(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
+func (sc *scanner) parseFormatted(tz TimeZone) (float64, bool) {
+	s := sc.s
 	if len(s) < 29 {
 		return 0, false
 	}
@@ -392,11 +390,6 @@ func parseFormatted(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 	}
 	var f fields
 	f.hasOffset = true
-	sc := scanner{
-		s:    s,
-		pos:  4,
-		poll: poll,
-	}
 	var month string
 	var ok bool
 	utc := s[3] == ','
@@ -485,8 +478,8 @@ func parseFormatted(poll poll.Poller, s string, tz TimeZone) (float64, bool) {
 				// Each run of invalid bytes becomes one U+FFFD, so a shorter
 				// label is possible only if it contains a replacement character.
 				if uint64(len(label)) > 3*uint64(len(name)) ||
-					len(label) < len(name) && wtf8.IndexByte(poll, label, "\uFFFD"[0]) < 0 ||
-					!wtf8.Equal(poll, label, string(wtf8.FromValidUTF8(poll, name))) {
+					len(label) < len(name) && wtf8.IndexByte(sc.poll, label, "\uFFFD"[0]) < 0 ||
+					!wtf8.Equal(sc.poll, label, string(wtf8.FromValidUTF8(sc.poll, name))) {
 					return 0, false
 				}
 				return tv, true
@@ -666,12 +659,8 @@ func (sc *scanner) legacyOffset() (float64, bool) {
 }
 
 // parseLegacy parses the formats of [String] and [UTCString] and some common legacy formats.
-func parseLegacy(poll poll.Poller, s string, tz TimeZone) float64 {
+func (sc *scanner) parseLegacy(tz TimeZone) float64 {
 	nan := math.NaN()
-	sc := scanner{
-		s:    s,
-		poll: poll,
-	}
 	f := fields{}
 
 	// nums are the numbers that are not part of a time or a slash date, with their digit counts.

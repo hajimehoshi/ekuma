@@ -1013,6 +1013,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 		}
 	}
 	if !found {
+		subst.pacer.Flush(cx)
 		return s
 	}
 	templateHasNamed := !functional && xstrings.Index(cx, template, "$<") >= 0
@@ -1135,6 +1136,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 	if next < 0 {
 		cx.ThrowRangeError("invalid string length")
 	}
+	subst.pacer.Flush(cx)
 	if next >= length {
 		return cx.NewBuilderString(&b.Builder)
 	}

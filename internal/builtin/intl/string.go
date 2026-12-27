@@ -320,36 +320,38 @@ func (m *caseMapper) mapLocale(cx *engine.ExecutionContext, lang string) {
 // moreAbove reports whether s starts with combining marks that include one of the combining
 // class Above (230).
 func moreAbove(poller poll.Poller, ver unicodeversion.Version, s string) bool {
-	var k int
+	var pace poll.Pacer
 	for _, r := range s {
-		if k++; poller != nil && k%pollRunes == 0 {
-			poller.Poll()
-		}
+		pace.Steps(poller, poll.Interval/pollRunes)
 		switch unorm.CombiningClass(ver, r) {
 		case 0:
+			pace.Flush(poller)
 			return false
 		case 230:
+			pace.Flush(poller)
 			return true
 		}
 	}
+	pace.Flush(poller)
 	return false
 }
 
 // beforeDot reports whether s starts with combining marks that include U+0307 COMBINING DOT
 // ABOVE before any other of the combining class Above (230).
 func beforeDot(poller poll.Poller, ver unicodeversion.Version, s string) bool {
-	var k int
+	var pace poll.Pacer
 	for _, r := range s {
-		if k++; poller != nil && k%pollRunes == 0 {
-			poller.Poll()
-		}
+		pace.Steps(poller, poll.Interval/pollRunes)
 		if r == '\u0307' {
+			pace.Flush(poller)
 			return true
 		}
 		switch unorm.CombiningClass(ver, r) {
 		case 0, 230:
+			pace.Flush(poller)
 			return false
 		}
 	}
+	pace.Flush(poller)
 	return false
 }

@@ -458,30 +458,22 @@ type compiler struct {
 	// topLexicals indexes top-level lexical declarations in programs with many declarations.
 	topLexicals map[string]bool
 
-	// poll, when not nil, is called every pollNodes nodes, and may stop the compilation by
-	// panicking. nodes counts the nodes toward the next call.
+	// poll, when not nil, is checked periodically via pacer, and may stop the compilation by
+	// panicking.
 	poll  poll.Poller
-	nodes int
+	pacer poll.Pacer
 }
 
 // pollNodes is the number of statements and expressions between two calls of the poll function
 // of a compilation.
 const pollNodes = 1 << 14
 
+// pollNodeWeight advances a [poll.Pacer] so compilation polls every [pollNodes] nodes.
+const pollNodeWeight = poll.Interval / pollNodes
+
 // step counts a statement or an expression toward the next call of the poll function.
 func (c *compiler) step() {
-	c.nodes++
-	if c.nodes >= pollNodes {
-		c.stepSlow()
-	}
-}
-
-//go:noinline
-func (c *compiler) stepSlow() {
-	c.nodes = 0
-	if c.poll != nil {
-		c.poll.Poll()
-	}
+	c.pacer.Steps(c.poll, pollNodeWeight)
 }
 
 // scratch is the storage that compilations reuse.
@@ -817,6 +809,7 @@ func (c *compiler) compile(poller poll.Poller, dynamic *ast.Function) (f *byteco
 			}
 			f, err = nil, e
 		}
+		c.pacer.Flush(poller)
 	}()
 	return validated(c.compileScript()), nil
 }

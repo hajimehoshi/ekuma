@@ -30,6 +30,7 @@ func CompileEval(poller poll.Poller, prog *ast.Program, file string, scope *byte
 			}
 			f, err = nil, e
 		}
+		c.pacer.Flush(poller)
 	}()
 	// Clone prog.Source unconditionally because Go string subslices can pin a
 	// larger backing buffer even when their length matches the reported backing length.

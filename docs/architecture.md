@@ -275,15 +275,18 @@ Long-running operations across parsing, compilation, execution, regular expressi
 collection manipulation, sorting, and `Intl` formatting accept a `poll.Poller`. Loops check
 `poller.Poll()` directly or via `poll.Pacer` (every `poll.Interval` steps) and bulk memory helpers
 (`poll.Copy`, `poll.Clear`, `poll.Ranges`, `poll.SortFunc`) poll every chunk. Every local
-`poll.Pacer` must flush accumulated steps on exit via `pacer.Flush(poller)` or `poll.Flush(&pacer, p)`
-for `poll.Mode`-parameterized functions (`TestLocalPacerFlushed`) so repeated sub-interval calls
-still charge cumulative work; in functions that can throw JavaScript exceptions or invoke user
-code, flush explicitly on normal return paths rather than via `defer` so a poll interrupt cannot
-mask an active exception unwind. Loops paced by `agent.PollAt` or `heap.PollerPollAtIndex` follow
-the same residual-accounting rule: charge remaining sub-interval steps on exit via
-`agent.FinishPollAt` or `heap.PollerFinishPollAt` (or `ChargeWork` / `poll.Work`), gating
-microbenchmark-sensitive short prototype-chain walks at `execFastProtoWalkLimit` /
-`fastProtoWalkLimit` (`TestPollAtResidualAccounting`).
+`poll.Pacer` and struct-embedded `poll.Pacer` field must flush accumulated steps on exit via
+`pacer.Flush(poller)` or `poll.Flush(&pacer, p)` for `poll.Mode`-parameterized functions
+(`TestLocalPacerFlushed`, `TestStructPacerFlushed`) and must not be overwritten before flushing,
+so repeated sub-interval calls still charge cumulative work; in functions that can throw
+JavaScript exceptions or invoke user code, flush explicitly on normal return paths rather than
+via `defer` so a poll interrupt cannot mask an active exception unwind. Loops paced by
+`agent.PollAt` or `heap.PollerPollAtIndex` follow the same residual-accounting rule: charge
+remaining sub-interval steps on exit via `agent.FinishPollAt` or `heap.PollerFinishPollAt` (or
+`ChargeWork` / `poll.Work`), gating microbenchmark-sensitive short prototype-chain walks at
+`execFastProtoWalkLimit` / `fastProtoWalkLimit` (`TestPollAtResidualAccounting`). New manual
+modulo/bitmask poll counters without residual work accounting are rejected by
+`TestManualModuloPollAccounting`.
 Use `poll.MakeSlice`, `poll.MakeSliceCap`, or `poll.MakeMap` for dynamic allocations. They poll
 before reserving more than `poll.Interval` bytes and charge cumulative allocation debt on
 `heap.Poller` across calls. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the same byte budget

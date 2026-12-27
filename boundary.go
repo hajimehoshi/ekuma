@@ -501,5 +501,7 @@ func (vm *VM) acceptLoadedModule(cx *engine.ExecutionContext, m *Module, err err
 
 func (vm *VM) acceptImportMeta(cx *engine.ExecutionContext, props map[string]any) ([]value.PropKey, []value.Value) {
 	var state valueOfState
-	return mapPropertiesMode(vm, cx, cx, props, &state)
+	keys, vals := mapPropertiesMode(vm, cx, cx, props, &state)
+	state.pacer.Flush(cx)
+	return keys, vals
 }

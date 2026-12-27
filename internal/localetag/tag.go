@@ -351,6 +351,7 @@ func parseLanguageID(sc *subtagScanner) (LanguageID, bool) {
 func Parse(poller poll.Poller, s string) (Tag, bool) {
 	var t Tag
 	sc := newSubtagScanner(poller, s)
+	defer sc.p.Flush(poller)
 	if sc.bad || sc.done {
 		return t, false
 	}

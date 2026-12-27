@@ -113,7 +113,7 @@ type parser struct {
 	spare *node
 
 	poller poll.Poller
-	steps  int
+	pacer  poll.Pacer
 
 	// derived holds the closures and complements of large sets by hash, for a pattern that
 	// repeats a class.
@@ -143,7 +143,9 @@ func parse(poller poll.Poller, ver unicodeversion.Version, source wtf8.String, f
 		poller: poller,
 	}
 	p.init(source, flags)
-	return p.parsePattern()
+	t, err := p.parsePattern()
+	p.pacer.Flush(poller)
+	return t, err
 }
 
 // validate reports the error that parse reports for the pattern source with the flags, if any.
@@ -156,6 +158,7 @@ func validate(poller poll.Poller, ver unicodeversion.Version, source wtf8.String
 	}
 	p.init(source, flags)
 	_, err := p.parsePattern()
+	p.pacer.Flush(poller)
 	return err
 }
 
@@ -250,15 +253,9 @@ func (p *parser) prescan() (int, bool) {
 	return n, named
 }
 
-// step counts n steps of the parser, and calls the poller every pollSteps steps.
+// step counts n steps of the parser, and checks the poller periodically.
 func (p *parser) step(n int) {
-	p.steps += n
-	if p.steps >= pollSteps {
-		p.steps = 0
-		if p.poller != nil {
-			p.poller.Poll()
-		}
-	}
+	p.pacer.Steps(p.poller, n)
 }
 
 func (p *parser) poll() {

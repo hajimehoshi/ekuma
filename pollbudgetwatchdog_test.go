@@ -1789,6 +1789,91 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 			setup: `const a = new Array(4096).fill(1);`,
 			run:   strings.Repeat("a.values().toArray();\n", 20),
 		},
+		{
+			name:  "DateParseFractionalZerosSubChunk",
+			setup: `const s = "2026-01-01T00:00:00." + "0".repeat(8192) + "Z";`,
+			run:   strings.Repeat("Date.parse(s);\n", 16),
+		},
+		{
+			name:  "TemporalDurationZerosSubChunk",
+			setup: `const s = "P" + "0".repeat(4096) + "Y";`,
+			run:   strings.Repeat("Temporal.Duration.from(s);\n", 24),
+		},
+		{
+			name:  "TemporalPlainDateAnnotationSubChunk",
+			setup: `const s = "2026-01-01[x=" + "a".repeat(3500) + "]";`,
+			run:   strings.Repeat("Temporal.PlainDate.from(s);\n", 24),
+		},
+		{
+			name:  "TemporalPlainDateInvalidCalendarAnyGoalSubChunk",
+			setup: `const cal = "2026-01-01[x=" + "a".repeat(3500) + "!";`,
+			run:   strings.Repeat("try { Temporal.PlainDate.from({ year: 2026, month: 1, day: 1, calendar: cal }); } catch {}\n", 16),
+		},
+		{
+			name:  "RegExpSyntaxErrorSubChunk",
+			setup: `const pat = "a".repeat(3500) + "(";`,
+			run:   strings.Repeat("try { new RegExp(pat); } catch {}\n", 30),
+		},
+		{
+			name:  "RegExpValidPatternSubChunk",
+			setup: `const pat = "a".repeat(3500);`,
+			run:   strings.Repeat("new RegExp(pat);\n", 30),
+		},
+		{
+			name: "IntlCollatorCompareFrenchBackwardsSubChunk",
+			setup: `
+				const coll = new Intl.Collator("fr");
+				const a = "a".repeat(4096) + "\u00e9";
+				const b = "a".repeat(4096) + "e";
+			`,
+			run: strings.Repeat("coll.compare(a, b);\n", 24),
+		},
+		{
+			name:  "IntlLocaleInvalidTailSubChunk",
+			setup: `const tag = "en" + "-abcd".repeat(1900) + "-123456789";`,
+			run:   strings.Repeat("try { new Intl.Locale(tag); } catch {}\n", 16),
+		},
+		{
+			name: "StringReplaceEmptyCaptureTemplateSubChunk",
+			setup: `
+				const s = "a";
+				const tpl = "$1".repeat(2048);
+			`,
+			run: strings.Repeat("s.replace(/a/, tpl);\n", 40),
+		},
+		{
+			name: "StringReplaceStringTemplateSubChunk",
+			setup: `
+				const s = "a";
+				const tpl = "$&".repeat(2048);
+			`,
+			run: strings.Repeat("s.replace('a', tpl);\n", 40),
+		},
+		{
+			name: "RegExpReplaceCustomExecTemplateSubChunk",
+			setup: `
+				const s = "a";
+				const tpl = "$1".repeat(2048);
+				const rx = /a/;
+				rx.exec = RegExp.prototype.exec;
+			`,
+			run: strings.Repeat("s.replace(rx, tpl);\n", 40),
+		},
+		{
+			name:  "EvalSubChunkParseAndCompile",
+			setup: `const src = "1" + "+1".repeat(1500);`,
+			run:   strings.Repeat("eval(src);\n", 25),
+		},
+		{
+			name:  "ToLocaleLowerCaseLtCombiningSubChunk",
+			setup: `const s = "I" + "\u0300".repeat(4096);`,
+			run:   strings.Repeat("s.toLocaleLowerCase('lt');\n", 16),
+		},
+		{
+			name:  "ToLocaleUpperCaseElCombiningSubChunk",
+			setup: `const s = "\u03b1" + "\u0301".repeat(4096);`,
+			run:   strings.Repeat("s.toLocaleUpperCase('el');\n", 16),
+		},
 	}
 
 	for _, tc := range cases {

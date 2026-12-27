@@ -7,6 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
@@ -69,12 +70,12 @@ func (d greekDiacritics) writeUpper(cx *engine.ExecutionContext, m *caseMapper, 
 	if keepAccent && d.accent == combiningMark {
 		m.write(cx, "\u0301")
 	}
-	for n := d.iotaSubscripts; n > 0; n-- {
-		if n%pollRunes == 0 {
-			cx.Poll()
-		}
+	var pace poll.Pacer
+	for range d.iotaSubscripts {
+		pace.Steps(cx, poll.Interval/pollRunes)
 		m.write(cx, "Ι")
 	}
+	pace.Flush(cx)
 }
 
 func isGreekCaseLetter(ver unicodeversion.Version, r rune) bool {
@@ -89,10 +90,9 @@ func greekUpper(cx *engine.ExecutionContext, m *caseMapper) {
 	ver := cx.UnicodeVersion()
 	s := m.src
 	var previousAccent greekMarkForm
-	for i, n := 0, 0; i < len(s); n++ {
-		if n%pollRunes == 0 {
-			cx.Poll()
-		}
+	var pace poll.Pacer
+	for i := 0; i < len(s); {
+		pace.Steps(cx, poll.Interval/pollRunes)
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if !isGreekCaseLetter(ver, r) {
 			previousAccent = noMark
@@ -112,9 +112,7 @@ func greekUpper(cx *engine.ExecutionContext, m *caseMapper) {
 				break
 			}
 			end += utf8.RuneLen(mark)
-			if n++; n%pollRunes == 0 {
-				cx.Poll()
-			}
+			pace.Steps(cx, poll.Interval/pollRunes)
 		}
 
 		upper := regexp.SimpleToUpper(ver, r)
@@ -135,4 +133,5 @@ func greekUpper(cx *engine.ExecutionContext, m *caseMapper) {
 		m.start = end
 		i = end
 	}
+	pace.Flush(cx)
 }
