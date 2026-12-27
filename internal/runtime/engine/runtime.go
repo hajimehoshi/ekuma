@@ -851,6 +851,9 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 		if size > bigExpStepBits {
 			numconv.ExpBigInt(cx, r, a, n)
 		} else {
+			if bytes := size / 8; bytes >= poll.WorkThreshold {
+				poll.BeforeAllocBytes(cx, bytes)
+			}
 			//ekuma:bounded-stdlib Exp limited to size <= bigExpStepBits
 			r.Exp(a, b, nil)
 		}

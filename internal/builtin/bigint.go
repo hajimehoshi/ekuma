@@ -110,7 +110,7 @@ func bigIntAsIntN(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	if int64(i.BitLen()) < width {
 		return x
 	}
-	if i.Sign() < 0 && int64(i.BitLen()) == width && int64(i.TrailingZeroBits()) == width-1 {
+	if i.Sign() < 0 && int64(i.BitLen()) == width && trailingZeroBits(cx, i) == width-1 {
 		return x
 	}
 	if width <= 64 {
@@ -119,6 +119,20 @@ func bigIntAsIntN(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	}
 	cx.CheckBigIntBits(width)
 	return cx.NewBigInt(truncateBigIntBits(cx, i, width, true))
+}
+
+func trailingZeroBits(cx *engine.ExecutionContext, i *big.Int) int64 {
+	words := i.Bits()
+	var pacer poll.Pacer
+	for idx, w := range words {
+		pacer.Step(cx)
+		if w != 0 {
+			pacer.Flush(cx)
+			return int64(idx)*bits.UintSize + int64(bits.TrailingZeros(uint(w)))
+		}
+	}
+	pacer.Flush(cx)
+	return 0
 }
 
 func bigIntAsUintN(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
