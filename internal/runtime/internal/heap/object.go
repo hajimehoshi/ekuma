@@ -1564,11 +1564,14 @@ func ObjectIsExotic(o *Object) bool {
 
 // ObjectIsInterned reports whether o is an interned string.
 func ObjectIsInterned(o *Object) bool {
-	return o.flags&objInterned != 0
+	return o.kind == KindString && o.flags&objInterned != 0
 }
 
 // ObjectIsKnownASCII reports whether o is already known to be an ASCII string.
 func ObjectIsKnownASCII(o *Object) bool {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: IsKnownASCII on non-string")
+	}
 	return o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII
 }
 
@@ -1582,6 +1585,9 @@ func CachedStringLength(ext any) int {
 
 // ObjectIsExclusiveASCII reports whether o is an exclusive string known to be ASCII.
 func ObjectIsExclusiveASCII(o *Object) bool {
+	if ValidateExec && o.kind != KindString {
+		panic("storage: IsExclusiveASCII on non-string")
+	}
 	return o.flags&(objExclusive|objASCIIKnown|objASCII) == objExclusive|objASCIIKnown|objASCII
 }
 
