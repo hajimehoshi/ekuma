@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/cache"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -84,8 +85,12 @@ func (cx *ExecutionContext) newRegExpState(r bytecode.RegExp, legacy bool, realm
 
 // compileRegExp compiles r or throws a SyntaxError.
 func (cx *ExecutionContext) compileRegExp(r bytecode.RegExp) compiledRegExp {
-	cacheable := len(r.Pattern)+len(r.Flags) <= maxRegExpCachePattern
+	keyLen := len(r.Pattern) + len(r.Flags)
+	cacheable := keyLen <= maxRegExpCachePattern
 	if cacheable {
+		if keyLen >= poll.WorkThreshold {
+			poll.Work(cx, keyLen)
+		}
 		if entry, ok := cx.regExps.cache.Get(r); ok {
 			return entry
 		}

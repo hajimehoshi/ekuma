@@ -1815,9 +1815,26 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 			run:   strings.Repeat("try { new RegExp(pat); } catch {}\n", 30),
 		},
 		{
-			name:  "RegExpValidPatternSubChunk",
-			setup: `const pat = "a".repeat(3500);`,
-			run:   strings.Repeat("new RegExp(pat);\n", 30),
+			name: "RegExpValidPatternSubChunk",
+			setup: `
+				const base = "a".repeat(3500);
+				const pats = Array.from({ length: 30 }, (_, i) => base + i);
+			`,
+			run: func() string {
+				var b strings.Builder
+				for i := range 30 {
+					fmt.Fprintf(&b, "new RegExp(pats[%d]);\n", i)
+				}
+				return b.String()
+			}(),
+		},
+		{
+			name: "RegExpCachedPatternSubChunk",
+			setup: `
+				const pat = "a".repeat(3500);
+				new RegExp(pat);
+			`,
+			run: strings.Repeat("new RegExp(pat);\n", 30),
 		},
 		{
 			name: "IntlCollatorCompareFrenchBackwardsSubChunk",
