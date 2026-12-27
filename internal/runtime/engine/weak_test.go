@@ -15,6 +15,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	intlbuiltin "github.com/hajimehoshi/ekuma/internal/builtin/intl"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -1138,6 +1139,55 @@ func TestAsyncParentListDefersSweepAndReclaimsModules(t *testing.T) {
 		}
 		runtime.KeepAlive(live)
 	})
+}
+
+func TestGetPrototypeFromConstructorIntlDoesNotInitTemporal(t *testing.T) {
+	builtin.SetIntlHooks(builtin.IntlHooks{
+		InitNamespace:            intlbuiltin.InstallNamespace,
+		NumberToLocaleString:     intlbuiltin.NumberToLocaleString,
+		BigIntToLocaleString:     intlbuiltin.BigIntToLocaleString,
+		ArrayToLocaleString:      intlbuiltin.ArrayToLocaleString,
+		TypedArrayToLocaleString: intlbuiltin.TypedArrayToLocaleString,
+		DateToLocaleString:       intlbuiltin.DateToLocaleString,
+		DateToLocaleDateString:   intlbuiltin.DateToLocaleDateString,
+		DateTimeZoneName:         intlbuiltin.DateTimeZoneName,
+		InitStringLocale:         intlbuiltin.InitStringLocale,
+		InitTemporalLocale:       intlbuiltin.InitTemporalToLocaleString,
+	})
+	defer builtin.SetIntlHooks(builtin.IntlHooks{})
+
+	cx := newTestContext(t)
+	other := cx.CreateRealm(builtin.Install)
+
+	if heap.RealmIntrinsic(engine.RealmPartOf(other), heap.IntrinsicTemporal) != nil {
+		t.Fatal("Temporal intrinsic unexpectedly initialized in fresh realm")
+	}
+	if heap.RealmIntrinsic(engine.RealmPartOf(other), heap.IntrinsicIntlCollatorPrototype) != nil {
+		t.Fatal("Intl.Collator.prototype unexpectedly initialized in fresh realm")
+	}
+
+	fn := evalHelperTestScript(t, other, "other.js", `
+		function F() {}
+		F.prototype = null;
+		F
+	`)
+	cx.Define(heap.RealmGlobal(engine.RealmPartOf(cx)), cx.Intern("F"), fn, heap.FlagsData)
+
+	obj := evalHelperTestScript(t, cx, "construct.js", `Reflect.construct(Intl.Collator, [], F)`)
+
+	if heap.RealmIntrinsic(engine.RealmPartOf(other), heap.IntrinsicTemporal) != nil {
+		t.Error("Reflect.construct(Intl.Collator, [], F) initialized FamilyTemporal in F's realm")
+	}
+	wantProto := heap.RealmIntrinsic(engine.RealmPartOf(other), heap.IntrinsicIntlCollatorPrototype)
+	if wantProto == nil {
+		t.Fatal("Intl.Collator.prototype was not initialized in F's realm")
+	}
+	if got := cx.ProtoOf(obj.Object()); got != wantProto {
+		t.Errorf("prototype = %p, want F's realm Intl.Collator.prototype %p", got, wantProto)
+	}
+	if wantProto == cx.Intrinsic(heap.IntrinsicIntlCollatorPrototype) {
+		t.Error("expected distinct Intl.Collator.prototype per realm")
+	}
 }
 
 var _ poll.Poller = (*countdownPoller)(nil)

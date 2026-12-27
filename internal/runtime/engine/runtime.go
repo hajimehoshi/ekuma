@@ -1621,9 +1621,11 @@ func (cx *ExecutionContext) GetPrototypeFromConstructor(ctor *heap.Object, defau
 		r = cx.functionContext(ctor).realm
 	}
 	if heap.IntrinsicTemporalInstantPrototype <= defaultProto && defaultProto <= heap.IntrinsicIntlSegmenterPrototype {
-		ns := r.context.Intrinsic(heap.IntrinsicTemporal)
+		var ns *heap.Object
 		if defaultProto >= heap.IntrinsicIntlCollatorPrototype {
 			ns = r.context.Intrinsic(heap.IntrinsicIntl)
+		} else {
+			ns = r.context.Intrinsic(heap.IntrinsicTemporal)
 		}
 		if ns != nil {
 			cx.InitLazyObject(ns)
