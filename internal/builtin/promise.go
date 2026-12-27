@@ -82,6 +82,7 @@ func newPromiseElements(pc *engine.PromiseCapability, reject bool) *promiseEleme
 	return e
 }
 
+// discardIfIncomplete releases retained elements without polling so an unwinding panic is preserved.
 func (e *promiseElements) discardIfIncomplete(completed *bool) {
 	if e != nil && !*completed {
 		e.discard()

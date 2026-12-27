@@ -798,6 +798,7 @@ func (w *writer) serializeArray(o *rtvalue.Object) {
 			w.token("null")
 		}
 	}
+	// Flush only on normal return so a canceled context cannot replace an unwinding panic.
 	poll.Flush(&pacer, cx)
 	if n > 0 && w.gap != "" {
 		w.newline(depth - 1)
