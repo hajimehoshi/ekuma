@@ -299,3 +299,41 @@ func TestVersionDifferences(t *testing.T) {
 		t.Error("SafeBreak(18.0.0, Grapheme, 'a', U+05C8) = true, want false")
 	}
 }
+
+type residualPoller struct {
+	debt  int
+	polls int
+}
+
+func (p *residualPoller) Poll() {
+	p.polls++
+}
+
+func (p *residualPoller) ChargeAlloc(n int) {
+	p.debt += n
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestBoundariesResidualWorkPolls(t *testing.T) {
+	rs := []rune("a" + strings.Repeat("\u0301", 512))
+	var p residualPoller
+	segment.Boundaries(&p, unicodeversion.Default(), segment.Word, rs, "en")
+	if p.polls != 0 {
+		t.Errorf("single sub-interval Boundaries polled %d times, want 0", p.polls)
+	}
+	if p.debt == 0 {
+		t.Error("single sub-interval Boundaries charged no residual work")
+	}
+	for range poll.Interval/512 + 1 {
+		segment.Boundaries(&p, unicodeversion.Default(), segment.Word, rs, "en")
+		if p.polls > 0 {
+			break
+		}
+	}
+	if p.polls == 0 {
+		t.Error("repeated sub-interval Boundaries calls did not accumulate residual work to trigger Poll")
+	}
+}

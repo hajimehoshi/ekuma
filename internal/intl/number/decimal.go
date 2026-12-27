@@ -640,16 +640,16 @@ func divSmall(poller poll.Poller, n string, d int64) (string, int64) {
 	}
 	q := poll.MakeSliceCap[byte](poller, 0, len(n))
 	var r int64
+	var pacer poll.Pacer
 	for i := 0; i < len(n); i++ {
-		if poller != nil && i&(scanStep-1) == scanStep-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		r = r*10 + int64(n[i]-'0')
 		if len(q) > 0 || r >= d {
 			q = append(q, byte('0'+r/d))
 		}
 		r %= d
 	}
+	pacer.Flush(poller)
 	if len(q) == 0 {
 		return "0", r
 	}
@@ -664,14 +664,14 @@ func mulSmall(poller poll.Poller, n string, m int64) string {
 	}
 	out := poll.MakeSlice[byte](poller, len(n)+4)
 	var carry int64
+	var pacer poll.Pacer
 	for i := len(n) - 1; i >= 0; i-- {
-		if poller != nil && (len(n)-1-i)&(scanStep-1) == scanStep-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		p := int64(n[i]-'0')*m + carry
 		out[i+4] = byte('0' + p%10)
 		carry = p / 10
 	}
+	pacer.Flush(poller)
 	i := 4
 	for carry > 0 {
 		i--
@@ -685,16 +685,17 @@ func mulSmall(poller poll.Poller, n string, m int64) string {
 // one.
 func addOne(poller poll.Poller, n string) string {
 	b := []byte(n)
+	var pacer poll.Pacer
 	for i := len(b) - 1; i >= 0; i-- {
-		if poller != nil && (len(b)-1-i)&(scanStep-1) == scanStep-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if b[i] != '9' {
 			b[i]++
+			pacer.Flush(poller)
 			return string(b)
 		}
 		b[i] = '0'
 	}
+	pacer.Flush(poller)
 	return "1" + string(b)
 }
 

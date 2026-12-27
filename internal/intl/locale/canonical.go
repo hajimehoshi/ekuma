@@ -88,12 +88,12 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 	if id.Region != "" && replaceLanguageAlias(poller, id, id.Language+"-"+id.Region) {
 		return true
 	}
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	aliased := aliasSubtags()
 	var variants []string
-	for i, v := range id.Variants {
-		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
-			poller.Poll()
-		}
+	for _, v := range id.Variants {
+		pacer.Step(poller)
 		if _, ok := aliased[v]; ok {
 			if id.Language != "und" && replaceLanguageAlias(poller, id, id.Language+"-"+v) {
 				return true
@@ -102,13 +102,9 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 		}
 	}
 	for i, v := range variants {
-		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
-			poller.Poll()
-		}
-		for j, w := range variants[i+1:] {
-			if poller != nil && j&(sortChunk-1) == sortChunk-1 {
-				poller.Poll()
-			}
+		pacer.Step(poller)
+		for _, w := range variants[i+1:] {
+			pacer.Step(poller)
 			if replaceLanguageAlias(poller, id, "und-"+v+"-"+w) {
 				return true
 			}
@@ -119,6 +115,8 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 
 // replaceAliases replaces the aliases in id as the canonicalization of UTS 35 does.
 func replaceAliases(poller poll.Poller, id *LanguageID) {
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
 	for range maxAliasSteps {
 		if replaceCompoundAlias(poller, id) || replaceLanguageAlias(poller, id, id.Language) {
 			continue
@@ -137,9 +135,7 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 		}
 		changed := false
 		for i, v := range id.Variants {
-			if poller != nil && i&(sortChunk-1) == sortChunk-1 {
-				poller.Poll()
-			}
+			pacer.Step(poller)
 			if replaceLanguageAlias(poller, id, "und-"+v) {
 				changed = true
 				break
@@ -223,10 +219,9 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 	var kws []Keyword
 	var keys []string
 	var seen map[string]struct{}
-	for i, k := range t.Keywords {
-		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, k := range t.Keywords {
+		pacer.Step(poller)
 		if localetag.HasDuplicate(&seen, keys, k.Key) {
 			continue
 		}
@@ -244,13 +239,12 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		t.TLang = canonicalizeLanguageID(poller, t.TLang)
 	}
 	var tfs []Keyword
-	for i, k := range t.TFields {
-		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
-			poller.Poll()
-		}
+	for _, k := range t.TFields {
+		pacer.Step(poller)
 		k.Value = canonicalValue(k.Key, k.Value)
 		tfs = append(tfs, k)
 	}
+	pacer.Flush(poller)
 	poll.SortFunc(poller, tfs, sortChunk, compareKeyword)
 	t.TFields = tfs
 
@@ -278,16 +272,16 @@ func filterVariants(poller poll.Poller, vs, remove []string) []string {
 		return vs
 	}
 	var out int
-	for i, v := range vs {
-		if poller != nil && i&(sortChunk-1) == sortChunk-1 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, v := range vs {
+		pacer.Step(poller)
 		//ekuma:bounded-stdlib slices.Contains checks tiny CLDR alias rule variants inside polled loop
 		if !slices.Contains(remove, v) {
 			vs[out] = v
 			out++
 		}
 	}
+	pacer.Flush(poller)
 	return vs[:out]
 }
 
@@ -309,19 +303,23 @@ func cloneStrings(poller poll.Poller, s []string) []string {
 
 // compactStrings is slices.Compact with periodic polling for long slices.
 func compactStrings(poller poll.Poller, s []string) []string {
-	if poller == nil || len(s) <= sortChunk {
+	if poller == nil || len(s) < poll.WorkThreshold {
+		return slices.Compact(s)
+	}
+	if len(s) <= sortChunk {
+		poll.Work(poller, len(s))
 		return slices.Compact(s)
 	}
 	k := 1
+	var pacer poll.Pacer
 	for i := 1; i < len(s); i++ {
-		if i&(sortChunk-1) == sortChunk-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if s[i] != s[i-1] {
 			s[k] = s[i]
 			k++
 		}
 	}
+	pacer.Flush(poller)
 	poll.Clear(poller, s[k:])
 	return s[:k]
 }

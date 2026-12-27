@@ -666,17 +666,18 @@ func contextualWordStatus(poller poll.Poller, ps []propertyIndex) bool {
 	case wSingleQuote, wExtendNumLet:
 		return n > 1
 	case wExtend, wFormat, wZWJ:
+		var pacer poll.Pacer
 		for i := n - 2; i >= 0; i-- {
-			if poller != nil && (n-i)%pollSteps == 0 {
-				poller.Poll()
-			}
+			pacer.Step(poller)
 			if wordBase(ps[i]) {
+				pacer.Flush(poller)
 				return true
 			}
 			if !wordIgnorable(wordOf(ps[i])) {
 				break
 			}
 		}
+		pacer.Flush(poller)
 	}
 	return false
 }

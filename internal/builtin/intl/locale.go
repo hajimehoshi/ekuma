@@ -142,11 +142,9 @@ func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
 	}
 	var vs []string
 	var seen map[string]struct{}
-	var count int
+	var pacer poll.Pacer
 	for start := 0; ; {
-		if count++; count&(poll.Interval-1) == 0 {
-			cx.Poll()
-		}
+		pacer.Step(cx)
 		end := start
 		//ekuma:bounded-loop inner loop scans at most 9 bytes per variant subtag; outer loop polls
 		for end < len(s) && s[end] != '-' && end-start <= 8 {
@@ -154,10 +152,12 @@ func parseVariants(cx *engine.ExecutionContext, s string) ([]string, bool) {
 		}
 		v := s[start:end]
 		if !localetag.IsVariantSubtag(v) || localetag.HasDuplicate(&seen, vs, v) {
+			pacer.Flush(cx)
 			return nil, false
 		}
 		vs = append(vs, v)
 		if end == len(s) {
+			pacer.Flush(cx)
 			return vs, true
 		}
 		start = end + 1

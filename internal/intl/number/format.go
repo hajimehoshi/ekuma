@@ -748,16 +748,16 @@ func transliterateBacked(poller poll.Poller, digits []string, s string) wtf8.Bac
 	}
 	var b poll.StringBuilder
 	b.Grow(poller, min(len(s)*len(digits[0]), scanStep))
+	var pacer poll.Pacer
 	for i := range len(s) {
-		if poller != nil && i&(scanStep-1) == scanStep-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if c := s[i]; '0' <= c && c <= '9' {
 			b.WriteString(poller, digits[c-'0'])
 		} else {
 			b.AppendByte(poller, c)
 		}
 	}
+	pacer.Flush(poller)
 	return wtf8.FromStringBuilder(poller, &b)
 }
 
@@ -775,10 +775,6 @@ func (f *Formatter) writeTransliterated(poller poll.Poller, b *poll.StringBuilde
 		}
 	}
 }
-
-// pollGroups is the number of digit groups between two calls of the poll function of a
-// formatting.
-const pollGroups = 1 << 14
 
 // digitParts returns the parts of the formatted string of ASCII digits and a full stop. joined
 // makes the integer digits and their group separators one part. maxBytes and maxParts bound the
@@ -841,10 +837,9 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 			b.Grow(poller, min(int(totalIntBytes), scanStep))
 			pos := 0
 			size := first
+			var pacer poll.Pacer
 			for g := range numGroups {
-				if poller != nil && g&(pollGroups-1) == pollGroups-1 {
-					poller.Poll()
-				}
+				pacer.Step(poller)
 				if g == numGroups-1 {
 					size = p.primary
 				}
@@ -855,6 +850,7 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 				}
 				size = sec
 			}
+			pacer.Flush(poller)
 			parts = append(parts, Part{
 				Type:  "integer",
 				Value: wtf8.FromStringBuilder(poller, &b),
@@ -874,10 +870,9 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 			parts = poll.MakeSliceCap[Part](poller, 0, int(needParts))
 			pos := 0
 			size := first
+			var pacer poll.Pacer
 			for g := range numGroups {
-				if poller != nil && g&(pollGroups-1) == pollGroups-1 {
-					poller.Poll()
-				}
+				pacer.Step(poller)
 				if g == numGroups-1 {
 					size = p.primary
 				}
@@ -891,14 +886,15 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 				}
 				size = sec
 			}
+			pacer.Flush(poller)
 		}
 	} else {
 		totalIntBytes := int64(n) * int64(digitBytes)
 		if totalIntBytes+fracBytes > int64(maxBytes) {
 			return nil, false
 		}
-		if poller != nil && n >= scanStep {
-			poller.Poll()
+		if f.digits == nil && n >= poll.WorkThreshold {
+			poll.Work(poller, n)
 		}
 		appendDigits("integer", intDigits)
 	}
@@ -994,10 +990,9 @@ func (f *Formatter) parts(poller poll.Poller, r *formatted) []Part {
 // mergeLiterals merges adjacent literal parts.
 func mergeLiterals(poller poll.Poller, parts []Part) []Part {
 	out := poll.MakeSliceCap[Part](poller, 0, len(parts))
-	for i, p := range parts {
-		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, p := range parts {
+		pacer.Step(poller)
 		if p.Value.Str == "" {
 			continue
 		}
@@ -1007,6 +1002,7 @@ func mergeLiterals(poller poll.Poller, parts []Part) []Part {
 		}
 		out = append(out, p)
 	}
+	pacer.Flush(poller)
 	return out
 }
 
@@ -1033,15 +1029,16 @@ func (f *Formatter) FormatLimited(poller poll.Poller, x Decimal, maxBytes, maxPa
 		return nil, false
 	}
 	var total int64
-	for i, p := range ps {
-		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, p := range ps {
+		pacer.Step(poller)
 		total += int64(len(p.Value.Str))
 		if total > int64(maxBytes) {
+			pacer.Flush(poller)
 			return nil, false
 		}
 	}
+	pacer.Flush(poller)
 	return ps, true
 }
 
@@ -1146,14 +1143,15 @@ func stringLimitedBacked(poller poll.Poller, parts []Part, maxBytes int) (wtf8.B
 		return wtf8.BackedString{}, false
 	}
 	var b poll.StringBuilder
-	for i, p := range parts {
-		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, p := range parts {
+		pacer.Step(poller)
 		if len(p.Value.Str) > maxBytes-b.Len() {
+			pacer.Flush(poller)
 			return wtf8.BackedString{}, false
 		}
 		b.WriteString(poller, p.Value.Str)
 	}
+	pacer.Flush(poller)
 	return wtf8.FromStringBuilder(poller, &b), true
 }

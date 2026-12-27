@@ -105,3 +105,54 @@ func TestCanonicalizePollCoverage(t *testing.T) {
 		})
 	}
 }
+
+type residualPoller struct {
+	debt  int
+	polls int
+}
+
+func (p *residualPoller) Poll() {
+	p.polls++
+}
+
+func (p *residualPoller) ChargeAlloc(n int) {
+	p.debt += n
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestCanonicalizeResidualWorkPolls(t *testing.T) {
+	var vb strings.Builder
+	vb.WriteString("en")
+	for i := range 256 {
+		fmt.Fprintf(&vb, "-v%05d", 256-i)
+	}
+	vb.WriteString("-u")
+	for i := range 256 {
+		fmt.Fprintf(&vb, "-k%c-abc", 'a'+i%26)
+	}
+	tag, ok := locale.Parse(nil, vb.String())
+	if !ok {
+		t.Fatal("Parse failed")
+	}
+
+	var p residualPoller
+	tag.Canonicalize(&p)
+	if p.polls != 0 {
+		t.Errorf("single sub-interval Canonicalize polled %d times, want 0", p.polls)
+	}
+	if p.debt == 0 {
+		t.Error("single sub-interval Canonicalize charged no residual work")
+	}
+	for range poll.Interval / 256 {
+		tag.Canonicalize(&p)
+		if p.polls > 0 {
+			break
+		}
+	}
+	if p.polls == 0 {
+		t.Error("repeated sub-interval Canonicalize calls did not accumulate residual work to trigger Poll")
+	}
+}

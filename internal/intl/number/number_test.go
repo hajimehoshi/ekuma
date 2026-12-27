@@ -1613,3 +1613,87 @@ func TestNumberPartPreservesBacking(t *testing.T) {
 			parts[0].Type, len(parts[0].Value.Str), parts[0].Value.Backing, wantBacking)
 	}
 }
+
+type residualPoller struct {
+	debt  int
+	polls int
+}
+
+func (p *residualPoller) Poll() {
+	p.polls++
+}
+
+func (p *residualPoller) ChargeAlloc(n int) {
+	p.debt += n
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestFormatResidualWorkPolls(t *testing.T) {
+	f := number.NewFormatter(&number.Options{
+		Locale:                "en",
+		NumberingSystem:       "latn",
+		Style:                 "decimal",
+		Notation:              "standard",
+		UseGrouping:           "always",
+		SignDisplay:           "auto",
+		MinimumIntegerDigits:  1,
+		MinimumFractionDigits: 0,
+		MaximumFractionDigits: 0,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     5,
+		RoundingMode:          "halfExpand",
+	})
+	x := number.FromInteger(nil, strings.Repeat("9", 300))
+	y := number.FromInteger(nil, "1"+strings.Repeat("0", 300))
+	digits := number.DigitsOf("arab")
+	asciiDigits := strings.Repeat("1234567890", 64)
+
+	cases := []struct {
+		name string
+		run  func(poll.Poller)
+	}{
+		{
+			name: "Transliterate",
+			run: func(p poll.Poller) {
+				_ = number.Transliterate(p, digits, asciiDigits)
+			},
+		},
+		{
+			name: "FormatLimited",
+			run: func(p poll.Poller) {
+				_, _ = f.FormatLimited(p, x, 1<<20, 1<<20)
+			},
+		},
+		{
+			name: "FormatRangeToStringLimited",
+			run: func(p poll.Poller) {
+				_, _ = f.FormatRangeToStringLimited(p, x, y, 1<<20)
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p residualPoller
+			tc.run(&p)
+			if p.polls != 0 {
+				t.Errorf("single sub-interval %s polled %d times, want 0", tc.name, p.polls)
+			}
+			if p.debt == 0 {
+				t.Errorf("single sub-interval %s charged no residual work", tc.name)
+			}
+			for range poll.Interval/100 + 1 {
+				tc.run(&p)
+				if p.polls > 0 {
+					break
+				}
+			}
+			if p.polls == 0 {
+				t.Errorf("repeated sub-interval %s calls did not accumulate residual work to trigger Poll", tc.name)
+			}
+		})
+	}
+}

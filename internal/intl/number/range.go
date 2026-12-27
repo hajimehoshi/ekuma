@@ -29,16 +29,16 @@ type rangePart struct {
 const maxRangePartSlice = math.MaxInt / (7 * (strconv.IntSize / 8))
 
 func appendWithSource(poller poll.Poller, dst []rangePart, parts []Part, source string) []rangePart {
-	for i, p := range parts {
-		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, p := range parts {
+		pacer.Step(poller)
 		dst = append(dst, rangePart{
 			Type:   p.Type,
 			Value:  p.Value,
 			Source: source,
 		})
 	}
+	pacer.Flush(poller)
 	return dst
 }
 
@@ -107,15 +107,16 @@ func (f *Formatter) FormatRangeToStringBacked(poller poll.Poller, x, y Decimal, 
 		return wtf8.BackedString{}, false
 	}
 	var b poll.StringBuilder
-	for i, p := range parts {
-		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, p := range parts {
+		pacer.Step(poller)
 		if len(p.Value.Str) > maxBytes-b.Len() {
+			pacer.Flush(poller)
 			return wtf8.BackedString{}, false
 		}
 		b.WriteString(poller, p.Value.Str)
 	}
+	pacer.Flush(poller)
 	return wtf8.FromStringBuilder(poller, &b), true
 }
 
@@ -286,25 +287,25 @@ func rangeBytesWithin(poller poll.Poller, parts []rangePart, maxBytes int) bool 
 		return false
 	}
 	var total int64
-	for i, p := range parts {
-		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, p := range parts {
+		pacer.Step(poller)
 		total += int64(len(p.Value.Str))
 		if total > int64(maxBytes) {
+			pacer.Flush(poller)
 			return false
 		}
 	}
+	pacer.Flush(poller)
 	return true
 }
 
 // mergeRangeLiterals merges adjacent literal parts of the same source in place.
 func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
 	out := parts[:0]
-	for i, p := range parts {
-		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, p := range parts {
+		pacer.Step(poller)
 		if p.Value.Str == "" {
 			continue
 		}
@@ -314,5 +315,6 @@ func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
 		}
 		out = append(out, p)
 	}
+	pacer.Flush(poller)
 	return out
 }

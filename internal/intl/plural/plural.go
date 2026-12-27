@@ -273,12 +273,12 @@ func (r relation) matches(poller poll.Poller, o operands) bool {
 					d = d[len(d)-6:]
 				}
 			}
+			var pacer poll.Pacer
 			for i := range len(d) {
-				if poller != nil && i&(pollStep-1) == pollStep-1 {
-					poller.Poll()
-				}
+				pacer.Step(poller)
 				v = (v*10 + int64(d[i]-'0')) % r.mod
 			}
+			pacer.Flush(poller)
 		} else {
 			digits = trimLeftZeros(poller, digits)
 			if len(digits) > 18 {
@@ -302,10 +302,9 @@ func (r relation) matches(poller poll.Poller, o operands) bool {
 }
 
 func (c orCondition) matches(poller poll.Poller, o operands) bool {
-	for i, and := range c {
-		if poller != nil && i&(pollStep-1) == pollStep-1 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, and := range c {
+		pacer.Step(poller)
 		ok := true
 		for _, r := range and {
 			if !r.matches(poller, o) {
@@ -314,9 +313,11 @@ func (c orCondition) matches(poller poll.Poller, o operands) bool {
 			}
 		}
 		if ok {
+			pacer.Flush(poller)
 			return true
 		}
 	}
+	pacer.Flush(poller)
 	return false
 }
 
