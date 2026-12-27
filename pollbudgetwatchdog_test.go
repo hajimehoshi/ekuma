@@ -3103,7 +3103,7 @@ func TestPollWatchdogAwaitJobsNoBusySpin(t *testing.T) {
 	}
 }
 
-func TestVMPollAccountingWave7(t *testing.T) {
+func TestShapeDynamicAllocAndResidualPollAccounting(t *testing.T) {
 	ctx := t.Context()
 	const maxAllocGapBudget = 12 << 20
 
