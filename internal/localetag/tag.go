@@ -9,7 +9,9 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 var duplicateHashSeed = maphash.MakeSeed()
@@ -135,12 +137,12 @@ const pollWeight = poll.Interval / pollStep
 // Lower returns s in ASCII lower case.
 func Lower(poller poll.Poller, s string) string {
 	var p poll.Pacer
-	res := lower(poller, s, &p)
+	res := lower(poller, s, len(s), &p)
 	p.Flush(poller)
 	return res
 }
 
-func lower(poller poll.Poller, s string, p *poll.Pacer) string {
+func lower(poller poll.Poller, s string, backingLen int, p *poll.Pacer) string {
 	firstUpper := -1
 	for i := 0; i < len(s); {
 		end := i + min(pollStep, len(s)-i)
@@ -157,6 +159,9 @@ func lower(poller poll.Poller, s string, p *poll.Pacer) string {
 		i = end
 	}
 	if firstUpper < 0 {
+		if limits.ShouldDetach(len(s), backingLen) {
+			return wtf8.Clone(poller, s)
+		}
 		return s
 	}
 	if len(s) <= pollStep || poller == nil {
@@ -327,6 +332,10 @@ func (sc *subtagScanner) advance() {
 			buf[j] = c
 		}
 		sc.cur = string(buf[:len(raw)])
+	} else if limits.ShouldDetach(len(raw), len(sc.s)) {
+		var buf [8]byte
+		copy(buf[:], raw)
+		sc.cur = string(buf[:len(raw)])
 	} else {
 		sc.cur = raw
 	}
@@ -408,7 +417,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 			if sc.bad || !hasAny || !sc.done {
 				return t, false
 			}
-			t.PrivateUse = lower(sc.poller, s[extStart:end], &sc.p)
+			t.PrivateUse = lower(sc.poller, s[extStart:end], len(s), &sc.p)
 		case 'u':
 			t.HasUnicode = true
 			hasAny := false
@@ -436,7 +445,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 					sc.advance()
 				}
 				if valStart >= 0 {
-					k.Value = lower(sc.poller, s[valStart:valEnd], &sc.p)
+					k.Value = lower(sc.poller, s[valStart:valEnd], len(s), &sc.p)
 				}
 				t.Keywords = appendCharged(sc.poller, t.Keywords, k)
 			}
@@ -472,7 +481,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 				if sc.bad || valStart < 0 {
 					return t, false
 				}
-				k.Value = lower(sc.poller, s[valStart:valEnd], &sc.p)
+				k.Value = lower(sc.poller, s[valStart:valEnd], len(s), &sc.p)
 				t.TFields = appendCharged(sc.poller, t.TFields, k)
 			}
 			if sc.bad || !hasAny {
@@ -489,7 +498,7 @@ func Parse(poller poll.Poller, s string) (Tag, bool) {
 			if sc.bad || !hasAny {
 				return t, false
 			}
-			t.Others = append(t.Others, lower(sc.poller, s[extStart:end], &sc.p))
+			t.Others = append(t.Others, lower(sc.poller, s[extStart:end], len(s), &sc.p))
 		}
 	}
 	if sc.bad {
@@ -660,16 +669,16 @@ func (t Tag) writeTransformed(poller poll.Poller, b *poll.StringBuilder, p *poll
 	if t.TLang.Language != "" {
 		b.AppendByte(poller, '-')
 		id := t.TLang
-		id.Language = lower(poller, id.Language, p)
-		id.Script = lower(poller, id.Script, p)
-		id.Region = lower(poller, id.Region, p)
+		id.Language = lower(poller, id.Language, len(id.Language), p)
+		id.Script = lower(poller, id.Script, len(id.Script), p)
+		id.Region = lower(poller, id.Region, len(id.Region), p)
 		variants := id.Variants
 		id.Variants = nil
 		id.write(poller, b, p)
 		for _, v := range variants {
 			p.Steps(poller, pollWeight)
 			b.AppendByte(poller, '-')
-			b.WriteString(poller, lower(poller, v, p))
+			b.WriteString(poller, lower(poller, v, len(v), p))
 		}
 	}
 	for _, k := range t.TFields {

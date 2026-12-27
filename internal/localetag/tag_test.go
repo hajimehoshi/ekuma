@@ -4,9 +4,12 @@
 package localetag_test
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+	"unsafe"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/localetag"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -269,5 +272,62 @@ func TestHasDuplicatePolledAndCharged(t *testing.T) {
 		if p.polls == 0 {
 			t.Error("Parse with > AllocLimit[string]() attributes did not trigger Poll")
 		}
+	})
+}
+
+func TestParseDetachesOversizedBackingString(t *testing.T) {
+	t.Run("WithoutUnicodeReleasesHugeUnicodeExtension", func(t *testing.T) {
+		var kept localetag.Tag
+		var ref weak.Pointer[byte]
+		func() {
+			input := "en-419-valencia-t-fr-m0-names-a-bc-u-attr-ca-gregory" + strings.Repeat("-aa-bbb", 2048) + "-x-priv"
+			ref = weak.Make(unsafe.StringData(input))
+			tag, ok := localetag.Parse(nil, input)
+			if !ok {
+				t.Fatal("Parse failed")
+			}
+			kept = tag.WithoutUnicode()
+		}()
+		for range 20 {
+			runtime.GC()
+			if ref.Value() == nil {
+				break
+			}
+		}
+		if ref.Value() != nil {
+			t.Error("oversized input string was retained after WithoutUnicode")
+		}
+		if got, want := kept.String(nil), "en-419-valencia-a-bc-t-fr-m0-names-x-priv"; got != want {
+			t.Errorf("kept.String() = %q, want %q", got, want)
+		}
+		runtime.KeepAlive(kept)
+	})
+
+	t.Run("DroppingHugePrivateUseReleasesBacking", func(t *testing.T) {
+		var kept localetag.Tag
+		var ref weak.Pointer[byte]
+		func() {
+			input := "en-419-valencia-u-attr-ca-gregory-t-fr-m0-names-a-bc-x-" + strings.Repeat("a-", 4096) + "a"
+			ref = weak.Make(unsafe.StringData(input))
+			tag, ok := localetag.Parse(nil, input)
+			if !ok {
+				t.Fatal("Parse failed")
+			}
+			tag.PrivateUse = ""
+			kept = tag
+		}()
+		for range 20 {
+			runtime.GC()
+			if ref.Value() == nil {
+				break
+			}
+		}
+		if ref.Value() != nil {
+			t.Error("oversized input string was retained after clearing PrivateUse")
+		}
+		if got, want := kept.String(nil), "en-419-valencia-a-bc-t-fr-m0-names-u-attr-ca-gregory"; got != want {
+			t.Errorf("kept.String() = %q, want %q", got, want)
+		}
+		runtime.KeepAlive(kept)
 	})
 }
