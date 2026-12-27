@@ -1248,3 +1248,125 @@ func TestPromiseResolverRejectValidationPanicKeepsVMUsable(t *testing.T) {
 		})
 	}
 }
+
+func TestPromiseCombinatorHostPanicUnderCanceledContext(t *testing.T) {
+	cases := []struct {
+		name   string
+		script string
+	}{
+		{
+			name: "PromiseAll",
+			script: `
+				const iter = {
+					i: 0,
+					[Symbol.iterator]() { return this; },
+					next() {
+						if (this.i++ === 0) return { value: new Promise(() => {}), done: false };
+						boom();
+					},
+				};
+				Promise.all(iter);
+			`,
+		},
+		{
+			name: "PromiseAllSettled",
+			script: `
+				const iter = {
+					i: 0,
+					[Symbol.iterator]() { return this; },
+					next() {
+						if (this.i++ === 0) return { value: new Promise(() => {}), done: false };
+						boom();
+					},
+				};
+				Promise.allSettled(iter);
+			`,
+		},
+		{
+			name: "PromiseAny",
+			script: `
+				const iter = {
+					i: 0,
+					[Symbol.iterator]() { return this; },
+					next() {
+						if (this.i++ === 0) return { value: new Promise(() => {}), done: false };
+						boom();
+					},
+				};
+				Promise.any(iter);
+			`,
+		},
+		{
+			name: "PromiseRace",
+			script: `
+				const iter = {
+					i: 0,
+					[Symbol.iterator]() { return this; },
+					next() {
+						if (this.i++ === 0) return { value: new Promise(() => {}), done: false };
+						boom();
+					},
+				};
+				Promise.race(iter);
+			`,
+		},
+		{
+			name: "PromiseAllKeyed",
+			script: `
+				const obj = { a: new Promise(() => {}) };
+				Object.defineProperty(obj, "b", {
+					enumerable: true,
+					get() { boom(); },
+				});
+				Promise.allKeyed(obj);
+			`,
+		},
+		{
+			name: "PromiseAllSettledKeyed",
+			script: `
+				const obj = { a: new Promise(() => {}) };
+				Object.defineProperty(obj, "b", {
+					enumerable: true,
+					get() { boom(); },
+				});
+				Promise.allSettledKeyed(obj);
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			const wantPanic = "host boom in "
+			var vm ekuma.VM
+			boom := ekuma.Func(func(ctx context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
+				cancel()
+				panic(wantPanic + tc.name)
+			})
+			if err := vm.Global().Set(ctx, "boom", boom); err != nil {
+				t.Fatal(err)
+			}
+
+			var gotPanic any
+			var evalErr error
+			func() {
+				defer func() { gotPanic = recover() }()
+				_, evalErr = runScript(ctx, &vm, tc.name+".js", tc.script)
+			}()
+			if gotPanic != wantPanic+tc.name {
+				t.Errorf("panic = %v (err = %v), want %q", gotPanic, evalErr, wantPanic+tc.name)
+			}
+
+			var poisoned any
+			func() {
+				defer func() { poisoned = recover() }()
+				_, _ = runScript(t.Context(), &vm, "after.js", "1 + 1")
+			}()
+			if poisoned == nil {
+				t.Error("VM remained usable after host panic")
+			}
+		})
+	}
+}

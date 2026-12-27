@@ -7446,3 +7446,529 @@ func GoodWithWork(p poll.Poller, s string) {
 		t.Errorf("unexpected violation for ekuma.GoodWithWork (violations: %+v)", violations)
 	}
 }
+
+type deferPollViolation struct {
+	pos   token.Position
+	owner string
+	chain []string
+}
+
+// TestDeferNoPollInReentrantFuncs ensures that defer statements inside functions capable of
+// executing JavaScript or host callbacks do not call polling or pacer-flushing helpers. Polling
+// inside a defer during panic unwind under a canceled context panics with *InterruptSignal and
+// masks the active host panic or JavaScript exception.
+func TestDeferNoPollInReentrantFuncs(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		for _, v := range checkDeferNoPollInReentrantFuncs(t, prog) {
+			t.Errorf("%v: %s defer reaches poll primitive: %s", v.pos, v.owner, strings.Join(v.chain, " > "))
+		}
+	})
+}
+
+func checkDeferNoPollInReentrantFuncs(t *testing.T, prog *program) []deferPollViolation {
+	t.Helper()
+
+	var noopTypeObj types.Object
+	pollRoots := map[*types.Func]string{}
+	reentrantRoots := map[*types.Func]bool{}
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if p.path == modulePath+"/internal/poll" {
+			if tn, ok := p.pkg.Scope().Lookup("Noop").(*types.TypeName); ok {
+				noopTypeObj = tn
+			}
+			for _, name := range []string{
+				"Flush", "Work", "Step", "Steps",
+				"Copy", "CopyString", "Clear",
+				"MakeSlice", "MakeSliceCap", "MakeMap",
+				"ShrinkSlice", "ShrinkMap", "ShrinkMapMode",
+				"BeforeAllocFor", "BeforeAllocBytes",
+				"Ranges", "SortFunc",
+			} {
+				if fn, ok := p.pkg.Scope().Lookup(name).(*types.Func); ok {
+					pollRoots[fn.Origin()] = "poll." + name
+				}
+			}
+			for _, typeName := range []string{"Poller", "Mode"} {
+				if tn, ok := p.pkg.Scope().Lookup(typeName).(*types.TypeName); ok {
+					if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+						for m := range iface.Methods() {
+							if m.Name() == "Poll" {
+								pollRoots[m.Origin()] = "poll." + typeName + ".Poll"
+							}
+						}
+					}
+				}
+			}
+			if tn, ok := p.pkg.Scope().Lookup("Pacer").(*types.TypeName); ok {
+				if named, ok := tn.Type().(*types.Named); ok {
+					for m := range named.Methods() {
+						switch m.Name() {
+						case "Step", "Steps", "Flush":
+							pollRoots[m.Origin()] = "poll.Pacer." + m.Name()
+						}
+					}
+				}
+			}
+		}
+
+		// Collect runtime polling and reentrant primitives across engine and heap packages.
+		for _, name := range p.pkg.Scope().Names() {
+			obj := p.pkg.Scope().Lookup(name)
+			if fn, ok := obj.(*types.Func); ok {
+				switch name {
+				case "PollerPollAtIndex", "PollerFinishPollAt", "PollerRaise":
+					pollRoots[fn.Origin()] = name
+				}
+			}
+			tn, ok := obj.(*types.TypeName)
+			if !ok {
+				continue
+			}
+			named, ok := tn.Type().(*types.Named)
+			if !ok {
+				continue
+			}
+			for m := range named.Methods() {
+				key := name + "." + m.Name()
+				switch key {
+				case "Poller.Poll", "Poller.ChargeAlloc", "Poller.ChargeWork",
+					"agent.Poll", "agent.ChargeAlloc", "agent.ChargeWork",
+					"agent.PollAt", "agent.FinishPollAt", "agent.PollStep":
+					pollRoots[m.Origin()] = key
+				case "ExecutionContext.runFrame", "ExecutionContext.callNative",
+					"ExecutionContext.invokeNative", "agent.exec", "agent.execFast":
+					reentrantRoots[m.Origin()] = true
+				}
+			}
+		}
+	}
+
+	isNoopInstance := func(p *checkedPackage, id *ast.Ident) bool {
+		if noopTypeObj == nil || id == nil {
+			return false
+		}
+		inst, ok := p.info.Instances[id]
+		if !ok || inst.TypeArgs == nil {
+			return false
+		}
+		for t := range inst.TypeArgs.Types() {
+			if named, ok := types.Unalias(t).(*types.Named); ok && named.Obj() == noopTypeObj {
+				return true
+			}
+		}
+		return false
+	}
+
+	calleeIdent := func(expr ast.Expr) *ast.Ident {
+		switch fun := ast.Unparen(expr).(type) {
+		case *ast.Ident:
+			return fun
+		case *ast.SelectorExpr:
+			return fun.Sel
+		case *ast.IndexExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		case *ast.IndexListExpr:
+			switch x := ast.Unparen(fun.X).(type) {
+			case *ast.Ident:
+				return x
+			case *ast.SelectorExpr:
+				return x.Sel
+			}
+		}
+		return nil
+	}
+
+	resolveCall := func(p *checkedPackage, call *ast.CallExpr) *types.Func {
+		id := calleeIdent(call.Fun)
+		if id == nil || isNoopInstance(p, id) {
+			return nil
+		}
+		if fn, ok := used(p.info.Uses[id]).(*types.Func); ok {
+			return fn.Origin()
+		}
+		return nil
+	}
+
+	// Collect direct callees of a function body. When includeDefers is false, defer statements
+	// are skipped. Nested function literals are not traversed unless immediately called.
+	collectCallees := func(p *checkedPackage, body *ast.BlockStmt, includeDefers bool) []*types.Func {
+		var out []*types.Func
+		seen := map[*types.Func]bool{}
+		add := func(fn *types.Func) {
+			if fn != nil && !seen[fn] {
+				seen[fn] = true
+				out = append(out, fn)
+			}
+		}
+		var walk func(n ast.Node)
+		walk = func(n ast.Node) {
+			if n == nil {
+				return
+			}
+			ast.Inspect(n, func(cur ast.Node) bool {
+				switch cur := cur.(type) {
+				case *ast.FuncLit:
+					return false
+				case *ast.DeferStmt:
+					if !includeDefers {
+						return false
+					}
+					if lit, ok := ast.Unparen(cur.Call.Fun).(*ast.FuncLit); ok {
+						walk(lit.Body)
+						for _, arg := range cur.Call.Args {
+							walk(arg)
+						}
+						return false
+					}
+					add(resolveCall(p, cur.Call))
+					return true
+				case *ast.CallExpr:
+					if lit, ok := ast.Unparen(cur.Fun).(*ast.FuncLit); ok {
+						walk(lit.Body)
+						for _, arg := range cur.Args {
+							walk(arg)
+						}
+						return false
+					}
+					add(resolveCall(p, cur))
+				}
+				return true
+			})
+		}
+		walk(body)
+		return out
+	}
+
+	// Build call graphs over all functions in target packages.
+	allCallees := map[*types.Func][]*types.Func{}
+	bodyCallees := map[*types.Func][]*types.Func{}
+	funcNames := map[*types.Func]string{}
+
+	type deferSite struct {
+		pkg     *checkedPackage
+		owner   string
+		body    *ast.BlockStmt
+		defers  []*ast.DeferStmt
+		funcObj *types.Func
+	}
+	var sites []deferSite
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+				if !ok {
+					continue
+				}
+				orig := fobj.Origin()
+				owner := shortOwner(p, fn)
+				funcNames[orig] = owner
+				allCallees[orig] = collectCallees(p, fn.Body, true)
+				bodyCallees[orig] = collectCallees(p, fn.Body, false)
+
+				// Collect defer statements belonging directly to fn and to each nested FuncLit.
+				var topDefers []*ast.DeferStmt
+				var walkScope func(body *ast.BlockStmt, ownerName string, fo *types.Func)
+				walkScope = func(body *ast.BlockStmt, ownerName string, fo *types.Func) {
+					var localDefers []*ast.DeferStmt
+					ast.Inspect(body, func(cur ast.Node) bool {
+						switch cur := cur.(type) {
+						case *ast.FuncLit:
+							walkScope(cur.Body, ownerName, nil)
+							return false
+						case *ast.DeferStmt:
+							localDefers = append(localDefers, cur)
+							// Also check any defer statements inside a deferred FuncLit.
+							if lit, ok := ast.Unparen(cur.Call.Fun).(*ast.FuncLit); ok {
+								walkScope(lit.Body, ownerName, nil)
+							}
+							return false
+						}
+						return true
+					})
+					if len(localDefers) > 0 {
+						if fo != nil {
+							topDefers = localDefers
+						} else {
+							sites = append(sites, deferSite{
+								pkg:    p,
+								owner:  ownerName,
+								body:   body,
+								defers: localDefers,
+							})
+						}
+					}
+				}
+				walkScope(fn.Body, owner, orig)
+				if len(topDefers) > 0 {
+					sites = append(sites, deferSite{
+						pkg:     p,
+						owner:   owner,
+						body:    fn.Body,
+						defers:  topDefers,
+						funcObj: orig,
+					})
+				}
+			}
+		}
+	}
+
+	// Fixed-point reachability for polling (through allCallees) and reentrancy (through bodyCallees).
+	pollNext := map[*types.Func]*types.Func{}
+	canPoll := map[*types.Func]bool{}
+	for fn := range pollRoots {
+		canPoll[fn] = true
+	}
+	for changed := true; changed; {
+		changed = false
+		for fn, callees := range allCallees {
+			if canPoll[fn] {
+				continue
+			}
+			for _, callee := range callees {
+				if canPoll[callee] {
+					canPoll[fn] = true
+					pollNext[fn] = callee
+					changed = true
+					break
+				}
+			}
+		}
+	}
+
+	canReenter := map[*types.Func]bool{}
+	for fn := range reentrantRoots {
+		canReenter[fn] = true
+	}
+	for changed := true; changed; {
+		changed = false
+		for fn, callees := range bodyCallees {
+			if canReenter[fn] {
+				continue
+			}
+			for _, callee := range callees {
+				if canReenter[callee] {
+					canReenter[fn] = true
+					changed = true
+					break
+				}
+			}
+		}
+	}
+
+	buildPollChain := func(start *types.Func) []string {
+		var chain []string
+		seen := map[*types.Func]bool{}
+		for cur := start; cur != nil && !seen[cur]; cur = pollNext[cur] {
+			seen[cur] = true
+			if name, ok := pollRoots[cur]; ok {
+				chain = append(chain, name)
+				break
+			}
+			if name, ok := funcNames[cur]; ok {
+				chain = append(chain, name)
+			} else {
+				chain = append(chain, cur.Name())
+			}
+		}
+		return chain
+	}
+
+	var violations []deferPollViolation
+	for _, s := range sites {
+		reentrant := false
+		if s.funcObj != nil {
+			reentrant = canReenter[s.funcObj]
+		} else {
+			for _, callee := range collectCallees(s.pkg, s.body, false) {
+				if canReenter[callee] {
+					reentrant = true
+					break
+				}
+			}
+		}
+		if !reentrant {
+			continue
+		}
+		for _, ds := range s.defers {
+			var deferCallees []*types.Func
+			if lit, ok := ast.Unparen(ds.Call.Fun).(*ast.FuncLit); ok {
+				deferCallees = collectCallees(s.pkg, lit.Body, true)
+			} else if callee := resolveCall(s.pkg, ds.Call); callee != nil {
+				deferCallees = []*types.Func{callee}
+			}
+			for _, callee := range deferCallees {
+				if canPoll[callee] {
+					violations = append(violations, deferPollViolation{
+						pos:   s.pkg.fset.Position(ds.Pos()),
+						owner: s.owner,
+						chain: buildPollChain(callee),
+					})
+					break
+				}
+			}
+		}
+	}
+	return violations
+}
+
+func TestDeferNoPollInReentrantFuncsUnit(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	type srcPkg struct {
+		path string
+		src  string
+	}
+	sources := []srcPkg{
+		{
+			path: modulePath + "/internal/poll",
+			src: `package poll
+type Poller interface { Poll() }
+type Mode interface { Poll(); isPollMode() }
+type Token struct{}
+func (Token) isPollMode() {}
+type Noop struct{ Token }
+func (Noop) Poll() {}
+type Pacer struct{}
+func (*Pacer) Step(Poller) {}
+func (*Pacer) Flush(Poller) {}
+func Flush[P Mode](*Pacer, P) {}
+`,
+		},
+		{
+			path: modulePath + "/internal/runtime/engine",
+			src: `package engine
+import "github.com/hajimehoshi/ekuma/internal/poll"
+type ExecutionContext struct{ poll.Token }
+func (*ExecutionContext) Poll() {}
+func (*ExecutionContext) runFrame() {}
+func (cx *ExecutionContext) CallUser() { cx.runFrame() }
+func (cx *ExecutionContext) Release(p poll.Poller) {
+	var pacer poll.Pacer
+	pacer.Step(p)
+	pacer.Flush(p)
+}
+func (cx *ExecutionContext) ReleaseNoPoll() {}
+`,
+		},
+		{
+			path: modulePath + "/internal/builtin",
+			src: `package builtin
+import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
+)
+
+func BadDeferFlush(cx *engine.ExecutionContext) {
+	var pacer poll.Pacer
+	defer poll.Flush(&pacer, cx)
+	cx.CallUser()
+}
+
+func BadDeferHelper(cx *engine.ExecutionContext) {
+	defer cx.Release(cx)
+	cx.CallUser()
+}
+
+func BadDeferInClosure(cx *engine.ExecutionContext) {
+	f := func() {
+		defer func() {
+			cx.Release(cx)
+		}()
+		cx.CallUser()
+	}
+	f()
+}
+
+func GoodExplicitFlush(cx *engine.ExecutionContext) {
+	var pacer poll.Pacer
+	cx.CallUser()
+	poll.Flush(&pacer, cx)
+}
+
+func GoodDeferNoPoll(cx *engine.ExecutionContext) {
+	defer cx.ReleaseNoPoll()
+	cx.CallUser()
+}
+
+func GoodNonReentrantDeferFlush(cx *engine.ExecutionContext) {
+	var pacer poll.Pacer
+	defer poll.Flush(&pacer, cx)
+}
+`,
+		},
+	}
+
+	imported := mapImporter{}
+	var pkgs []checkedPackage
+	for _, sp := range sources {
+		f, err := parser.ParseFile(fset, sp.path+".go", sp.src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", sp.path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Importer: imported,
+		}
+		pkg, err := cfg.Check(sp.path, fset, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", sp.path, err)
+		}
+		imported[sp.path] = pkg
+		pkgs = append(pkgs, checkedPackage{
+			path:  sp.path,
+			fset:  fset,
+			files: []*ast.File{f},
+			pkg:   pkg,
+			info:  *info,
+		})
+	}
+
+	prog := &program{pkgs: pkgs}
+	violations := checkDeferNoPollInReentrantFuncs(t, prog)
+	got := map[string]bool{}
+	for _, v := range violations {
+		got[v.owner] = true
+	}
+	for _, name := range []string{
+		"builtin.BadDeferFlush",
+		"builtin.BadDeferHelper",
+		"builtin.BadDeferInClosure",
+	} {
+		if !got[name] {
+			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
+		}
+	}
+	for _, name := range []string{
+		"builtin.GoodExplicitFlush",
+		"builtin.GoodDeferNoPoll",
+		"builtin.GoodNonReentrantDeferFlush",
+	} {
+		if got[name] {
+			t.Errorf("unexpected violation for %s (violations: %+v)", name, violations)
+		}
+	}
+}

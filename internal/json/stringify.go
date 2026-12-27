@@ -755,7 +755,6 @@ func (w *writer) serializeArray(o *rtvalue.Object) {
 		start = w.appendPrimitives(o, n)
 	}
 	var pacer poll.Pacer
-	defer poll.Flush(&pacer, cx)
 	for i := start; i < n; i++ {
 		poll.Steps(&pacer, cx, arrayPollWeight)
 		if i > 0 {
@@ -799,6 +798,7 @@ func (w *writer) serializeArray(o *rtvalue.Object) {
 			w.token("null")
 		}
 	}
+	poll.Flush(&pacer, cx)
 	if n > 0 && w.gap != "" {
 		w.newline(depth - 1)
 	}

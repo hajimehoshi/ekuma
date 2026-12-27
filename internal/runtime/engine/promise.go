@@ -514,6 +514,7 @@ func (cx *ExecutionContext) IfAbruptRejectPromise(c *PromiseCapability, f func()
 	if cx.protect(f) {
 		return true
 	}
+	c.ReleaseCombinator(cx)
 	e := cx.thrown
 	cx.thrown = heap.Undefined
 	cx.RejectCapability(c, e)

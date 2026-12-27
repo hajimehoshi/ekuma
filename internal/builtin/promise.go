@@ -46,7 +46,7 @@ func promiseCombinator(cx *engine.ExecutionContext, pc *engine.PromiseCapability
 	}
 	cx.IfAbruptRejectPromise(pc, func() {
 		var completed bool
-		defer e.discardIfIncomplete(cx, &completed)
+		defer e.discardIfIncomplete(&completed)
 		for {
 			v, ok := cx.IteratorStepValue(it, next)
 			if !ok {
@@ -82,11 +82,8 @@ func newPromiseElements(pc *engine.PromiseCapability, reject bool) *promiseEleme
 	return e
 }
 
-func (e *promiseElements) discardIfIncomplete(cx *engine.ExecutionContext, completed *bool) {
+func (e *promiseElements) discardIfIncomplete(completed *bool) {
 	if e != nil && !*completed {
-		if pc := e.capability; pc != nil {
-			pc.ReleaseCombinator(cx)
-		}
 		e.discard()
 	}
 }
@@ -251,7 +248,7 @@ func promiseKeyedCombinator(cx *engine.ExecutionContext, c, promises rtvalue.Val
 func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises *rtvalue.Object, c rtvalue.Value, pc *engine.PromiseCapability, resolve rtvalue.Value) {
 	e := newPromiseElements(pc, false)
 	var completed bool
-	defer e.discardIfIncomplete(cx, &completed)
+	defer e.discardIfIncomplete(&completed)
 	// A non-nil key list selects object results, including for empty input.
 	if e.capability != nil {
 		e.keys = []rtvalue.PropKey{}
