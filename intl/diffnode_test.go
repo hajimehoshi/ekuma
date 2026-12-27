@@ -4121,6 +4121,27 @@ func TestClassifyDocumentedDiffTightAllowlists(t *testing.T) {
 		t.Errorf("compact outer plural wrong digit: expected no allowlist match, got %q", got)
 	}
 
+	compactNarrowUnit := diffNodeCase{
+		API:     "NumberFormat",
+		Method:  "formatRange",
+		Locales: "th-TH",
+		Options: map[string]any{
+			"notation":    "compact",
+			"style":       "unit",
+			"unit":        "second",
+			"unitDisplay": "narrow",
+		},
+	}
+	if got := classifyDocumentedDiff(compactNarrowUnit, okJSON("1K–2Kวิ"), okJSON("1–2Kวิ"), meta48); got == "" {
+		t.Errorf("compact adjacent narrow unit: expected allowlist match")
+	}
+	if got := classifyDocumentedDiff(compactNarrowUnit, okJSON("1M–2Kวิ"), okJSON("1–2Kวิ"), meta48); got != "" {
+		t.Errorf("compact mismatched prefix: expected no allowlist match, got %q", got)
+	}
+	if got := classifyDocumentedDiff(compactNarrowUnit, okJSON("1K–2Kวิ"), okJSON("1–2Mวิ"), meta48); got != "" {
+		t.Errorf("compact mismatched suffix in node: expected no allowlist match, got %q", got)
+	}
+
 	heUnitSign := diffNodeCase{
 		API:     "NumberFormat",
 		Method:  "formatRangeToParts",
@@ -6116,7 +6137,31 @@ func icuCompactRangeCollapsed(method string, opts map[string]any, ekumaRes, node
 		ns = ns[:max(strings.LastIndex(ns, " "), 0)]
 	}
 	return len([]rune(es)) > len([]rune(ns)) && slices.Equal(digitRuns(es), digitRuns(ns)) &&
-		slices.Equal(slices.Compact(letterRuns(es)), slices.Compact(letterRuns(ns)))
+		compactLetterRunsMatch(slices.Compact(letterRuns(es)), slices.Compact(letterRuns(ns)))
+}
+
+// compactLetterRunsMatch reports whether er and nr have the same letter runs, or er has extra
+// compact affix runs attached as a prefix or suffix of a run in nr (e.g. "K" and "Kวิ").
+func compactLetterRunsMatch(er, nr []string) bool {
+	if slices.Equal(er, nr) {
+		return true
+	}
+	for _, r := range nr {
+		if !slices.Contains(er, r) {
+			return false
+		}
+	}
+	for _, r := range er {
+		if slices.Contains(nr, r) {
+			continue
+		}
+		if !slices.ContainsFunc(nr, func(n string) bool {
+			return strings.HasPrefix(n, r) || strings.HasSuffix(n, r)
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 // letterRuns returns the sorted runs of letters in s.
