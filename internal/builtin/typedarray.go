@@ -1040,9 +1040,11 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []v
 		vals := cx.IteratorToList(first, m)
 		o := newTypedArray(cx, proto, typ, int64(len(vals)))
 		t := value.TypedArrayData(value.ObjectValue(o))
-		for i := storeNumberValues(cx, t, vals); i < len(vals); i++ {
+		start := storeNumberValues(cx, t, vals)
+		for i := start; i < len(vals); i++ {
 			storeAt(cx, o, t, i, vals[i])
 		}
+		cx.FinishPollAt(int64(len(vals) - start))
 		return value.ObjectValue(o)
 	}
 	src := first.Object()
@@ -1052,6 +1054,7 @@ func constructTypedArray(cx *engine.ExecutionContext, typ element.Type, args []v
 	for i := range n {
 		storeAt(cx, o, t, limits.NarrowInt(i), getAt(cx, src, i))
 	}
+	cx.FinishPollAt(n)
 	return value.ObjectValue(o)
 }
 
@@ -1391,13 +1394,14 @@ func typedArrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.
 		}
 		vals := cx.IteratorToList(source, m)
 		o, t := createFromConstructor(cx, c, []value.Value{value.Number(float64(len(vals)))}, true)
-		var i int
+		var start int
 		if mapFn.IsUndefined() {
-			i = storeNumberValues(cx, t, vals)
+			start = storeNumberValues(cx, t, vals)
 		}
-		for ; i < len(vals); i++ {
+		for i := start; i < len(vals); i++ {
 			storeAt(cx, o, t, i, mapped(vals[i], i))
 		}
+		cx.FinishPollAt(int64(len(vals) - start))
 		return value.ObjectValue(o)
 	}
 	src := cx.ToObject(source)
@@ -1406,6 +1410,7 @@ func typedArrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.
 	for i := range n {
 		storeAt(cx, o, t, limits.NarrowInt(i), mapped(getAt(cx, src, i), limits.NarrowInt(i)))
 	}
+	cx.FinishPollAt(n)
 	return value.ObjectValue(o)
 }
 
@@ -1417,6 +1422,7 @@ func typedArrayOf(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	for i, v := range args {
 		storeAt(cx, o, t, i, v)
 	}
+	cx.FinishPollAt(int64(len(args)))
 	return value.ObjectValue(o)
 }
 
@@ -2242,6 +2248,7 @@ func typedArrayToLocaleString(cx *engine.ExecutionContext, this value.Value, arg
 			jb.WriteString(cx, cx.ToString(cx.CallValue(cx.GetV(e, cx.Key(value.KeyToLocaleString)), e)))
 		}
 	}
+	cx.FinishPollAt(int64(n))
 	return jb.Finish(cx)
 }
 
@@ -2292,6 +2299,7 @@ func typedArrayWith(cx *engine.ExecutionContext, this value.Value, args []value.
 	for i := copied; i < n; i++ {
 		storeAt(cx, a, at, i, getAt(cx, o, int64(i)))
 	}
+	cx.FinishPollAt(int64(n - copied))
 	storeAt(cx, a, at, int(idx), v)
 	return value.ObjectValue(a)
 }
@@ -2351,13 +2359,15 @@ func setTypedArrayFrom(cx *engine.ExecutionContext, target *value.Object, t *val
 	n := int(srcLen)
 	if !typ.IsBigInt() {
 		// The elements that are numbers that reading runs no JavaScript for are stored directly.
-		i := storeNumbers(cx, t, off, src, n)
-		for ; i < n; i++ {
+		start := storeNumbers(cx, t, off, src, n)
+		for i := start; i < n; i++ {
 			storeAt(cx, target, t, off+i, getAt(cx, src, int64(i)))
 		}
+		cx.FinishPollAt(int64(n - start))
 		return
 	}
 	for i := range n {
 		storeAt(cx, target, t, off+i, getAt(cx, src, int64(i)))
 	}
+	cx.FinishPollAt(int64(n))
 }

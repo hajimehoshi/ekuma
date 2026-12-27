@@ -3102,3 +3102,252 @@ func TestPollWatchdogAwaitJobsNoBusySpin(t *testing.T) {
 		t.Error("waitAsync promise did not resolve to timed-out")
 	}
 }
+
+func TestVMPollAccountingWave7(t *testing.T) {
+	ctx := t.Context()
+	const maxAllocGapBudget = 12 << 20
+
+	ptrLimit := poll.AllocLimit[uintptr]() + 1
+	valLimit := poll.AllocLimit[value.Value]() + 1
+
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name: "ShapeWithSetPrototypeOf",
+			setup: `
+				const protos = [];
+				for (let i = 0; i < 64; i++) protos.push({});
+			`,
+			code: `
+				for (let i = 0; i < 200; i++) {
+					const o = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8};
+					for (let j = 0; j < protos.length; j++) {
+						Object.setPrototypeOf(o, protos[j]);
+					}
+				}
+			`,
+		},
+		{
+			name: "ObjectRenewShapeDefineProperty",
+			code: `
+				for (let i = 0; i < 400; i++) {
+					const o = {a: 1, b: 2, c: 3, d: 4, e: 5, f: 6, g: 7, h: 8};
+					Object.defineProperty(o, "a", {writable: false});
+				}
+			`,
+		},
+		{
+			name: "RegExpAllocCustomNewTarget",
+			code: `
+				for (let i = 0; i < 1500; i++) {
+					function Sub() {}
+					Sub.prototype = Object.create(RegExp.prototype);
+					Reflect.construct(RegExp, ["a"], Sub);
+				}
+			`,
+		},
+		{
+			name: "UnbindBoundChainNoArgs",
+			setup: `
+				let f = function() { return 1; };
+				for (let i = 0; i < 100; i++) f = f.bind(null);
+				function run() {
+					"use strict";
+					return f();
+				}
+			`,
+			code: `
+				let s = 0;
+				for (let i = 0; i < 1000; i++) s += run();
+				s
+			`,
+		},
+		{
+			name: "MathSumPreciseBigFloatAdd",
+			setup: `
+				const arr = new Array(1000);
+				for (let i = 0; i < arr.length; i++) {
+					arr[i] = (i & 1) === 0 ? 1e308 : 1e-308;
+				}
+			`,
+			code: `Math.sumPrecise(arr)`,
+		},
+		{
+			name: "IterateThrowResidualAccounting",
+			setup: `
+				const bad = new Array(201);
+				for (let i = 0; i < 200; i++) bad[i] = 1;
+				bad[200] = "not-a-number";
+			`,
+			code: `
+				for (let i = 0; i < 400; i++) {
+					try { Math.sumPrecise(bad); } catch {}
+				}
+			`,
+		},
+		{
+			name: "StringRawResidualAccounting",
+			setup: `
+				const tpl = {raw: new Array(100).fill("a")};
+			`,
+			code: `
+				let s = "";
+				for (let i = 0; i < 800; i++) s = String.raw(tpl);
+				s.length
+			`,
+		},
+		{
+			name: "DecoratorAddInitializer",
+			code: fmt.Sprintf(`
+				function dec(v, ctx) {
+					const noop = () => {};
+					for (let i = 0; i < %d; i++) ctx.addInitializer(noop);
+				}
+				class C {
+					@dec m() {}
+				}
+				new C();
+			`, ptrLimit),
+		},
+		{
+			name: "WeakRefKeptObjects",
+			code: fmt.Sprintf(`
+				let last;
+				for (let i = 0; i < %d; i++) {
+					last = new WeakRef({});
+				}
+				last.deref() !== undefined
+			`, ptrLimit),
+		},
+		{
+			name: "FinalizationRegistryCreation",
+			code: `
+				const cb = () => {};
+				let last;
+				for (let i = 0; i < 2000; i++) {
+					last = new FinalizationRegistry(cb);
+				}
+				last !== undefined
+			`,
+		},
+		{
+			name: "DynamicImportAttributes",
+			setup: fmt.Sprintf(`
+				const attrs = {};
+				for (let i = 0; i < %d; i++) attrs["k" + i] = "v";
+			`, valLimit),
+			code: `
+				import("m", {with: attrs}).catch(() => {});
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			if tc.setup != "" {
+				if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+					t.Fatalf("setup failed: %v", err)
+				}
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			if tc.setup != "" {
+				if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+					t.Fatalf("setup failed: %v", err)
+				}
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+
+	t.Run("AsyncTransitiveDependencies", func(t *testing.T) {
+		const branchSize = 64
+		const numBranches = 4
+		buildVM := func(t *testing.T) (*ekuma.VM, *ekuma.Module) {
+			t.Helper()
+			var vm ekuma.VM
+			sources := map[string]string{}
+			var rootImports strings.Builder
+			for b := range numBranches {
+				var branchImports strings.Builder
+				for i := range branchSize {
+					leaf := fmt.Sprintf("leaf_%d_%d", b, i)
+					sources[leaf] = "export const v = await 1;"
+					fmt.Fprintf(&branchImports, "import {v as v%d} from %q;\n", i, leaf)
+				}
+				branch := fmt.Sprintf("branch_%d", b)
+				sources[branch] = branchImports.String() + "export const ok = 1;"
+				fmt.Fprintf(&rootImports, "import {ok as ok%d} from %q;\n", b, branch)
+			}
+			sources["root"] = rootImports.String() + "export const x = 1;"
+			vm.SetModuleLoader(func(loadCtx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				src, ok := sources[req.Specifier]
+				if !ok {
+					return nil, fmt.Errorf("unknown module %q", req.Specifier)
+				}
+				return vm.ParseModule(loadCtx, req.Specifier+".mjs", src)
+			})
+			entry, err := vm.ParseModule(ctx, "entry.mjs", `import defer * as r from "root"; export const v = r.x;`)
+			if err != nil {
+				t.Fatalf("ParseModule: %v", err)
+			}
+			return &vm, entry
+		}
+
+		t.Run("Watchdog", func(t *testing.T) {
+			vm, entry := buildVM(t)
+			var err error
+			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
+				_, err = entry.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run("Interrupt", func(t *testing.T) {
+			vm, entry := buildVM(t)
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(vm, 1, func() {
+				_, evalErr = entry.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	})
+}

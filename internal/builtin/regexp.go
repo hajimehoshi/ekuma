@@ -1068,6 +1068,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 				}
 				captures = cx.AppendListValue(captures, c)
 			}
+			cx.FinishPollAt(n)
 			named = cx.Get(res, value.NamedKey(cx.Key(value.KeyGroups)))
 		}
 		if !functional {
@@ -1275,9 +1276,11 @@ func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, l
 				cx.ThrowRangeError("invalid array length")
 			}
 			if uint32(len(out)) == lim {
+				cx.FinishPollAt(i)
 				return value.ObjectValue(cx.NewArray(out))
 			}
 		}
+		cx.FinishPollAt(n)
 		q = p
 	}
 	var ok bool

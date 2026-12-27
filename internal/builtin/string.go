@@ -307,6 +307,7 @@ func stringRaw(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			parts, length, usingBuilder = appendStringPartOrBuild(cx, parts, length, &b, usingBuilder, cx.ToStringValue(args[i+1]))
 		}
 	}
+	cx.FinishPollAt(n)
 	if usingBuilder {
 		return cx.NewBuilderString(&b.Builder)
 	}

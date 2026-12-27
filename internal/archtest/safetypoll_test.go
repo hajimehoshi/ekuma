@@ -6218,6 +6218,27 @@ func checkPollAtResidualAccounting(t *testing.T, prog *program) []pollAtViolatio
 		}
 	}
 
+	pollAtWrapperFuncs := map[types.Object]bool{}
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		for _, file := range p.files {
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				if unaccountedPollAtAllowlist[shortOwner(p, fn)] != "" {
+					if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok {
+						pollAtWrapperFuncs[used(fobj)] = true
+					}
+				}
+			}
+		}
+	}
+
 	residualFuncs := map[types.Object]bool{}
 	for _, name := range []string{
 		"agent.FinishPollAt",
@@ -6232,8 +6253,19 @@ func checkPollAtResidualAccounting(t *testing.T, prog *program) []pollAtViolatio
 	}
 	for _, p := range prog.pkgs {
 		if p.path == modulePath+"/internal/poll" {
-			if fn, ok := p.pkg.Scope().Lookup("Work").(*types.Func); ok {
-				residualFuncs[used(fn)] = true
+			for _, name := range []string{"Work", "Flush"} {
+				if fn, ok := p.pkg.Scope().Lookup(name).(*types.Func); ok {
+					residualFuncs[used(fn)] = true
+				}
+			}
+			if pt, ok := p.pkg.Scope().Lookup("Pacer").(*types.TypeName); ok {
+				if named, ok := pt.Type().(*types.Named); ok {
+					for m := range named.Methods() {
+						if m.Name() == "Flush" {
+							residualFuncs[used(m)] = true
+						}
+					}
+				}
 			}
 			break
 		}
@@ -6385,6 +6417,13 @@ func checkPollAtResidualAccounting(t *testing.T, prog *program) []pollAtViolatio
 			id := calleeIdent(call.Fun)
 			return id != nil && pollAtFuncs[used(p.info.Uses[id])]
 		}
+		isPollAtWrapperCall := func(call *ast.CallExpr) bool {
+			if call == nil {
+				return false
+			}
+			id := calleeIdent(call.Fun)
+			return id != nil && pollAtWrapperFuncs[used(p.info.Uses[id])]
+		}
 		isResidualCall := func(call *ast.CallExpr) bool {
 			if call == nil {
 				return false
@@ -6442,7 +6481,7 @@ func checkPollAtResidualAccounting(t *testing.T, prog *program) []pollAtViolatio
 					st.completedVar = nil
 					return true
 				}
-				if isPollAtCall(call) {
+				if isPollAtCall(call) || (len(loopCalledPollAtStack) > 0 && isPollAtWrapperCall(call)) {
 					v := pollAtArgVar(p, call)
 					if st.completedDirty && (v == nil || st.completedVar == nil || v != st.completedVar) {
 						reportAt(call.Pos(), "calls PollAt/PollerPollAtIndex while residual steps from an earlier loop are unaccounted")
@@ -6809,6 +6848,7 @@ func Work(Poller, int) {}
 			path: modulePath,
 			src: `package ekuma
 type agent struct{}
+type Agent = agent
 func (*agent) PollAt(int64) {}
 func (*agent) FinishPollAt(int64) {}
 func (*agent) ChargeWork(int) {}
@@ -6945,6 +6985,34 @@ func BadFallthrough(ag *agent, n int64) {
 }
 `,
 		},
+		{
+			path: modulePath + "/internal/builtin",
+			src: `package builtin
+import ekuma "github.com/hajimehoshi/ekuma"
+func getAt(ag *ekuma.Agent, i int64) int64 {
+	ag.PollAt(i)
+	return i
+}
+func GoodWrapperOutsideLoop(ag *ekuma.Agent) int64 {
+	return getAt(ag, 0)
+}
+func GoodWrapperLoopFlushed(ag *ekuma.Agent, n int64) int64 {
+	var sum int64
+	for i := range n {
+		sum += getAt(ag, i)
+	}
+	ag.FinishPollAt(n)
+	return sum
+}
+func BadWrapperLoopUnflushed(ag *ekuma.Agent, n int64) int64 {
+	var sum int64
+	for i := range n {
+		sum += getAt(ag, i)
+	}
+	return sum
+}
+`,
+		},
 	}
 
 	imported := mapImporter{}
@@ -6994,6 +7062,7 @@ func BadFallthrough(ag *agent, n int64) {
 		"ekuma.BadTwoLoopsSecondUnflushed",
 		"ekuma.BadNestedInnerUnflushed",
 		"ekuma.BadFallthrough",
+		"builtin.BadWrapperLoopUnflushed",
 	}
 	for _, name := range wantFail {
 		if !got[name] {
@@ -7006,6 +7075,8 @@ func BadFallthrough(ag *agent, n int64) {
 		"ekuma.GoodTwoLoopsSharedCounter",
 		"ekuma.GoodNestedLoops",
 		"ekuma.GoodThresholdGate",
+		"builtin.GoodWrapperOutsideLoop",
+		"builtin.GoodWrapperLoopFlushed",
 		"ekuma.GoodThrow",
 	}
 	for _, name := range wantPass {

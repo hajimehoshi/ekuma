@@ -9,6 +9,7 @@ import (
 	"math/bits"
 
 	"github.com/hajimehoshi/ekuma/internal/numconv"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -850,6 +851,7 @@ func sumPrecise(cx *engine.ExecutionContext, items value.Value) float64 {
 		case n == 0 && math.Signbit(n):
 		case state == minusZero || state == finite:
 			state = finite
+			poll.BeforeAllocBytes(cx, (sumPreciseBits+7)/8)
 			sum.Add(sum, x.SetFloat64(n))
 		}
 		return true

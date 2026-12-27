@@ -582,6 +582,7 @@ func (cx *ExecutionContext) iterate(step func() (heap.Value, bool), closeIterato
 		closeIterator(!ok)
 	}
 	if !ok {
+		cx.FinishPollAt(i)
 		panic(errThrow)
 	}
 }

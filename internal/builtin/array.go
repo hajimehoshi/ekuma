@@ -559,6 +559,7 @@ func arrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			for i := range n {
 				vals = append(vals, mapped(getAt(cx, src, i), i))
 			}
+			cx.FinishPollAt(n)
 			return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
 		}
 		b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
@@ -567,12 +568,14 @@ func arrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value
 				cx.ThrowRangeError("invalid array length")
 			}
 		}
+		cx.FinishPollAt(n)
 		return value.ObjectValue(b.Array(uint32(n)))
 	}
 	a := cx.Construct(this.Object(), []value.Value{value.Number(float64(n))}, this.Object())
 	for i := range n {
 		cx.CreateDataPropertyOrThrow(a, bigKey(cx, i), mapped(getAt(cx, src, i), i))
 	}
+	cx.FinishPollAt(n)
 	setLength(cx, a, n)
 	return value.ObjectValue(a)
 }
@@ -636,6 +639,7 @@ func arrayShift(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 			i += moveSteps(cx, o, i+1, i, n-i-1, 1)
 		}
 	}
+	cx.FinishPollAt(n - 1)
 	deleteAt(cx, o, n-1)
 	setLength(cx, o, n-1)
 	return first
@@ -660,9 +664,11 @@ func arrayUnshift(cx *engine.ExecutionContext, this value.Value, args []value.Va
 				i -= moveSteps(cx, o, i-1, i+k-1, i, -1)
 			}
 		}
+		cx.FinishPollAt(n)
 		for i, v := range args {
 			putAt(cx, o, int64(i), v)
 		}
+		cx.FinishPollAt(k)
 	}
 	setLength(cx, o, n+k)
 	return value.Number(float64(n + k))
@@ -696,6 +702,7 @@ func arraySlice(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 				}
 				vals = append(vals, v)
 			}
+			cx.FinishPollAt(i - start)
 			a = cx.Quiet().NewArrayCopyOfLength(vals, uint32(count))
 		} else {
 			b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(count))
@@ -708,6 +715,7 @@ func arraySlice(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 					cx.ThrowRangeError("invalid array length")
 				}
 			}
+			cx.FinishPollAt(i - start)
 			if i == end {
 				return value.ObjectValue(b.Array(uint32(count)))
 			}
@@ -724,6 +732,7 @@ func arraySlice(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 				cx.CreateDataPropertyOrThrow(a, bigKey(cx, i-start), v)
 			}
 		}
+		cx.FinishPollAt(end - start)
 		return value.ObjectValue(a)
 	}
 	a := arraySpeciesCreate(cx, o, count)
@@ -735,6 +744,7 @@ func arraySlice(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 			cx.CreateDataPropertyOrThrow(a, bigKey(cx, i-start), v)
 		}
 	}
+	cx.FinishPollAt(count)
 	setLength(cx, a, count)
 	return value.ObjectValue(a)
 }
@@ -767,6 +777,7 @@ func arraySplice(cx *engine.ExecutionContext, this value.Value, args []value.Val
 			i += holeSteps(cx, o, start+i+1, del-i-1, 1)
 		}
 	}
+	cx.FinishPollAt(del)
 	setLength(cx, a, del)
 	switch {
 	case k < del:
@@ -778,6 +789,7 @@ func arraySplice(cx *engine.ExecutionContext, this value.Value, args []value.Val
 				i += moveSteps(cx, o, i+del+1, i+k+1, n-del-i-1, 1)
 			}
 		}
+		cx.FinishPollAt(max(n-del-start, 0))
 		for i := n; i > n-del+k; i-- {
 			deleteAt(cx, o, i-1)
 			i -= holeSteps(cx, o, i-2, i-1-(n-del+k), -1)
@@ -791,10 +803,12 @@ func arraySplice(cx *engine.ExecutionContext, this value.Value, args []value.Val
 				i -= moveSteps(cx, o, i+del-2, i+k-2, i-start-1, -1)
 			}
 		}
+		cx.FinishPollAt(max(n-del-start, 0))
 	}
 	for i, v := range items {
 		putAt(cx, o, start+int64(i), v)
 	}
+	cx.FinishPollAt(k)
 	setLength(cx, o, n-del+k)
 	return value.ObjectValue(a)
 }
@@ -853,6 +867,7 @@ func arrayConcat(cx *engine.ExecutionContext, this value.Value, args []value.Val
 				cx.CreateDataPropertyOrThrow(a, bigKey(cx, n+i), v)
 			}
 		}
+		cx.FinishPollAt(l)
 		n += l
 	}
 	setLength(cx, a, n)
@@ -927,6 +942,7 @@ func arrayReverse(cx *engine.ExecutionContext, this value.Value, args []value.Va
 			lo, hi = lo+skipped, hi-skipped
 		}
 	}
+	cx.FinishPollAt(n / 2)
 	return value.ObjectValue(o)
 }
 
@@ -1364,9 +1380,7 @@ func arrayFill(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	for i := start; i < end; i++ {
 		putAt(cx, o, i, arg(args, 0))
 	}
-	if end > start {
-		cx.FinishPollAt(end - start)
-	}
+	cx.FinishPollAt(max(end-start, 0))
 	return value.ObjectValue(o)
 }
 
@@ -1450,10 +1464,13 @@ func arraySort(cx *engine.ExecutionContext, this value.Value, args []value.Value
 		putAt(cx, o, i, v)
 		i++
 	}
+	cx.FinishPollAt(int64(len(vals)))
+	origUndefs := undefs
 	for ; undefs > 0; undefs-- {
 		putAt(cx, o, i, value.Undefined)
 		i++
 	}
+	cx.FinishPollAt(origUndefs)
 	for ; i < n; i++ {
 		if i = cx.Quiet().SkipHoles(o, i, n); i == n {
 			break
@@ -1585,6 +1602,7 @@ func arrayCopyWithin(cx *engine.ExecutionContext, this value.Value, args []value
 		from += count - 1
 		to += count - 1
 	}
+	origCount := count
 	for ; count > 0; count-- {
 		if v, ok := getPresentAt(cx, o, from); ok {
 			putAt(cx, o, to, v)
@@ -1598,6 +1616,7 @@ func arrayCopyWithin(cx *engine.ExecutionContext, this value.Value, args []value
 		from += dir
 		to += dir
 	}
+	cx.FinishPollAt(origCount)
 	return value.ObjectValue(o)
 }
 
@@ -1637,6 +1656,7 @@ func arrayToReversed(cx *engine.ExecutionContext, this value.Value, args []value
 		for i := n - 1; i >= 0; i-- {
 			vals = append(vals, getAt(cx, o, i))
 		}
+		cx.FinishPollAt(n)
 		return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
@@ -1646,6 +1666,7 @@ func arrayToReversed(cx *engine.ExecutionContext, this value.Value, args []value
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
+	cx.FinishPollAt(n)
 	return value.ObjectValue(b.Array(uint32(n)))
 }
 
@@ -1766,11 +1787,13 @@ func arrayToSpliced(cx *engine.ExecutionContext, this value.Value, args []value.
 		for i := range start {
 			vals = append(vals, getAt(cx, o, i))
 		}
+		cx.FinishPollAt(start)
 		//ekuma:bounded-alloc newLen <= MaxInlineObjectValues bounds the stack buffer and inserted values
 		vals = append(vals, items...)
 		for i := start + skip; i < n; i++ {
 			vals = append(vals, getAt(cx, o, i))
 		}
+		cx.FinishPollAt(max(n-(start+skip), 0))
 		return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(newLen)))
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(newLen))
@@ -1782,6 +1805,7 @@ func arrayToSpliced(cx *engine.ExecutionContext, this value.Value, args []value.
 		}
 		written++
 	}
+	cx.FinishPollAt(start)
 	for i, v := range items {
 		cx.PollAt(int64(i))
 		if written >= value.MaxValueSliceLen() || !b.Append(v) {
@@ -1789,6 +1813,7 @@ func arrayToSpliced(cx *engine.ExecutionContext, this value.Value, args []value.
 		}
 		written++
 	}
+	cx.FinishPollAt(int64(len(items)))
 	for i := start + skip; i < n; i++ {
 		v := getAt(cx, o, i)
 		if written >= value.MaxValueSliceLen() || !b.Append(v) {
@@ -1796,7 +1821,7 @@ func arrayToSpliced(cx *engine.ExecutionContext, this value.Value, args []value.
 		}
 		written++
 	}
-	cx.FinishPollAt(written)
+	cx.FinishPollAt(max(n-(start+skip), 0))
 	return value.ObjectValue(b.Array(uint32(newLen)))
 }
 
@@ -1837,6 +1862,7 @@ func arrayWith(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			}
 			vals = append(vals, getAt(cx, o, i))
 		}
+		cx.FinishPollAt(n)
 		return value.ObjectValue(cx.Quiet().NewArrayCopyOfLength(vals, uint32(n)))
 	}
 	b := cx.Quiet().NewArrayBuilder(engine.InitialArrayLikeCap(n))
@@ -1851,6 +1877,7 @@ func arrayWith(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
+	cx.FinishPollAt(n)
 	return value.ObjectValue(b.Array(uint32(n)))
 }
 

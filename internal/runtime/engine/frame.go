@@ -926,15 +926,9 @@ func (ag *agent) unbindPlain(f *heap.Object) (*heap.Object, heap.Value) {
 // Function.prototype.call, Function.prototype.apply, and Reflect.apply from any realm.
 func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, argc int) (*ExecutionContext, *heap.Object, heap.Value, int, int) {
 	hops := 0
-	var steps int64
+	var pacer poll.Pacer
 	for f != nil && heap.ObjectFn(f) != nil {
-		if steps&15 == 15 {
-			cx.PollStep()
-			if steps&(poll.Interval-1) == poll.Interval-1 {
-				cx.Poll()
-			}
-		}
-		steps++
+		pacer.Step(cx)
 		if b := heap.ObjectFn(f).Bound(); b != nil {
 			head := f
 			boundTotal := 0
@@ -954,13 +948,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 				if b == nil {
 					break
 				}
-				if steps&15 == 15 {
-					cx.PollStep()
-					if steps&(poll.Interval-1) == poll.Interval-1 {
-						cx.Poll()
-					}
-				}
-				steps++
+				pacer.Step(cx)
 			}
 			if boundTotal > 0 {
 				if argc > MaxCallArgs-boundTotal {
@@ -1042,7 +1030,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 		switch f {
 		case heap.RealmIntrinsic(r, heap.IntrinsicFunctionPrototypeCall):
 			if !this.IsCallable() {
-				return cx, f, this, argBase, argc
+				break
 			}
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
@@ -1056,7 +1044,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 			continue
 		case heap.RealmIntrinsic(r, heap.IntrinsicFunctionPrototypeApply):
 			if !this.IsCallable() {
-				return cx, f, this, argBase, argc
+				break
 			}
 			thisArg := heap.Undefined
 			if argc > 0 {
@@ -1067,7 +1055,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 			if argc > 1 {
 				if a = cx.stack[argBase+1]; !a.IsNullish() {
 					if !a.IsObject() {
-						return cx, f, this, argBase, argc
+						break
 					}
 					hasList = true
 				}
@@ -1085,13 +1073,13 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 			continue
 		case heap.RealmIntrinsic(r, heap.IntrinsicReflectApply):
 			if argc < 3 {
-				return cx, f, this, argBase, argc
+				break
 			}
 			target := cx.stack[argBase]
 			thisArg := cx.stack[argBase+1]
 			a := cx.stack[argBase+2]
 			if !target.IsCallable() || !a.IsObject() {
-				return cx, f, this, argBase, argc
+				break
 			}
 			if r != cx.realmPart {
 				cx = cx.contextOf(r)
@@ -1103,6 +1091,7 @@ func (cx *ExecutionContext) unbind(f *heap.Object, this heap.Value, argBase, arg
 		}
 		break
 	}
+	pacer.Flush(cx)
 	return cx, f, this, argBase, argc
 }
 
