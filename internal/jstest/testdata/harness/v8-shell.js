@@ -56,7 +56,7 @@
 
   globalThis.version = function version() {
     if (!canAccessReceiver(this)) throw new TypeError("no access");
-    // V8_VERSION_STRING at the revision in v8-revision.txt.
+    // V8_VERSION_STRING at the v8 revision in internal/suitecheckout/revisions.json.
     return "16.2.0 (candidate)";
   };
 

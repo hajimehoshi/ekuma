@@ -14,6 +14,29 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
 )
 
+func TestRevisions(t *testing.T) {
+	revs, err := suitecheckout.AllRevisionsForTest()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(revs) == 0 {
+		t.Fatal("revisions.json has no entries")
+	}
+	for name, want := range revs {
+		got, err := suitecheckout.Revision(name)
+		if err != nil {
+			t.Errorf("Revision(%q): %v", name, err)
+			continue
+		}
+		if got != want {
+			t.Errorf("Revision(%q) = %q, want %q", name, got, want)
+		}
+	}
+	if _, err := suitecheckout.Revision("unknown-suite"); err == nil {
+		t.Error("Revision(unknown-suite): got nil error, want error")
+	}
+}
+
 func TestFind(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip(err)
@@ -29,15 +52,11 @@ func TestFind(t *testing.T) {
 	}
 	dir := filepath.Join(cache, "ekuma", "some-suite")
 	suite := suitecheckout.Suite{
-		Name:         "some-suite",
-		RevisionFile: filepath.Join(home, "revision.txt"),
+		Name: "some-suite",
 	}
 	check := func(name, revision, wantDir string, wantErr error) {
 		t.Helper()
-		if err := os.WriteFile(suite.RevisionFile, []byte(revision+"\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		got, err := suite.FindForTest(t.Context())
+		got, err := suite.FindForTest(t.Context(), revision)
 		if got != wantDir || !errors.Is(err, wantErr) {
 			t.Errorf("%s: got %q, %v, want %q, %v", name, got, err, wantDir, wantErr)
 		}

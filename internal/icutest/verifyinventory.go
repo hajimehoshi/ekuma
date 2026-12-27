@@ -25,9 +25,11 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/suitecheckout"
 )
 
-//go:embed upstream-*.tsv testdata/*-revision.txt
+//go:embed upstream-*.tsv
 var inventory embed.FS
 
 func readTSV(name string) []map[string]string {
@@ -180,12 +182,11 @@ func readTree(repo, pin string) (map[string]string, error) {
 	return blobs, nil
 }
 
-func checkTree(repo, version, pinFile string, rows []map[string]string) error {
-	data, err := inventory.ReadFile("testdata/" + pinFile)
+func checkTree(repo, version, suite string, rows []map[string]string) error {
+	pin, err := suitecheckout.Revision(suite)
 	if err != nil {
 		return err
 	}
-	pin := strings.TrimSpace(string(data))
 	blobs, err := readTree(repo, pin)
 	if err != nil {
 		return err
@@ -263,8 +264,8 @@ func main() {
 		log.Fatal(err)
 	}
 	err := errors.Join(
-		checkTree(os.Args[1], "78.3", "icu-78-revision.txt", rows),
-		checkTree(os.Args[2], "79.1", "icu-79-revision.txt", rows),
+		checkTree(os.Args[1], "78.3", "icu-78", rows),
+		checkTree(os.Args[2], "79.1", "icu-79", rows),
 	)
 	if err != nil {
 		log.Fatal(err)

@@ -6,6 +6,8 @@ package suitecheckout
 
 import (
 	"context"
+	_ "embed"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,8 +15,49 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
+
+//go:embed revisions.json
+var revisionsJSON []byte
+
+var parseRevisions = sync.OnceValues(func() (map[string]string, error) {
+	var revs map[string]string
+	if err := json.Unmarshal(revisionsJSON, &revs); err != nil {
+		return nil, fmt.Errorf("suitecheckout: parse revisions.json: %w", err)
+	}
+	return revs, nil
+})
+
+func isCommitSHA(s string) bool {
+	if len(s) != 40 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// Revision returns the pinned commit SHA for the named suite.
+func Revision(name string) (string, error) {
+	revs, err := parseRevisions()
+	if err != nil {
+		return "", err
+	}
+	rev, ok := revs[name]
+	if !ok {
+		return "", fmt.Errorf("suitecheckout: unknown suite %q", name)
+	}
+	if !isCommitSHA(rev) {
+		return "", fmt.Errorf("suitecheckout: invalid revision %q for %s", rev, name)
+	}
+	return rev, nil
+}
 
 // errRevision is the error for a default checkout that is not at the revision of its suite.
 var errRevision = errors.New("suitecheckout: wrong revision")
@@ -23,9 +66,6 @@ var errRevision = errors.New("suitecheckout: wrong revision")
 type Suite struct {
 	// Name is the name of the suite's directory under ekuma in the user cache directory.
 	Name string
-
-	// RevisionFile is the path of the file that holds the commit to test against.
-	RevisionFile string
 
 	// UpdateScript is the path of a script to run with the checkout's path after changing its
 	// commit, or empty.
@@ -65,11 +105,14 @@ type checkout struct {
 }
 
 func (s Suite) find(ctx context.Context) (checkout, error) {
-	b, err := os.ReadFile(s.RevisionFile)
+	want, err := Revision(s.Name)
 	if err != nil {
 		return checkout{}, err
 	}
-	want := strings.TrimSpace(string(b))
+	return s.findRevision(ctx, want)
+}
+
+func (s Suite) findRevision(ctx context.Context, want string) (checkout, error) {
 	if dir := os.Getenv(s.EnvName()); dir != "" {
 		return checkout{
 			dir:  dir,

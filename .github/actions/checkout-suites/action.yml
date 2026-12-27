@@ -25,23 +25,21 @@ runs:
           .icu-zoneinfo.zip
           .test262
           .v8
-        key: suites-v1-${{ runner.os }}-${{ hashFiles('internal/jstest/testdata/*-revision.txt', 'internal/icutest/testdata/*-revision.txt', 'internal/icutest/upstream-paths.tsv', 'internal/jstest/checkout-mozilla.sh', '.github/actions/checkout-suites/action.yml') }}
+        key: suites-v1-${{ runner.os }}-${{ hashFiles('internal/suitecheckout/revisions.json', 'internal/icutest/upstream-paths.tsv', 'internal/jstest/checkout-mozilla.sh', '.github/actions/checkout-suites/action.yml') }}
 
     - name: Find the test suite revisions
       if: steps.suites-cache.outputs.cache-hit != 'true'
       id: suites
       shell: bash
       run: |
-        for file in internal/{icutest,jstest}/testdata/*-revision.txt; do
-          name=${file##*/}
-          suite=${name%-revision.txt}
-          revision=$(cat "$file")
+        entries=$(jq -er 'to_entries[] | "\(.key)\t\(.value)"' internal/suitecheckout/revisions.json)
+        while IFS=$'\t' read -r suite revision; do
           if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
-            echo "Expected a commit SHA in $file"
+            echo "Expected a commit SHA for $suite in internal/suitecheckout/revisions.json"
             exit 1
           fi
           echo "$suite=$revision" >> "$GITHUB_OUTPUT"
-        done
+        done <<< "$entries"
 
     - name: Select ICU fixtures from the inventory
       if: steps.suites-cache.outputs.cache-hit != 'true'

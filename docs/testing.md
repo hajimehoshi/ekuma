@@ -19,15 +19,16 @@ variables below or place the checkouts at the listed paths under the user cache 
 The [CI setup](../.github/actions/checkout-suites/action.yml) checks out Test262 in full, lists the V8 paths,
 and selects ICU files from the [upstream path inventory](../internal/icutest/upstream-paths.tsv).
 
-| Suite | Environment variable | Default cache path | CI revision | Expectations |
-|---|---|---|---|---|
-| [ICU 78.3 (Unicode 17.0.0 (UCD) and CLDR 48.2 collation)](https://github.com/unicode-org/icu/tree/release-78.3) | `EKUMA_ICU_78` | `ekuma/icu-78` | [Revision](../internal/icutest/testdata/icu-78-revision.txt) | [Test expectations](../internal/icutest/testdata/icu-expectations.json) |
-| [ICU 79.1 (Unicode 18.0.0 (UCD) and CLDR 49 locale and formatting data)](https://github.com/unicode-org/icu/tree/release-79.1) | `EKUMA_ICU_79` | `ekuma/icu-79` | [Revision](../internal/icutest/testdata/icu-79-revision.txt) | [Test expectations](../internal/icutest/testdata/icu-expectations.json) |
-| [Test262](https://github.com/tc39/test262) | `EKUMA_TEST262` | `ekuma/test262` | [Revision](../internal/jstest/testdata/test262-revision.txt) | [Test expectations](../internal/jstest/testdata/test262-expectations.json) |
-| V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Revision](../internal/jstest/testdata/v8-revision.txt) | [Test expectations](../internal/jstest/testdata/v8-expectations.json) |
+| Suite | Environment variable | Default cache path | Expectations |
+|---|---|---|---|
+| [ICU 78.3 (Unicode 17.0.0 (UCD) and CLDR 48.2 collation)](https://github.com/unicode-org/icu/tree/release-78.3) | `EKUMA_ICU_78` | `ekuma/icu-78` | [Test expectations](../internal/icutest/testdata/icu-expectations.json) |
+| [ICU 79.1 (Unicode 18.0.0 (UCD) and CLDR 49 locale and formatting data)](https://github.com/unicode-org/icu/tree/release-79.1) | `EKUMA_ICU_79` | `ekuma/icu-79` | [Test expectations](../internal/icutest/testdata/icu-expectations.json) |
+| [Test262](https://github.com/tc39/test262) | `EKUMA_TEST262` | `ekuma/test262` | [Test expectations](../internal/jstest/testdata/test262-expectations.json) |
+| V8 [Intl](https://github.com/v8/v8/tree/main/test/intl), [mjsunit](https://github.com/v8/v8/tree/main/test/mjsunit), [Mozilla](https://github.com/v8/v8/tree/main/test/mozilla), and [WebKit](https://github.com/v8/v8/tree/main/test/webkit) | `EKUMA_V8` | `ekuma/v8` | [Test expectations](../internal/jstest/testdata/v8-expectations.json) |
 
-A checkout at the default path must be at the CI revision, or its tests stop with the commands that
-update it. A checkout that an environment variable selects can be at any revision.
+A checkout at the default path must be at the [pinned CI revision](../internal/suitecheckout/revisions.json),
+or its tests stop with the commands that update it. A checkout that an environment variable selects
+can be at any revision.
 
 See the [ICU fixture inventory](../internal/icutest/README.md) for coverage and focused test commands.
 If the local Go toolchain's `zoneinfo.zip` differs from the pinned tzdata archive used by

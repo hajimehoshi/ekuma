@@ -53,7 +53,6 @@ const v8EnvironmentFile = testdataDir + "/v8-environment.json"
 
 var v8Flags = registerSuiteFlags(suitecheckout.Suite{
 	Name:         "v8",
-	RevisionFile: testdataDir + "/v8-revision.txt",
 	UpdateScript: "internal/jstest/checkout-mozilla.sh",
 })
 

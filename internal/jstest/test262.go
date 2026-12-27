@@ -43,8 +43,7 @@ func parseScript(ctx context.Context, r *ekuma.Realm, name, src string) (*ekuma.
 }
 
 var test262Flags = registerSuiteFlags(suitecheckout.Suite{
-	Name:         "test262",
-	RevisionFile: testdataDir + "/test262-revision.txt",
+	Name: "test262",
 })
 
 const test262ExpectationsFile = testdataDir + "/test262-expectations.json"

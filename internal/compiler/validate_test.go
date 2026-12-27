@@ -163,8 +163,7 @@ func TestValidateTest262(t *testing.T) {
 		t.Skip("skipping test262 in short mode")
 	}
 	suite := suitecheckout.Suite{
-		Name:         "test262",
-		RevisionFile: filepath.Join("..", "jstest", "testdata", "test262-revision.txt"),
+		Name: "test262",
 	}
 	dir := suite.Dir(t)
 	if dir == "" {

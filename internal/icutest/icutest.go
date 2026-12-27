@@ -104,12 +104,10 @@ func Run(t *testing.T) {
 		t.Skip("skipping ICU tests in short mode")
 	}
 	dir78 := suitecheckout.Suite{
-		Name:         "icu-78",
-		RevisionFile: "internal/icutest/testdata/icu-78-revision.txt",
+		Name: "icu-78",
 	}.Dir(t)
 	dir79 := suitecheckout.Suite{
-		Name:         "icu-79",
-		RevisionFile: "internal/icutest/testdata/icu-79-revision.txt",
+		Name: "icu-79",
 	}.Dir(t)
 	if dir78 == "" && dir79 == "" {
 		t.Skip("no ICU checkout available")
