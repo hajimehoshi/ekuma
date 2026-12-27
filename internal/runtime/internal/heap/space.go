@@ -53,6 +53,7 @@ type Space struct {
 	transCacheWeak       weak.Pointer[[256]transCacheEntry]
 
 	sparseIndices    sparseIndexCache
+	largeIndices     largeIndexCache
 	transitionShapes sweptTable[uint64, Shape]
 	lastSweepEpoch   uint32
 
@@ -145,6 +146,7 @@ func GCCyclesElapsed(lastEpoch uint32) (uint32, bool) {
 // SpaceNeedsSweep reports whether sp has weak or idle tables eligible for epoch sweeping.
 func SpaceNeedsSweep(sp *Space) bool {
 	return sp.sparseIndices.retainedCount() > maxIdleSparseIndices ||
+		sp.largeIndices.retainedCount() > maxIdleSparseIndices ||
 		sp.symbolRegistry.hasEntries() ||
 		sp.strings.idleSweepDue() ||
 		len(sp.transitionShapes.entries) > 0
@@ -167,6 +169,9 @@ func SpaceSweepStaleEpoch(sp *Space, p poll.Poller, ep uint32) {
 	// Loading the weak pointer during marking keeps the shape alive for that cycle.
 	if sp.sparseIndices.retainedCount() > maxIdleSparseIndices {
 		sp.sparseIndices.sweepStale()
+	}
+	if sp.largeIndices.retainedCount() > maxIdleSparseIndices {
+		sp.largeIndices.sweepStale()
 	}
 	sp.strings.sweepIfNewEpoch(p, ep)
 	sp.symbolRegistry.sweepIfNewEpoch(p, ep)

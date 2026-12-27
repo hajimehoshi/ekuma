@@ -1163,18 +1163,20 @@ func prevDenseIndex(r *RealmPart, h *Object, i, end int64) int64 {
 
 // RealmSkipHoles is quiet.Context.SkipHoles.
 func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
-	if i < 0 || i >= end || i > MaxArrayIndex {
+	if i < 0 || i >= end || i > maxLargeIndex {
 		return i
 	}
-	if end > MaxArrayIndex+1 {
-		end = MaxArrayIndex + 1
+	if end > maxLargeIndex+1 {
+		end = maxLargeIndex + 1
 	}
-	if o.isPacked() {
-		if i < int64(o.elemsLen) {
+	if i <= MaxArrayIndex {
+		if o.isPacked() {
+			if i < int64(o.elemsLen) {
+				return i
+			}
+		} else if i < int64(ObjectElemCount(o)) && !o.valueElems()[i].IsHole() {
 			return i
 		}
-	} else if i < int64(ObjectElemCount(o)) && !o.valueElems()[i].IsHole() {
-		return i
 	}
 	// The callers check for an interruption only at some of the elements, which holes may separate,
 	// and the prototype chain can be long.
@@ -1184,6 +1186,8 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	if !isPlainIndexObject(o) {
 		return i
 	}
+	wantLarge := end > minLargeIndex
+	arrayEnd := min(end, minLargeIndex)
 	var depth int64
 	for h := o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
 		PollerPollAtIndex(&r.Poller, depth)
@@ -1193,19 +1197,36 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 			}
 			return i
 		}
-		if h.flags&objSparse != 0 {
-			if next, ok := r.sparseIndices.nextGE(h, uint32(i)); ok && int64(next) < end {
-				end = int64(next)
-				if end == i {
-					if depth >= fastProtoWalkLimit {
-						PollerFinishPollAt(&r.Poller, depth+1)
+		if i < arrayEnd {
+			if h.flags&objSparse != 0 {
+				if next, ok := r.sparseIndices.nextGE(h, uint32(i)); ok && int64(next) < end {
+					end = int64(next)
+					arrayEnd = end
+					wantLarge = false
+					if end == i {
+						if depth >= fastProtoWalkLimit {
+							PollerFinishPollAt(&r.Poller, depth+1)
+						}
+						return i
 					}
-					return i
+				}
+			}
+			if ObjectElemCount(h) != 0 {
+				if next := nextDenseIndex(r, h, i, arrayEnd); next < arrayEnd {
+					end = next
+					arrayEnd = end
+					wantLarge = false
+					if end == i {
+						if depth >= fastProtoWalkLimit {
+							PollerFinishPollAt(&r.Poller, depth+1)
+						}
+						return i
+					}
 				}
 			}
 		}
-		if ObjectElemCount(h) != 0 {
-			if next := nextDenseIndex(r, h, i, end); next < end {
+		if wantLarge {
+			if next, ok := r.largeIndices.nextGE(h, max(i, minLargeIndex)); ok && next < end {
 				end = next
 				if end == i {
 					if depth >= fastProtoWalkLimit {
@@ -1219,30 +1240,46 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	if depth >= fastProtoWalkLimit {
 		PollerFinishPollAt(&r.Poller, depth)
 	}
-	if o.flags&objSparse != 0 {
-		// The elements are looked at only up to the next index in the shape, so that a walk over
-		// those indices looks at each element once.
-		if next, ok := r.sparseIndices.nextGE(o, uint32(i)); ok {
-			end = min(end, int64(next))
-			if end == i {
-				return i
+	if i < arrayEnd {
+		if o.flags&objSparse != 0 {
+			// The elements are looked at only up to the next index in the shape, so that a walk over
+			// those indices looks at each element once.
+			if next, ok := r.sparseIndices.nextGE(o, uint32(i)); ok && int64(next) < end {
+				end = int64(next)
+				arrayEnd = end
+				wantLarge = false
+				if end == i {
+					return i
+				}
+			}
+		}
+		if ObjectElemCount(o) != 0 {
+			if next := nextDenseIndex(r, o, i, arrayEnd); next < arrayEnd {
+				return next
 			}
 		}
 	}
-	return nextDenseIndex(r, o, i, end)
+	if wantLarge {
+		if next, ok := r.largeIndices.nextGE(o, max(i, minLargeIndex)); ok && next < end {
+			end = next
+		}
+	}
+	return end
 }
 
 // RealmSkipHolesBackward is quiet.Context.SkipHolesBackward.
 func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
-	if i <= end || i < 0 || i > MaxArrayIndex {
+	if i <= end || i < 0 || i > maxLargeIndex {
 		return i
 	}
-	if o.isPacked() {
-		if i < int64(o.elemsLen) {
+	if i <= MaxArrayIndex {
+		if o.isPacked() {
+			if i < int64(o.elemsLen) {
+				return i
+			}
+		} else if i < int64(ObjectElemCount(o)) && !o.valueElems()[i].IsHole() {
 			return i
 		}
-	} else if i < int64(ObjectElemCount(o)) && !o.valueElems()[i].IsHole() {
-		return i
 	}
 	// See [RealmSkipHoles].
 	if PollerInterrupted(&r.Poller) {
@@ -1251,6 +1288,8 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	if !isPlainIndexObject(o) {
 		return i
 	}
+	wantLarge := i >= minLargeIndex
+	arrayI := min(i, MaxArrayIndex)
 	var depth int64
 	for h := o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
 		PollerPollAtIndex(&r.Poller, depth)
@@ -1260,19 +1299,8 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 			}
 			return i
 		}
-		if h.flags&objSparse != 0 {
-			if prev, ok := r.sparseIndices.prevLE(h, uint32(i)); ok && int64(prev) > end {
-				end = int64(prev)
-				if end == i {
-					if depth >= fastProtoWalkLimit {
-						PollerFinishPollAt(&r.Poller, depth+1)
-					}
-					return i
-				}
-			}
-		}
-		if ObjectElemCount(h) != 0 {
-			if prev := prevDenseIndex(r, h, i, end); prev > end {
+		if wantLarge {
+			if prev, ok := r.largeIndices.prevLE(h, i); ok && prev > end {
 				end = prev
 				if end == i {
 					if depth >= fastProtoWalkLimit {
@@ -1282,18 +1310,55 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 				}
 			}
 		}
+		if end < arrayI {
+			if h.flags&objSparse != 0 {
+				if prev, ok := r.sparseIndices.prevLE(h, uint32(arrayI)); ok && int64(prev) > end {
+					end = int64(prev)
+					if end == i {
+						if depth >= fastProtoWalkLimit {
+							PollerFinishPollAt(&r.Poller, depth+1)
+						}
+						return i
+					}
+				}
+			}
+			if ObjectElemCount(h) != 0 {
+				if prev := prevDenseIndex(r, h, arrayI, end); prev > end {
+					end = prev
+					if end == i {
+						if depth >= fastProtoWalkLimit {
+							PollerFinishPollAt(&r.Poller, depth+1)
+						}
+						return i
+					}
+				}
+			}
+		}
 	}
 	if depth >= fastProtoWalkLimit {
 		PollerFinishPollAt(&r.Poller, depth)
 	}
-	if o.flags&objSparse != 0 {
-		// The elements are looked at only down to the next index in the shape, as in [RealmSkipHoles].
-		if prev, ok := r.sparseIndices.prevLE(o, uint32(i)); ok {
-			end = max(end, int64(prev))
+	if wantLarge {
+		if prev, ok := r.largeIndices.prevLE(o, i); ok && prev > end {
+			end = prev
 			if end == i {
 				return i
 			}
 		}
 	}
-	return prevDenseIndex(r, o, i, end)
+	if end < arrayI {
+		if o.flags&objSparse != 0 {
+			// The elements are looked at only down to the next index in the shape, as in [RealmSkipHoles].
+			if prev, ok := r.sparseIndices.prevLE(o, uint32(arrayI)); ok && int64(prev) > end {
+				end = int64(prev)
+				if end == i {
+					return i
+				}
+			}
+		}
+		if ObjectElemCount(o) != 0 {
+			return prevDenseIndex(r, o, arrayI, end)
+		}
+	}
+	return end
 }

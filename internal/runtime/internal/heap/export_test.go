@@ -528,6 +528,17 @@ func SparseIndexCacheCapForTest(sp *Space) int {
 	return sp.sparseIndices.retainedCount()
 }
 
+// SparseIndexCacheHasShapeForTest reports whether s is currently cached in sp's sparseIndexCache.
+func SparseIndexCacheHasShapeForTest(sp *Space, s *Shape) bool {
+	for i := range sp.sparseIndices.count {
+		e := &sp.sparseIndices.entries[i]
+		if e.shapeID == s.id && e.count == s.count && e.shape.Value() == s {
+			return true
+		}
+	}
+	return false
+}
+
 // PopulateSparseIndexCacheForTest populates sp.sparseIndices from o.
 func PopulateSparseIndexCacheForTest(o *Object) []uint32 {
 	return o.shape.space.sparseIndices.list(o)

@@ -134,16 +134,38 @@ func TestSkipHolesAboveMaxArrayIndex(t *testing.T) {
 
 	const aboveMax = int64(heap.MaxArrayIndex) + 1 // 2^32 - 1
 	const wrapZero = int64(1) << 32                // uint32(wrapZero) == 0
+	const maxSafe = (int64(1) << 53) - 1
 
-	if got := heap.RealmSkipHoles(r, a, wrapZero, wrapZero+10); got != wrapZero {
-		t.Errorf("SkipHoles(i=1<<32) = %d, want %d", got, wrapZero)
+	// Above MaxArrayIndex with no large-index properties, SkipHoles must skip cleanly to end
+	// without wrapping uint32(1<<32) to index 0.
+	if got := heap.RealmSkipHoles(r, a, wrapZero, wrapZero+10); got != wrapZero+10 {
+		t.Errorf("SkipHoles(i=1<<32) = %d, want %d", got, wrapZero+10)
 	}
-	if got := heap.RealmSkipHoles(r, a, aboveMax, aboveMax+10); got != aboveMax {
-		t.Errorf("SkipHoles(i=MaxArrayIndex+1) = %d, want %d", got, aboveMax)
+	if got := heap.RealmSkipHoles(r, a, aboveMax, aboveMax+10); got != aboveMax+10 {
+		t.Errorf("SkipHoles(i=MaxArrayIndex+1) = %d, want %d", got, aboveMax+10)
 	}
-	// Starting past index 0 with end > MaxArrayIndex+1 must stop at MaxArrayIndex+1.
-	if got := heap.RealmSkipHoles(r, a, 1, wrapZero+10); got != aboveMax {
-		t.Errorf("SkipHoles(1, 1<<32+10) = %d, want %d", got, aboveMax)
+	if got := heap.RealmSkipHoles(r, a, 1, wrapZero+10); got != wrapZero+10 {
+		t.Errorf("SkipHoles(1, 1<<32+10) = %d, want %d", got, wrapZero+10)
+	}
+	// Starting above 2^53 - 1 must return i unchanged, and end above 2^53 must clamp to 2^53.
+	if got := heap.RealmSkipHoles(r, a, maxSafe+1, maxSafe+10); got != maxSafe+1 {
+		t.Errorf("SkipHoles(i=2^53) = %d, want %d", got, maxSafe+1)
+	}
+	if got := heap.RealmSkipHoles(r, a, aboveMax, maxSafe+10); got != maxSafe+1 {
+		t.Errorf("SkipHoles(aboveMax, 2^53+9) = %d, want %d", got, maxSafe+1)
+	}
+
+	// Adding a large-index property stops forward and backward hole skips at that index.
+	const largeIdx = int64(1) << 40
+	heap.SpaceAdd(r.Space, a, r.Intern(wtf8.String(strconv.FormatInt(largeIdx, 10))), heap.Number(42), heap.FlagsData)
+	if got := heap.RealmSkipHoles(r, a, 1, maxSafe); got != largeIdx {
+		t.Errorf("SkipHoles(1, maxSafe) with large key = %d, want %d", got, largeIdx)
+	}
+	if got := heap.RealmSkipHolesBackward(r, a, maxSafe, -1); got != largeIdx {
+		t.Errorf("SkipHolesBackward(maxSafe, -1) with large key = %d, want %d", got, largeIdx)
+	}
+	if got := heap.RealmSkipHolesBackward(r, a, largeIdx-1, -1); got != 0 {
+		t.Errorf("SkipHolesBackward(largeIdx-1, -1) = %d, want 0", got)
 	}
 }
 
@@ -741,5 +763,69 @@ func TestSparseIndexCacheMRUAndClearObjSparse(t *testing.T) {
 	}
 	if _, sparse := heap.ElemsLenAndSparseForTest(c); sparse {
 		t.Error("objSparse remained set after scan confirmed zero sparse indices")
+	}
+}
+
+func TestSpaceDeletePlainNamedFirstTimeMigratesSparseIndices(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	extraKey := r.Intern("extra")
+
+	a := r.NewArray(nil)
+	heap.RealmAddIndex(r, a, 100000, heap.Number(1), heap.FlagsData)
+	heap.SpaceAdd(r.Space, a, extraKey, heap.Number(2), heap.FlagsData)
+
+	if got := heap.PopulateSparseIndexCacheForTest(a); len(got) != 1 || got[0] != 100000 {
+		t.Fatalf("PopulateSparseIndexCacheForTest = %v, want [100000]", got)
+	}
+	oldShape := heap.ObjectShape(a)
+
+	// First-time deletion of a non-index property from a shared shape takes the old.without(key)
+	// path in SpaceDeletePlainNamed and must migrate the sparseIndices entry to the new shape.
+	deleted, handled := heap.SpaceDeletePlainNamed(r.Space, a, extraKey)
+	if !deleted || !handled {
+		t.Fatalf("SpaceDeletePlainNamed = (%v, %v), want (true, true)", deleted, handled)
+	}
+	newShape := heap.ObjectShape(a)
+	if newShape == oldShape {
+		t.Fatal("expected shape to change after SpaceDeletePlainNamed")
+	}
+	if !heap.SparseIndexCacheHasShapeForTest(r.Space, newShape) {
+		t.Error("sparseIndices did not migrate cached entry on first-time SpaceDeletePlainNamed")
+	}
+	if heap.SparseIndexCacheHasShapeForTest(r.Space, oldShape) {
+		t.Error("sparseIndices retained stale old shape after first-time SpaceDeletePlainNamed")
+	}
+}
+
+func TestRealmShiftSparseElementsChargesTableAlloc(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	n := poll.AllocLimit[struct {
+		k *heap.Object
+		v heap.Prop
+	}]() + 1
+
+	a := r.NewArray(nil)
+	heap.ObjectMakePrivate(a)
+	const base = uint32(100000)
+	for i := range n {
+		heap.RealmAddIndex(r, a, base+uint32(i), heap.Number(float64(i)), heap.FlagsData)
+	}
+	// Pre-intern shifted keys so RealmIndexName does not trigger unrelated allocations.
+	for i := range n {
+		_ = heap.RealmIndexName(r, base+uint32(i)-1)
+	}
+
+	heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+	defer heap.PollerStopPollWatchdog(&r.Space.Poller)
+
+	_, ok := heap.RealmShiftSparseElements(r, a)
+	if !ok {
+		t.Fatal("RealmShiftSparseElements returned ok=false")
+	}
+	polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+	// n = AllocLimit + 1 is below poll.Interval, so the two index-paced loops stay below one
+	// poll on their own; poll.MakeMap for s.table must cross the allocation budget and poll.
+	if polls < 1 {
+		t.Errorf("RealmShiftSparseElements polls = %d for n=%d (> AllocLimit), want >= 1", polls, n)
 	}
 }

@@ -31,6 +31,8 @@ func (s *Shape) checkEnumerable() {}
 
 func (e *sparseIndexEntry) checkSparseIndices(*Shape) {}
 
+func (e *largeIndexEntry) checkLargeIndices(*Shape) {}
+
 func (r *RealmPart) checkArrayProtoPlain() {}
 
 func (r *RealmPart) CheckPropCache(*PropCache) {}

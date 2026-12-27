@@ -137,6 +137,9 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 	if sp.sparseIndices.count != 0 {
 		sp.sparseIndices.add(old, oldCount, o.shape, key)
 	}
+	if sp.largeIndices.count != 0 {
+		sp.largeIndices.add(old, oldCount, o.shape, key)
+	}
 	sp.touchProto(o)
 }
 
@@ -246,6 +249,9 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	o.shrinkPrivate()
 	if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
 		o.clearSparse()
+	}
+	if sp.largeIndices.count != 0 {
+		sp.largeIndices.remove(old, s, key)
 	}
 	sp.touchProto(o)
 }
@@ -1261,6 +1267,9 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
 			o.clearSparse()
 		}
+		if sp.largeIndices.count != 0 {
+			sp.largeIndices.remove(old, s, key)
+		}
 		sp.touchProto(o)
 		return
 	}
@@ -1273,6 +1282,7 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		proto:   old.proto,
 		family:  old.family,
 		table:   poll.MakeMap[*Object, Prop](&sp.Poller, int(old.count)),
+		order:   poll.MakeSliceCap[*Object](&sp.Poller, 0, max(0, int(old.count)-1)),
 		private: true,
 	}
 	slots := poll.MakeSliceCap[Value](&sp.Poller, 0, ObjectSlotCount(o))
@@ -1296,6 +1306,9 @@ func SpaceRemove(sp *Space, o, key *Object) {
 	o.shape = s
 	if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
 		o.clearSparse()
+	}
+	if sp.largeIndices.count != 0 {
+		sp.largeIndices.remove(old, s, key)
 	}
 	sp.touchProto(o)
 }
@@ -1324,6 +1337,9 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 				if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, next, key) {
 					o.clearSparse()
 				}
+				if sp.largeIndices.count != 0 {
+					sp.largeIndices.remove(old, next, key)
+				}
 				sp.touchProto(o)
 				return true, true
 			}
@@ -1342,6 +1358,12 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 			o.shape = s
 			if o.pinned&pinnedSampled != 0 {
 				s.recordSamplePeak(o, old.count)
+			}
+			if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
+				o.clearSparse()
+			}
+			if sp.largeIndices.count != 0 {
+				sp.largeIndices.remove(old, s, key)
 			}
 			sp.touchProto(o)
 			return true, true

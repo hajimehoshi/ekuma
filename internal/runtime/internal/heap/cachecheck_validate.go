@@ -351,7 +351,28 @@ func (e *sparseIndexEntry) checkSparseIndices(s *Shape) {
 	}
 }
 
-func (t *sparseIndexTree) checkInvariants() {
+// checkLargeIndices checks the large indices that e remembers of the shape s.
+func (e *largeIndexEntry) checkLargeIndices(s *Shape) {
+	if s.count > maxCheckedSparseIndices {
+		return
+	}
+	var want []int64
+	for _, k := range s.Keys() {
+		if k.kind == KindString {
+			if i, ok := largeStringIndex(ObjectRawString(k)); ok {
+				want = append(want, i)
+			}
+		}
+	}
+	slices.Sort(want)
+	e.tree.checkInvariants()
+	got := e.tree.collect(nil)
+	if !slices.Equal(got, want) {
+		panic("storage: " + CacheMismatch("the cache of large indices", fmt.Sprint(got), fmt.Sprint(want)))
+	}
+}
+
+func (t *sparseIndexTree[K]) checkInvariants() {
 	if t.root == nil {
 		if t.length != 0 {
 			panic(fmt.Sprintf("storage: sparse index tree has nil root with length %d", t.length))
@@ -360,8 +381,8 @@ func (t *sparseIndexTree) checkInvariants() {
 	}
 	leafDepth := -1
 	count := 0
-	var check func(n *sparseIndexNode, depth int, hasMin bool, minKey uint32, hasMax bool, maxKey uint32)
-	check = func(n *sparseIndexNode, depth int, hasMin bool, minKey uint32, hasMax bool, maxKey uint32) {
+	var check func(n *sparseIndexNode[K], depth int, hasMin bool, minKey K, hasMax bool, maxKey K)
+	check = func(n *sparseIndexNode[K], depth int, hasMin bool, minKey K, hasMax bool, maxKey K) {
 		if depth > 0 && (int(n.n) < sparseTreeMinKeys || int(n.n) > sparseTreeMaxKeys) {
 			panic(fmt.Sprintf("storage: sparse index tree node has %d keys outside [%d, %d]", n.n, sparseTreeMinKeys, sparseTreeMaxKeys))
 		}
