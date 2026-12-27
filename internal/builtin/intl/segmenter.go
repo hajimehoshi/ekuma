@@ -273,6 +273,12 @@ func asciiRunes(cx *engine.ExecutionContext, s wtf8.String) []rune {
 	for i := 0; i < len(s); {
 		cx.Poll()
 		end := i + min(chunk, len(s)-i)
+		if len(runes)+(end-i) > cap(runes) {
+			newCap := min(len(s), max(cap(runes)+cap(runes)/2, len(runes)+(end-i)))
+			grown := poll.MakeSliceCap[rune](cx, len(runes), newCap)
+			poll.Copy(cx, grown, runes)
+			runes = grown
+		}
 		for j := i; j < end; j++ {
 			runes = append(runes, rune(s[j]))
 		}
@@ -294,6 +300,7 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 			bounds:    segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
 		}
 	}
+	maxRunes := int64(len(s))
 	var runes []rune
 	var bytes []int32
 	var units []int32
@@ -302,6 +309,15 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 	for int(off) < len(s) {
 		p.Step(cx)
 		r, size := wtf8.DecodeRune(s[off:])
+		if len(runes) == cap(runes) {
+			runes = engine.GrowList(cx, runes, maxRunes)
+		}
+		if len(bytes) == cap(bytes) {
+			bytes = engine.GrowList(cx, bytes, maxRunes+1)
+		}
+		if len(units) == cap(units) {
+			units = engine.GrowList(cx, units, maxRunes+1)
+		}
 		runes = append(runes, r)
 		bytes = append(bytes, off)
 		units = append(units, u)
@@ -311,6 +327,12 @@ func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endBy
 		} else {
 			u++
 		}
+	}
+	if len(bytes) == cap(bytes) {
+		bytes = engine.GrowList(cx, bytes, maxRunes+1)
+	}
+	if len(units) == cap(units) {
+		units = engine.GrowList(cx, units, maxRunes+1)
 	}
 	bytes = append(bytes, off)
 	units = append(units, u)
