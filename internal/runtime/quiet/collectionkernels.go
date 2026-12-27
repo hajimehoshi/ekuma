@@ -27,6 +27,7 @@ func NewMapIterator(table *collection.Table, kind IterationKind) *mapIterator {
 
 // Release clears the table and cursor references once the iterator is exhausted.
 func (it *mapIterator) Release() {
+	it.cursor.Release()
 	it.table = nil
 	it.cursor = collection.Cursor{}
 }
@@ -50,6 +51,7 @@ func NewSetIterator(table *collection.Table, kind IterationKind) *setIterator {
 
 // Release clears the table and cursor references once the iterator is exhausted.
 func (it *setIterator) Release() {
+	it.cursor.Release()
 	it.table = nil
 	it.cursor = collection.Cursor{}
 }

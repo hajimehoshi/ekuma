@@ -788,6 +788,67 @@ func TestGenerationChainBounded(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("Cleared generation does not link future generations", func(t *testing.T) {
+		var tab collection.Table
+		tab.Add(nil, heap.Number(1))
+		c1 := tab.Start()
+		tab.Clear()
+		for round := range 100 {
+			tab.Add(nil, heap.Number(float64(round)))
+			c2 := tab.Start()
+			for i := 1; i <= 8; i++ {
+				tab.Add(nil, heap.Number(float64(1000+i)))
+			}
+			for i := 1; i <= 8; i++ {
+				tab.Delete(nil, heap.Number(float64(1000+i)))
+			}
+			c2.Release()
+			if round < 99 {
+				tab.Clear()
+			}
+		}
+		if got := collection.GenerationChainLength(&c1); got != 1 {
+			t.Errorf("GenerationChainLength(&c1) after Clear = %d, want 1", got)
+		}
+		k, _, ok := tab.Next(nil, &c1)
+		if !ok || k.Number() != 99 {
+			t.Errorf("Next(&c1) = (%v, %v), want (99, true)", k, ok)
+		}
+		if _, _, ok := tab.Next(nil, &c1); ok {
+			t.Error("expected end of iteration for c1")
+		}
+		c1.Release()
+	})
+
+	t.Run("Released cursors allow compaction coalescing", func(t *testing.T) {
+		var tab collection.Table
+		tab.Add(nil, heap.Number(0))
+		c1 := tab.Start()
+		for range 1000 {
+			scan := tab.Start()
+			for {
+				if _, _, ok := tab.Next(nil, &scan); !ok {
+					break
+				}
+			}
+			scan.Release()
+			for i := 1; i <= 8; i++ {
+				tab.Add(nil, heap.Number(float64(i)))
+			}
+			for i := 1; i <= 8; i++ {
+				tab.Delete(nil, heap.Number(float64(i)))
+			}
+		}
+		if got := collection.GenerationChainLength(&c1); got > 2 {
+			t.Errorf("GenerationChainLength(&c1) after released scans = %d, want <= 2", got)
+		}
+		k, _, ok := tab.Next(nil, &c1)
+		if !ok || k.Number() != 0 {
+			t.Errorf("Next(&c1) = (%v, %v), want (0, true)", k, ok)
+		}
+		c1.Release()
+	})
 }
 
 func TestBigIntKeysHashAndAllocs(t *testing.T) {

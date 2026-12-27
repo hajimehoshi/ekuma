@@ -289,6 +289,7 @@ func mapForEach(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 	// The callee does not keep its arguments, so one slice serves every call.
 	argv := []value.Value{value.Undefined, value.Undefined, this}
 	c := t.Start()
+	defer c.Release()
 	var i int64
 	for {
 		cx.PollAt(i)
@@ -534,6 +535,7 @@ func setForEach(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 	thisArg := arg(args, 1)
 	argv := []value.Value{value.Undefined, value.Undefined, this}
 	c := t.Start()
+	defer c.Release()
 	var i int64
 	for {
 		cx.PollAt(i)
@@ -570,6 +572,7 @@ func setIntersection(cx *engine.ExecutionContext, this value.Value, args []value
 	result := &collection.Table{}
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
+		defer c.Release()
 		var i int64
 		for {
 			cx.PollAt(i)
@@ -644,6 +647,7 @@ func setIsSubsetOf(cx *engine.ExecutionContext, this value.Value, args []value.V
 		return value.False
 	}
 	c := t.Start()
+	defer c.Release()
 	var i int64
 	for {
 		cx.PollAt(i)
@@ -681,6 +685,7 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this value.Value, args []val
 	r := getSetRecord(cx, arg(args, 0))
 	if float64(t.Size()) <= r.size {
 		c := t.Start()
+		defer c.Release()
 		var i int64
 		for {
 			cx.PollAt(i)

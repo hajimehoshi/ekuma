@@ -294,8 +294,8 @@ type generation struct {
 	// cleared says that the generation ended because the table was cleared.
 	cleared bool
 
-	// observed says that at least one cursor has pointed directly to this generation.
-	observed bool
+	// cursors is the number of unreleased cursors pointing directly to this generation.
+	cursors int32
 }
 
 // Cursor is a position in a table that stays valid across insertions, deletions,
@@ -303,6 +303,15 @@ type generation struct {
 type Cursor struct {
 	gen *generation
 	pos int
+}
+
+// Release detaches c from its generation so compactions do not retain generation nodes for a
+// finished scan or iterator.
+func (c *Cursor) Release() {
+	if c.gen != nil {
+		c.gen.cursors--
+		c.gen = nil
+	}
 }
 
 // canonicalNumber returns the stored key and its uint64 comparison bits for the number k:
@@ -1734,9 +1743,11 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 		t.advanceGenerationCleared()
 		return
 	}
-	if !t.gen.observed {
+	if t.gen.cursors == 0 {
 		prev := t.prevGen.Value()
 		if prev == nil || prev.cleared {
+			t.prevGen = weak.Pointer[generation]{}
+			t.gen = nil
 			return
 		}
 		// Only deletions at positions below prev.live affect cursors that were positioned in prev.
@@ -1754,6 +1765,9 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 		if prev.live == 0 {
 			prev.cleared = true
 			prev.removed = nil
+			prev.next = nil
+			t.prevGen = weak.Pointer[generation]{}
+			t.gen = nil
 			pacer.Flush(poller)
 			return
 		}
@@ -1785,19 +1799,21 @@ func (t *Table) advanceGenerationCleared() {
 	if t.gen == nil {
 		return
 	}
-	if !t.gen.observed {
+	if t.gen.cursors == 0 {
 		if prev := t.prevGen.Value(); prev != nil {
 			prev.cleared = true
 			prev.removed = nil
 			prev.live = 0
+			prev.next = nil
 		}
+		t.prevGen = weak.Pointer[generation]{}
+		t.gen = nil
 		return
 	}
-	next := &generation{}
 	t.gen.cleared = true
-	t.gen.next = next
-	t.prevGen = weak.Make(t.gen)
-	t.gen = next
+	t.gen.next = nil
+	t.prevGen = weak.Pointer[generation]{}
+	t.gen = nil
 }
 
 // shrink moves the entries to storage with room for twice as many.
@@ -1935,7 +1951,7 @@ func (t *Table) Start() Cursor {
 	if t.gen == nil {
 		t.gen = &generation{}
 	}
-	t.gen.observed = true
+	t.gen.cursors++
 	return Cursor{gen: t.gen}
 }
 
@@ -1974,22 +1990,31 @@ func (t *Table) Next(poller poll.Poller, c *Cursor) (key, value heap.Value, ok b
 }
 
 func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value heap.Value, ok bool) {
+	g := c.gen
+	pos := c.pos
 	var pacer poll.Pacer
-	for c.gen.next != nil {
+	for g != t.gen {
 		pacer.Step(poller)
-		g := c.gen
 		if g.cleared {
-			c.pos = 0
-		} else {
-			c.pos -= sort.Search(len(g.removed), func(i int) bool {
-				return int(g.removed[i]) >= c.pos
-			})
+			if t.gen == nil {
+				t.gen = &generation{}
+			}
+			g = t.gen
+			pos = 0
+			break
 		}
-		c.gen = g.next
+		pos -= sort.Search(len(g.removed), func(i int) bool {
+			return int(g.removed[i]) >= pos
+		})
+		g = g.next
 	}
-	c.gen.observed = true
+	if g != c.gen {
+		c.gen.cursors--
+		g.cursors++
+		c.gen = g
+	}
 	// The entries before head are deleted.
-	c.pos = max(c.pos, t.head)
+	c.pos = max(pos, t.head)
 	for c.pos < t.n {
 		pacer.Step(poller)
 		e := t.at(c.pos)
