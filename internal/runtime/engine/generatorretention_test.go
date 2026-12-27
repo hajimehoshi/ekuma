@@ -4,6 +4,7 @@
 package engine_test
 
 import (
+	"errors"
 	"runtime"
 	"testing"
 	"weak"
@@ -88,4 +89,43 @@ func TestSuspendedAsyncReleasesDeadTemps(t *testing.T) {
 	evalHelperTestScript(t, cx, "async3.js", `
 		if (result !== 12) throw new Error("unexpected async result: " + result);
 	`)
+}
+
+func TestResumeAsyncFunctionClearsOnUnwind(t *testing.T) {
+	cx := newTestContext(t)
+	cause := errors.New("stop")
+	var trackedThis weak.Pointer[heap.Object]
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		if len(args) > 0 && args[0].IsObject() {
+			trackedThis = weak.Make(args[0].Object())
+		}
+		return args[0]
+	}), heap.FlagsData)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("cancelNow"), cx.NewFunction("cancelNow", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		cx.Interrupt(cause)
+		return heap.Undefined
+	}), heap.FlagsData)
+
+	_, err := runScript(cx, "async_unwind.js", `
+		var resolveP;
+		var pending = new Promise(r => { resolveP = r; });
+		async function run() {
+			await pending;
+			return {
+				get then() {
+					cancelNow();
+					for (;;) {}
+				}
+			};
+		}
+		var out = run.call(track({ marker: 1 }));
+		resolveP(1);
+	`)
+	if err == nil {
+		_, err = cx.RunJobs()
+	}
+	if !errors.Is(err, cause) {
+		t.Fatalf("err = %v, want %v", err, cause)
+	}
+	waitForWeakNil(t, trackedThis, "async function receiver after underFrameWith unwind")
 }

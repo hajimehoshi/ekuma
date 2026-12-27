@@ -135,10 +135,10 @@ func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode,
 			// and Function.prototype.caller, as does the error for a promise that resolves to
 			// itself, while GetActiveScriptOrModule skips the already-popped frame.
 			g.f, g.fp, g.this = f, fp, this
+			defer g.complete()
 			g.underFrameWith(true, func() {
 				body.resolvePromise(body.realmPart, promise, r)
 			})
-			g.complete()
 			return
 		}
 		if g.tryAwait(r, reactionAwait) {
