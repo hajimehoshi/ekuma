@@ -257,13 +257,16 @@ func TestLargeStringTableCountSweepWithHighAddedBytes(t *testing.T) {
 	for i := range 200 {
 		_ = r.Intern(wtf8.String(strconv.Itoa(i) + pad))
 	}
+	// Ensure at least two completed GC cycles have elapsed since the last sweep so
+	// largeStringAddHash can sweep dead entries.
 	runtime.GC()
-	// Insert more large strings; count-based sweep must still run even after addedBytes >= 4 MiB.
+	runtime.GC()
+	// Insert more large strings; sweep must still run even after addedBytes >= 4 MiB.
 	for i := 200; i < 300; i++ {
 		_ = r.Intern(wtf8.String(strconv.Itoa(i) + pad))
 	}
 	if got := heap.LargeInternedCountForTest(r); got > 150 {
-		t.Errorf("LargeInternedCountForTest = %d, want <= 150 after count-based sweep", got)
+		t.Errorf("LargeInternedCountForTest = %d, want <= 150 after sweep", got)
 	}
 }
 
