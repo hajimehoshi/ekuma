@@ -70,3 +70,5 @@ func IsASCIIWordStarClassForTest(r rune) bool {
 func IsWordASCIIForTest(b byte) bool {
 	return wordASCII[b>>6]&(1<<(b&63)) != 0
 }
+
+var AddByteSizeForTest = addByteSize

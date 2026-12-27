@@ -350,7 +350,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 				m.release(true)
 				return res, nil
 			}
-			if m.ascii && prog.foldWhole {
+			if (m.ascii || prog.foldNonASCII) && prog.foldWhole {
 				if m.steps--; m.steps <= 0 {
 					m.poll()
 				}
@@ -404,7 +404,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 // skip returns the first position from pos where a match can start, or -1.
 func (m *Matcher) skip(prog *program, pos int) int {
 	s := m.s
-	if m.ascii && prog.foldPrefix != "" {
+	if (m.ascii || prog.foldNonASCII) && prog.foldPrefix != "" {
 		i := m.indexFoldASCII(s[pos:], prog.foldPrefix, prog.foldPrefixKey)
 		if i < 0 {
 			return -1
@@ -2602,6 +2602,13 @@ func canonRune(ver unicodeversion.Version, uni bool, c rune) rune {
 }
 
 func (m *Matcher) foldRun(ver unicodeversion.Version, run []rune, pos int, back, uni bool) (int, bool) {
+	if back {
+		if pos < len(run) {
+			return 0, false
+		}
+	} else if len(m.s)-pos < len(run) {
+		return 0, false
+	}
 	for i := range run {
 		if m.steps--; m.steps <= 0 {
 			m.poll()

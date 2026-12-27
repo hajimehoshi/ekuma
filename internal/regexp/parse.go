@@ -178,6 +178,13 @@ func (p *parser) init(source wtf8.String, flags Flags) {
 // so decoding and allocation advance together even for a large pattern.
 const sourcePage = 1 << 16
 
+func appendCharged[T any](poller poll.Poller, s []T, v T) []T {
+	if len(s) == cap(s) {
+		poll.BeforeAllocFor[T](poller, max(1, cap(s)*2))
+	}
+	return append(s, v)
+}
+
 func (p *parser) readSource(source wtf8.String) {
 	for i := 0; ; i += sourcePage {
 		if i >= len(source) {
@@ -191,7 +198,7 @@ func (p *parser) readSource(source wtf8.String) {
 	}
 	add := func(r rune) {
 		if p.length%sourcePage == 0 {
-			p.pages = append(p.pages, poll.MakeSliceCap[rune](p.poller, 0, min(sourcePage, len(source)-p.length)))
+			p.pages = appendCharged(p.poller, p.pages, poll.MakeSliceCap[rune](p.poller, 0, min(sourcePage, len(source)-p.length)))
 		}
 		last := len(p.pages) - 1
 		p.pages[last] = append(p.pages[last], r)
@@ -323,9 +330,9 @@ func (p *parser) parsePattern() (t *tree, err error) {
 				continue
 			}
 			if _, ok := byName[n]; !ok {
-				names = append(names, n)
+				names = appendCharged(p.poller, names, n)
 			}
-			byName[n] = append(byName[n], i)
+			byName[n] = appendCharged(p.poller, byName[n], i)
 		}
 	}
 	for _, r := range p.namedRefs {
@@ -443,7 +450,11 @@ func (p *parser) charge(nodes, insts int) {
 }
 
 func (p *parser) newNode(op nodeOp) *node {
-	return &node{op: op, flags: p.flags}
+	poll.BeforeAllocFor[node](p.poller, 1)
+	return &node{
+		op:    op,
+		flags: p.flags,
+	}
 }
 
 // enter counts a level of nesting, which leave ends.
@@ -477,7 +488,7 @@ func (p *parser) parseDisjunction() *node {
 			if parent >= 0 {
 				depth = p.pathNodes[parent].depth + 1
 			}
-			p.pathNodes = append(p.pathNodes, pathNode{
+			p.pathNodes = appendCharged(p.poller, p.pathNodes, pathNode{
 				parent: parent,
 				disj:   disj,
 				alt:    int32(i),
@@ -486,7 +497,7 @@ func (p *parser) parseDisjunction() *node {
 		}
 		alt := p.parseAlternative()
 		if !p.validateOnly {
-			alts = append(alts, alt)
+			alts = appendCharged(p.poller, alts, alt)
 		}
 		if p.peek() != '|' {
 			break
@@ -536,10 +547,11 @@ func (p *parser) parseAlternative() *node {
 						last.set = charSet{last.r, term.r}
 					} else {
 						if len(last.set) == 4096 && p.length-p.pos >= sourcePage {
+							poll.BeforeAllocFor[rune](p.poller, sourcePage)
 							//ekuma:bounded-stdlib grows alternative slice proportionally to parsed pattern tokens
 							last.set = slices.Grow(last.set, sourcePage-len(last.set))
 						}
-						last.set = append(last.set, term.r)
+						last.set = appendCharged(p.poller, last.set, term.r)
 					}
 					p.spare = term
 				}
@@ -559,7 +571,7 @@ func (p *parser) parseAlternative() *node {
 			p.charge(1, 0)
 		}
 		if !p.validateOnly {
-			terms = append(terms, term)
+			terms = appendCharged(p.poller, terms, term)
 		}
 	}
 	if termCount == 0 {
@@ -1270,7 +1282,7 @@ func (p *parser) parseAtomEscape() (*node, rune, bool) {
 			n = p.newNode(opBackref)
 			n.name = name
 		}
-		p.namedRefs = append(p.namedRefs, namedRef{
+		p.namedRefs = appendCharged(p.poller, p.namedRefs, namedRef{
 			name: name,
 			node: n,
 		})
@@ -1364,6 +1376,9 @@ func (p *parser) classEscape(needSet bool) (set charSet, folded, ok bool) {
 	return s, true, true
 }
 
+// maxPropertyWordLen exceeds the longest valid Unicode property name or value.
+const maxPropertyWordLen = 64
+
 // propertyExpression parses {Name} or {Name=Value} after \p.
 func (p *parser) propertyExpression() (string, string) {
 	if p.peek() != '{' {
@@ -1372,19 +1387,21 @@ func (p *parser) propertyExpression() (string, string) {
 	p.pos++
 	word := func() string {
 		start := p.pos
+		var buf [maxPropertyWordLen]byte
+		n := 0
 		for c := p.peek(); isASCIILetter(c) || c >= '0' && c <= '9' || c == '_'; c = p.peek() {
 			p.step(1)
+			if n >= maxPropertyWordLen {
+				p.fail("invalid property name")
+			}
+			buf[n] = byte(c)
+			n++
 			p.pos++
 		}
 		if p.ascii != "" {
 			return string(p.ascii[start:p.pos])
 		}
-		var word []byte
-		for i := start; i < p.pos; i++ {
-			p.step(1)
-			word = append(word, byte(p.at(i)))
-		}
-		return string(word)
+		return string(buf[:n])
 	}
 	name := word()
 	value := ""
@@ -1675,8 +1692,7 @@ type classValue struct {
 	hasSet            bool
 }
 
-func strKey(s []rune, pollFn func()) string {
-	poller := poll.Func(pollFn)
+func strKey(s []rune, poller poll.Poller) string {
 	b := poll.MakeSliceCap[byte](poller, 0, 3*len(s))
 	var pacer poll.Pacer
 	for _, c := range s {
@@ -1684,18 +1700,24 @@ func strKey(s []rune, pollFn func()) string {
 		b = append(b, byte(c>>16), byte(c>>8), byte(c))
 	}
 	pacer.Flush(poller)
+	poll.BeforeAllocBytes(poller, int64(len(b)))
 	return string(b)
 }
 
-func (v *classValue) addString(s []rune, poll func()) {
+func (v *classValue) addString(s []rune, poller poll.Poller) {
 	if len(s) == 1 {
-		v.set = append(v.set, s[0], s[0])
+		v.set = appendCharged(poller, v.set, s[0])
+		v.set = appendCharged(poller, v.set, s[0])
 		return
 	}
 	if v.strs == nil {
 		v.strs = map[string][]rune{}
 	}
-	v.strs[strKey(s, poll)] = s
+	poll.BeforeAllocFor[struct {
+		k string
+		v []rune
+	}](poller, 1)
+	v.strs[strKey(s, poller)] = s
 }
 
 func (p *parser) fold() bool {
@@ -1744,6 +1766,7 @@ func (p *parser) parseClassSetExpression() classValue {
 	strsCloned := false
 	if !p.validateOnly {
 		p.step(len(acc.set) + 1)
+		poll.BeforeAllocFor[rune](p.poller, len(acc.set))
 		//ekuma:bounded-stdlib clones character class set/strings after calling p.step
 		acc.set = slices.Clone(acc.set)
 	}
@@ -1762,6 +1785,9 @@ func (p *parser) parseClassSetExpression() classValue {
 		acc.hasSet = acc.hasSet || b.hasSet
 		if !p.validateOnly {
 			p.step(len(b.set) + 1)
+			if len(acc.set)+len(b.set) > cap(acc.set) {
+				poll.BeforeAllocFor[rune](p.poller, max(len(acc.set)+len(b.set), cap(acc.set)*2))
+			}
 			acc.set = append(acc.set, b.set...)
 			if len(acc.set) >= compactAt {
 				acc.set = acc.set.normalizeInto(p.poller, &scratch)
@@ -1774,6 +1800,10 @@ func (p *parser) parseClassSetExpression() classValue {
 				strsCloned = true
 			} else if !strsCloned {
 				p.step(len(acc.strs) + 1)
+				poll.BeforeAllocFor[struct {
+					k string
+					v []rune
+				}](p.poller, len(acc.strs))
 				//ekuma:bounded-stdlib clones character class set/strings after calling p.step
 				acc.strs = maps.Clone(acc.strs)
 				strsCloned = true
@@ -1905,7 +1935,7 @@ func (p *parser) foldValue(v classValue) classValue {
 				p.step(1)
 				f[i] = canonUnicode(p.ver, c)
 			}
-			v.addString(f, p.poll)
+			v.addString(f, p.poller)
 		}
 	}
 	return v
@@ -1966,7 +1996,10 @@ func (p *parser) classSetOperand() classValue {
 			if !folded && p.fold() {
 				s = p.foldClosure(s)
 			}
-			return classValue{set: s, hasSet: len(s) > 0}
+			return classValue{
+				set:    s,
+				hasSet: true,
+			}
 		}
 		p.pos = save
 	}
@@ -2008,7 +2041,7 @@ func (p *parser) classStringDisjunction() classValue {
 		if !ok {
 			p.fail("invalid character in class string disjunction")
 		}
-		cur = append(cur, c)
+		cur = appendCharged(p.poller, cur, c)
 	}
 }
 
@@ -2022,7 +2055,7 @@ func (p *parser) addClassString(v *classValue, s []rune) {
 			return
 		}
 	}
-	v.addString(s, p.poll)
+	v.addString(s, p.poller)
 }
 
 func isClassSetSyntaxChar(c rune) bool {

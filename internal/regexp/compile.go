@@ -4,6 +4,7 @@
 package regexp
 
 import (
+	"math"
 	"math/bits"
 	"slices"
 
@@ -174,11 +175,12 @@ type program struct {
 	// prefix, when not empty, is a literal that every match starts with.
 	prefix wtf8.String
 
-	// foldPrefix is an ASCII prefix for case-insensitive search on ASCII subjects.
+	// foldPrefix is an ASCII prefix for case-insensitive search.
 	// Prefixes up to maxSearchLiteral are lowercase. Longer ones alias the pattern.
 	foldPrefix    wtf8.String
 	foldPrefixKey int
 	foldWhole     bool
+	foldNonASCII  bool
 
 	// need, when not empty, is a literal that every match contains, starting at least
 	// needMin and at most needMax characters after the start of the match. needMax is
@@ -222,6 +224,9 @@ type compiler struct {
 	// foldClasses are the classes of the characters that match their case variants, by the
 	// character.
 	foldClasses map[rune]*class
+
+	// foldRuns maps an opLit node to its index in prog.runs so duplicated branches share one run.
+	foldRuns map[*node]int32
 
 	// widths memoizes width results for compound AST nodes.
 	widths map[*node][2]int
@@ -310,15 +315,19 @@ func compile(poller poll.Poller, ver unicodeversion.Version, t *tree, pattern wt
 	c.prog.asciiStepCost = maxStraight
 	// A long plain ASCII pattern can use its source as the entire search
 	// key without copying it into the bounded prefix buffers.
-	if len(pattern) > maxSearchLiteral && c.plainASCII(pattern) {
-		if flags&FlagIgnoreCase != 0 {
-			c.prog.foldPrefix, c.prog.foldWhole = pattern, true
-		} else {
-			c.prog.prefix, c.prog.whole, c.prog.plainASCII = pattern, true, true
+	if len(pattern) > maxSearchLiteral {
+		if ok, hasKS := c.plainASCII(pattern); ok {
+			if flags&FlagIgnoreCase != 0 {
+				c.prog.foldPrefix = pattern
+				c.prog.foldWhole = true
+				c.prog.foldNonASCII = !c.unicode || !hasKS
+			} else {
+				c.prog.prefix, c.prog.whole, c.prog.plainASCII = pattern, true, true
+			}
+			c.prog.byteSize = c.computeByteSize()
+			c.pacer.Flush(poller)
+			return c.prog
 		}
-		c.prog.byteSize = c.computeByteSize()
-		c.pacer.Flush(poller)
-		return c.prog
 	}
 	c.analyze(t.root)
 	c.prog.parkPC = c.findParkPC()
@@ -630,14 +639,25 @@ func (c *compiler) findParkPC() int32 {
 	return -1
 }
 
+func addByteSize(total, delta int64) int64 {
+	if delta <= 0 {
+		return total
+	}
+	if delta >= int64(math.MaxInt) || total >= int64(math.MaxInt)-delta {
+		return int64(math.MaxInt)
+	}
+	return total + delta
+}
+
 func (c *compiler) computeByteSize() int {
 	p := c.prog
 	// Base overhead for Regexp and program structs.
-	size := 128 + len(p.insts)*32
+	var size int64 = 128
+	size = addByteSize(size, int64(len(p.insts))*32)
 	if p.first != nil {
-		size += 256
+		size = addByteSize(size, 256)
 	}
-	size += len(p.prefix) + len(p.foldPrefix) + len(p.need)
+	size = addByteSize(size, int64(len(p.prefix))+int64(len(p.foldPrefix))+int64(len(p.need)))
 	var seen map[*class]struct{}
 	for i := range p.insts {
 		c.step(1)
@@ -647,34 +667,38 @@ func (c *compiler) computeByteSize() int {
 			}
 			if _, ok := seen[cls]; !ok {
 				seen[cls] = struct{}{}
-				size += 48 + len(cls.set)*4
+				size = addByteSize(size, 48+int64(len(cls.set))*4)
 			}
 		}
 	}
 	for _, s := range p.strs {
 		c.step(1)
-		size += 16 + len(s)
+		size = addByteSize(size, 16+int64(len(s)))
 	}
 	for _, r := range p.runs {
 		c.step(1)
-		size += 24 + len(r)*4
+		size = addByteSize(size, 24+int64(len(r))*4)
 	}
 	for _, r := range p.refs {
 		c.step(1)
-		size += 24 + len(r)*8
+		size = addByteSize(size, 24+int64(len(r))*8)
 	}
-	size += len(p.altTables) * 256 * 4
-	return size
+	size = addByteSize(size, int64(len(p.altTables))*256*4)
+	return limits.ClampInt(size, 0, math.MaxInt)
 }
 
-func (c *compiler) plainASCII(s wtf8.String) bool {
+func (c *compiler) plainASCII(s wtf8.String) (ok, hasKS bool) {
 	for i := range len(s) {
 		c.step(1)
-		if s[i] >= 0x80 || isSyntaxChar(rune(s[i])) {
-			return false
+		b := s[i]
+		if b >= 0x80 || isSyntaxChar(rune(b)) {
+			return false, false
+		}
+		if b == 'k' || b == 'K' || b == 's' || b == 'S' {
+			hasKS = true
 		}
 	}
-	return true
+	return true, hasKS
 }
 
 // step counts n steps of the compiler, and checks the poller periodically.
@@ -687,7 +711,7 @@ func (c *compiler) emit(i inst) int {
 		c.dispatchOverflow = true
 		return c.dispatchStartPC
 	}
-	c.prog.insts = append(c.prog.insts, i)
+	c.prog.insts = appendCharged(c.poller, c.prog.insts, i)
 	return len(c.prog.insts) - 1
 }
 
@@ -782,11 +806,18 @@ func (c *compiler) compileNode(n *node, back bool) {
 		c.emit(c.charInst(n, n.r, back))
 	case opLit:
 		if n.flags&FlagIgnoreCase != 0 {
-			idx := len(c.prog.runs)
-			c.prog.runs = append(c.prog.runs, n.set)
+			idx, ok := c.foldRuns[n]
+			if !ok {
+				idx = int32(len(c.prog.runs))
+				c.prog.runs = appendCharged(c.poller, c.prog.runs, []rune(n.set))
+				if c.foldRuns == nil {
+					c.foldRuns = map[*node]int32{}
+				}
+				c.foldRuns[n] = idx
+			}
 			c.emit(inst{
 				op:   iFoldRun,
-				n:    int32(idx),
+				n:    idx,
 				back: back,
 			})
 			return
@@ -838,7 +869,7 @@ func (c *compiler) compileNode(n *node, back bool) {
 		c.prog.insts[start].x = int32(c.pc())
 	case opBackref:
 		idx := len(c.prog.refs)
-		c.prog.refs = append(c.prog.refs, n.refs)
+		c.prog.refs = appendCharged(c.poller, c.prog.refs, n.refs)
 		c.emit(inst{op: iBackref, n: int32(idx), fold: n.flags&FlagIgnoreCase != 0, back: back})
 	}
 }
@@ -922,7 +953,7 @@ func (c *compiler) compileAltLinear(subs []*node, back bool) {
 		split := c.emit(inst{op: iSplit})
 		c.prog.insts[split].x = int32(c.pc())
 		c.node(s, back)
-		jumps = append(jumps, c.emit(inst{op: iJmp}))
+		jumps = appendCharged(c.poller, jumps, c.emit(inst{op: iJmp}))
 		c.prog.insts[split].y = int32(c.pc())
 	}
 	if c.dispatchOverflow {
@@ -1019,55 +1050,151 @@ func firstCharSpec(n *node) (r rune, fold bool, ok bool) {
 	}
 }
 
-func (c *compiler) stripFirstChar(n *node) *node {
+type prefixChar struct {
+	r    rune
+	fold bool
+}
+
+// visitLeadingChars calls fn for each leading literal character of n in order.
+// It stops early and returns false when fn returns false or a non-literal node is reached.
+func (c *compiler) visitLeadingChars(n *node, fn func(r rune, fold bool) bool) bool {
 	c.step(1)
-	for {
-		c.step(1)
-		switch n.op {
-		case opGroup:
-			n = n.subs[0]
-		case opChar:
-			return &emptyNode
-		case opLit:
-			if len(n.set) == 2 {
-				return &node{
-					op:    opChar,
-					flags: n.flags,
-					r:     n.set[1],
-				}
+	switch n.op {
+	case opGroup:
+		return c.visitLeadingChars(n.subs[0], fn)
+	case opChar:
+		return fn(n.r, n.flags&FlagIgnoreCase != 0)
+	case opLit:
+		fold := n.flags&FlagIgnoreCase != 0
+		for _, r := range n.set {
+			c.step(1)
+			if !fn(r, fold) {
+				return false
 			}
+		}
+		return true
+	case opSeq:
+		for _, s := range n.subs {
+			if !c.visitLeadingChars(s, fn) {
+				return false
+			}
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+func (c *compiler) stripLeadingChars(n *node, count int) (*node, int) {
+	if count == 0 {
+		return n, 0
+	}
+	c.step(1)
+	switch n.op {
+	case opGroup:
+		return c.stripLeadingChars(n.subs[0], count)
+	case opChar:
+		return &emptyNode, count - 1
+	case opLit:
+		if count >= len(n.set) {
+			return &emptyNode, count - len(n.set)
+		}
+		rem := n.set[count:]
+		if len(rem) == 1 {
 			return &node{
-				op:    opLit,
+				op:    opChar,
 				flags: n.flags,
-				set:   n.set[1:],
-			}
-		case opSeq:
-			if len(n.subs) == 1 {
-				n = n.subs[0]
+				r:     rem[0],
+			}, 0
+		}
+		return &node{
+			op:    opLit,
+			flags: n.flags,
+			set:   rem,
+		}, 0
+	case opSeq:
+		for i, sub := range n.subs {
+			c.step(1)
+			tail, left := c.stripLeadingChars(sub, count)
+			count = left
+			if count > 0 {
 				continue
 			}
-			subTail := c.stripFirstChar(n.subs[0])
-			if subTail == &emptyNode {
-				if len(n.subs) == 2 {
-					return n.subs[1]
-				}
-				return &node{
-					op:    opSeq,
-					flags: n.flags,
-					subs:  n.subs[1:],
+			if tail == &emptyNode {
+				rest := n.subs[i+1:]
+				switch len(rest) {
+				case 0:
+					return &emptyNode, 0
+				case 1:
+					return rest[0], 0
+				default:
+					return &node{
+						op:    opSeq,
+						flags: n.flags,
+						subs:  rest,
+					}, 0
 				}
 			}
-			rest := poll.MakeSliceCap[*node](c.poller, 0, len(n.subs))
-			rest = append(rest, subTail)
-			rest = append(rest, n.subs[1:]...)
+			if i == len(n.subs)-1 {
+				return tail, 0
+			}
+			rest := poll.MakeSliceCap[*node](c.poller, 0, len(n.subs)-i)
+			rest = append(rest, tail)
+			rest = append(rest, n.subs[i+1:]...)
 			return &node{
 				op:    opSeq,
 				flags: n.flags,
 				subs:  rest,
-			}
-		default:
-			return &emptyNode
+			}, 0
 		}
+		return &emptyNode, count
+	default:
+		return &emptyNode, count
+	}
+}
+
+func (c *compiler) emitPrefix(prefix []prefixChar, keys []altCharKey) {
+	if len(prefix) == 1 {
+		c.emit(c.charInstFold(prefix[0].r, prefix[0].fold, false))
+		return
+	}
+	var run []rune
+	for i := 0; i < len(prefix); {
+		c.step(1)
+		if c.dispatchOverflow {
+			return
+		}
+		run = run[:0]
+		if !keys[i].fold {
+			for i < len(prefix) && !keys[i].fold {
+				c.step(1)
+				if len(run) == sourcePage {
+					c.literalRun(run)
+					run = run[:0]
+				}
+				run = appendCharged(c.poller, run, prefix[i].r)
+				i++
+			}
+			c.literalRun(run)
+			continue
+		}
+		for i < len(prefix) && (keys[i].fold || len(foldEquivalents(c.ver, prefix[i].r, c.unicode)) <= 1) {
+			c.step(1)
+			run = appendCharged(c.poller, run, prefix[i].r)
+			i++
+		}
+		if len(run) == 1 {
+			c.emit(c.charInstFold(run[0], true, false))
+			continue
+		}
+		runCopy := poll.MakeSlice[rune](c.poller, len(run))
+		poll.Copy(c.poller, runCopy, run)
+		idx := len(c.prog.runs)
+		c.prog.runs = appendCharged(c.poller, c.prog.runs, runCopy)
+		c.emit(inst{
+			op: iFoldRun,
+			n:  int32(idx),
+		})
 	}
 }
 
@@ -1084,12 +1211,65 @@ func (c *compiler) compileAltCommonPrefix(subs []*node, depth int) bool {
 			return false
 		}
 	}
+	prefix := []prefixChar{{r: r0, fold: fold0}}
+	keys := []altCharKey{key0}
+	limit := sourcePage
+	for _, s := range subs {
+		c.step(1)
+		if s.op == opChar {
+			limit = 1
+			break
+		}
+	}
+	if limit > 1 {
+		idx := 0
+		c.visitLeadingChars(subs[0], func(r rune, fold bool) bool {
+			if idx == 0 {
+				idx++
+				return true
+			}
+			if idx >= limit {
+				return false
+			}
+			prefix = appendCharged(c.poller, prefix, prefixChar{
+				r:    r,
+				fold: fold,
+			})
+			keys = appendCharged(c.poller, keys, c.charKey(r, fold))
+			idx++
+			return true
+		})
+		common := len(prefix)
+		for _, s := range subs[1:] {
+			if common <= 1 {
+				break
+			}
+			matched := 0
+			c.visitLeadingChars(s, func(r rune, fold bool) bool {
+				if matched >= common {
+					return false
+				}
+				if matched > 0 && c.charKey(r, fold) != keys[matched] {
+					return false
+				}
+				matched++
+				return true
+			})
+			common = matched
+		}
+		prefix = prefix[:common]
+		keys = keys[:common]
+	}
 	tails := poll.MakeSlice[*node](c.poller, len(subs))
 	for i, s := range subs {
 		c.step(1)
-		tails[i] = c.stripFirstChar(s)
+		tail, rem := c.stripLeadingChars(s, len(prefix))
+		if rem != 0 {
+			tail = &emptyNode
+		}
+		tails[i] = tail
 	}
-	c.emit(c.charInstFold(r0, fold0, false))
+	c.emitPrefix(prefix, keys)
 	c.compileAlt(tails, false, depth+1, true)
 	return true
 }
@@ -1137,32 +1317,42 @@ func (c *compiler) markBranchLeads(n *node, leads *[256]bool) bool {
 func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	var buckets [256][]int
 	maxRefs := len(subs) * 4
+	activeSubs := 0
 	totalRefs := 0
 	for i, s := range subs {
 		c.step(1)
 		// Fast path for a single literal lead rune (no 256-byte scan).
 		if r, fold, ok := firstCharSpec(s); ok && (!fold || len(foldEquivalents(c.ver, r, c.unicode)) <= 1) && (c.unicode || r < 0xD800 || r > 0xDFFF) {
+			activeSubs++
 			totalRefs++
 			if totalRefs > maxRefs {
 				return false
 			}
 			b := lead(r)
-			buckets[b] = append(buckets[b], i)
+			buckets[b] = appendCharged(c.poller, buckets[b], i)
 			continue
 		}
 		var leads [256]bool
 		if !c.markBranchLeads(s, &leads) {
 			return false
 		}
+		added := 0
 		for b := range 256 {
 			if leads[b] {
+				added++
 				totalRefs++
 				if totalRefs > maxRefs {
 					return false
 				}
-				buckets[b] = append(buckets[b], i)
+				buckets[b] = appendCharged(c.poller, buckets[b], i)
 			}
 		}
+		if added > 0 {
+			activeSubs++
+		}
+	}
+	if activeSubs == 0 || totalRefs > activeSubs*4 {
+		return false
 	}
 	type altBucket struct {
 		hash  uint64
@@ -1171,7 +1361,7 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	}
 	var unique []altBucket
 	uniqueRefs := 0
-	maxUniqueRefs := len(subs) * 2
+	maxUniqueRefs := activeSubs * 2
 	for b := range 256 {
 		idxs := buckets[b]
 		if len(idxs) == 0 {
@@ -1209,8 +1399,8 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 		return false
 	}
 	dupEst := 0
-	if uniqueRefs > len(subs) {
-		extraCtrl := max(0, (2*uniqueRefs-len(unique))-(2*len(subs)-2))
+	if uniqueRefs > activeSubs {
+		extraCtrl := max(0, (2*uniqueRefs-len(unique))-(2*activeSubs-2))
 		dupEst = extraCtrl
 		if dupEst > c.altDupBudget {
 			return false
@@ -1260,6 +1450,7 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 		c.prog.nregs = savedNregs
 		c.inNoASCII = savedInNoASCII
 		c.altDupBudget = savedDupBudget
+		c.foldRuns = nil
 		c.dispatching = false
 		c.dispatchOverflow = false
 		c.linearAlts = true
@@ -1274,7 +1465,7 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 	for b := range 256 {
 		tbl[b] = -1
 	}
-	c.prog.altTables = append(c.prog.altTables, tbl)
+	c.prog.altTables = appendCharged(c.poller, c.prog.altTables, tbl)
 	c.emit(inst{
 		op: iAlt,
 		n:  int32(tableIdx),
@@ -1291,11 +1482,11 @@ func (c *compiler) compileAltDispatch(subs []*node, depth int) bool {
 		bucketSubs = bucketSubs[:0]
 		for _, idx := range u.idxs {
 			c.step(1)
-			bucketSubs = append(bucketSubs, subs[idx])
+			bucketSubs = appendCharged(c.poller, bucketSubs, subs[idx])
 		}
 		c.compileAlt(bucketSubs, false, depth+1, false)
 		if ui < len(unique)-1 {
-			jumps = append(jumps, c.emit(inst{op: iJmp}))
+			jumps = appendCharged(c.poller, jumps, c.emit(inst{op: iJmp}))
 		}
 		if c.dispatchOverflow {
 			if !outermost {
@@ -1473,7 +1664,7 @@ func (c *compiler) seq(subs []*node) {
 				run = run[:0]
 			}
 			if c.literal(n.flags, r) {
-				run = append(run, r)
+				run = appendCharged(c.poller, run, r)
 				continue
 			}
 			c.literalRun(run)
@@ -1497,8 +1688,9 @@ func (c *compiler) literalRun(run []rune) {
 			c.emit(inst{op: iChar, n: int32(first)})
 		default:
 			idx := len(c.prog.strs)
+			poll.BeforeAllocBytes(c.poller, int64(len(b)))
 			//ekuma:bounded-wtf8 surrogate-pair-merged literal run via wtf8.AppendRune
-			c.prog.strs = append(c.prog.strs, wtf8.String(b))
+			c.prog.strs = appendCharged(c.poller, c.prog.strs, wtf8.String(b))
 			c.emit(inst{op: iStr, n: int32(idx)})
 		}
 		b = b[:0]
@@ -1811,12 +2003,13 @@ func (c *compiler) analyze(root *node) {
 // scratch space independently of the size of the expression.
 const maxSearchLiteral = 1 << 20
 
-// analyzeFoldPrefix extracts a leading ASCII case-insensitive literal for ASCII subjects when
-// ignoreCase prevented exact literal prefix extraction.
+// analyzeFoldPrefix extracts a leading ASCII case-insensitive literal when ignoreCase
+// prevented exact literal prefix extraction.
 func (c *compiler) analyzeFoldPrefix(root *node) {
 	nodes := c.appendSeq(nil, root)
 	var b []byte
 	allConsumed := len(nodes) > 0
+	hasKS := false
 	for _, n := range nodes {
 		c.step(1)
 		rs, ok := chars(n)
@@ -1837,9 +2030,12 @@ func (c *compiler) analyzeFoldPrefix(root *node) {
 					allConsumed = false
 					goto done
 				}
-				b = append(b, byte(r|0x20))
+				if r == 'k' || r == 'K' || r == 's' || r == 'S' {
+					hasKS = true
+				}
+				b = appendCharged(c.poller, b, byte(r|0x20))
 			} else {
-				b = append(b, byte(r))
+				b = appendCharged(c.poller, b, byte(r))
 			}
 		}
 	}
@@ -1847,9 +2043,11 @@ done:
 	if len(b) <= len(c.prog.prefix) {
 		return
 	}
+	poll.BeforeAllocBytes(c.poller, int64(len(b)))
 	//ekuma:bounded-wtf8 ASCII case-folded literal bytes
 	c.prog.foldPrefix = wtf8.String(b)
 	c.prog.foldPrefixKey = c.rareByte(c.prog.foldPrefix)
+	c.prog.foldNonASCII = !c.unicode || !hasKS
 	if allConsumed && c.prog.ncaps == 2 {
 		c.prog.foldWhole = true
 	}
@@ -1943,7 +2141,7 @@ func (c *compiler) appendSeq(nodes []*node, n *node) []*node {
 	case opCapture, opGroup:
 		return c.appendSeq(nodes, n.subs[0])
 	}
-	return append(nodes, n)
+	return appendCharged(c.poller, nodes, n)
 }
 
 // widthLimit bounds the widths that width computes. A lower bound beyond it is clamped to it,

@@ -459,6 +459,8 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			const S_SLICE_BIG = "a".repeat(%d);
 			const S_JSON_ESCAPED_BIG = '"\\n' + "a".repeat(%d) + '"';
 			const S_REGEXP_GROUP_NAME_BIG = "(?<" + "a".repeat(%d) + ">x)";
+			const S_REGEXP_INVALID_PROP_BIG = "é\\p{" + "a".repeat(%d) + "}";
+			const S_REGEXP_VQ_BIG = "[\\q{" + "a".repeat(%d) + "}]";
 			const JSON_REPLACER_BIG = Array.from({length: %d}, (_, i) => "k" + i);
 		`,
 			pickLarge(3<<20, 512<<10),
@@ -468,6 +470,8 @@ func TestPollBudgetWatchdog(t *testing.T) {
 			pickLarge(20<<20, 6<<20),
 			pickLarge(6<<20, 1<<20),
 			pickLarge(6<<20, 1<<20),
+			pickLarge(4<<20, 512<<10),
+			pickLarge(2<<20, 256<<10),
 			pickLarge(250000, 70000),
 		))
 		runJS(t, "normalize_NFC_multi_mib", "S_DECOMPOSED_BIG.normalize('NFC').length", 10, defaultMaxGap, false)
@@ -480,6 +484,8 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		runJS(t, "RegExp_toString_multi_mib", "RegExp.prototype.toString.call({source: S_ASCII, flags: S_ASCII}).length", 10, defaultMaxGap, false)
 		runJS(t, "JSON_parse_escaped_multi_mib", "JSON.parse(S_JSON_ESCAPED_BIG).length", 10, defaultMaxGap, false)
 		runJS(t, "RegExp_group_name_multi_mib", "new RegExp(S_REGEXP_GROUP_NAME_BIG).source.length", 10, defaultMaxGap, false)
+		runJS(t, "RegExp_invalid_property_name_non_ascii", `(() => { try { new RegExp(S_REGEXP_INVALID_PROP_BIG, "u"); } catch {} return 0; })()`, 10, tightMaxGap, false)
+		runJS(t, "RegExp_v_q_disjunction_multi_mib", `new RegExp(S_REGEXP_VQ_BIG, "v").test("a")`, 10, defaultMaxGap, false)
 		runJS(t, "JSON_stringify_large_replacer", "JSON.stringify({a: 1}, JSON_REPLACER_BIG).length", 10, defaultMaxGap, false)
 	})
 
@@ -1802,6 +1808,11 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 		{
 			name:  "RegExpSyntaxErrorSubChunk",
 			setup: `const pat = "a".repeat(3500) + "(";`,
+			run:   strings.Repeat("try { new RegExp(pat); } catch {}\n", 30),
+		},
+		{
+			name:  "RegExpSyntaxErrorNodesSubChunk",
+			setup: `const pat = "(a)".repeat(500) + "(";`,
 			run:   strings.Repeat("try { new RegExp(pat); } catch {}\n", 30),
 		},
 		{

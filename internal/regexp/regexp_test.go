@@ -6,6 +6,7 @@ package regexp_test
 import (
 	"errors"
 	"fmt"
+	"math"
 	"runtime"
 	"slices"
 	"strings"
@@ -2367,6 +2368,250 @@ func TestPollMatcherResidualAccounting(t *testing.T) {
 		}
 		if asciiPolls != nonASCIIPolls {
 			t.Errorf("repeated negative-lookahead unwinds polls: ASCII = %d, non-ASCII = %d", asciiPolls, nonASCIIPolls)
+		}
+	})
+}
+
+func TestAltDispatchEmptyLeadBudget(t *testing.T) {
+	// Empty alternatives ([], \P{Any}) must not inflate activeSubs or bypass altDupBudget.
+	cases := []struct {
+		name    string
+		pattern wtf8.String
+		flags   wtf8.String
+		input   wtf8.String
+		want    []int
+	}{
+		{
+			name: "empty_class_with_overlapping_literal",
+			pattern: wtf8.String(
+				strings.Repeat("[]|", 256) +
+					"a1|b1|c1|d1|e1|f1|g1|h1|" +
+					"[a-z]" + strings.Repeat("x", 2048),
+			),
+			input: wtf8.String("z" + strings.Repeat("x", 2048)),
+			want:  []int{0, 2049},
+		},
+		{
+			name: "empty_class_with_overlapping_foldrun",
+			pattern: wtf8.String(
+				strings.Repeat("[]|", 256) +
+					"a1|b1|c1|d1|e1|f1|g1|h1|" +
+					"[a-z]" + strings.Repeat("q", 2048),
+			),
+			flags: "i",
+			input: wtf8.String("Z" + strings.Repeat("Q", 2048)),
+			want:  []int{0, 2049},
+		},
+		{
+			name: "v_empty_property_escape",
+			pattern: wtf8.String(
+				strings.Repeat(`\P{Any}|`, 256) +
+					"a1|b1|c1|d1|e1|f1|g1|h1|" +
+					"[a-z]" + strings.Repeat("y", 2048),
+			),
+			flags: "v",
+			input: wtf8.String("m" + strings.Repeat("y", 2048)),
+			want:  []int{0, 2049},
+		},
+	}
+
+	var m regexp.Matcher
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			re := mustCompile(t, tc.pattern, tc.flags)
+			if n := regexp.InstCountForTest(re); n > limits.MaxRegExpInsts {
+				t.Errorf("inst count = %d, want <= %d", n, limits.MaxRegExpInsts)
+			}
+			if sz := re.ByteSize(); sz <= 0 || sz > 1<<20 {
+				t.Errorf("ByteSize() = %d, want in (0, %d]", sz, 1<<20)
+			}
+			got := mustMatch(t, re, nil, &m, tc.input, 0)
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("Match = %v, want %v", got, tc.want)
+			}
+		})
+	}
+
+	// Verify saturating ByteSize arithmetic never overflows to negative on 32-bit or 64-bit.
+	if got := regexp.AddByteSizeForTest(int64(math.MaxInt)-10, 100); got != int64(math.MaxInt) {
+		t.Errorf("AddByteSizeForTest(MaxInt-10, 100) = %d, want MaxInt", got)
+	}
+	if got := regexp.AddByteSizeForTest(1, int64(math.MaxInt)); got != int64(math.MaxInt) {
+		t.Errorf("AddByteSizeForTest(1, MaxInt) = %d, want MaxInt", got)
+	}
+	if got := regexp.AddByteSizeForTest(128, 256); got != 384 {
+		t.Errorf("AddByteSizeForTest(128, 256) = %d, want 384", got)
+	}
+}
+
+func TestValidateCompileVEmptyEscapeAgreement(t *testing.T) {
+	// Each unit [\P{Any}\q{ab}] or [\p{sc=Hrkt}\q{ab}] charges 4 nodes (opGroup + opAlt + lit + hasSet)
+	// plus 1 opSeq node for the top-level sequence.
+	maxUnits := (limits.MaxRegExpNodes - 1) / 4
+	for _, unit := range []string{`[\P{Any}\q{ab}]`, `[\p{sc=Hrkt}\q{ab}]`} {
+		t.Run(unit, func(t *testing.T) {
+			okPat := wtf8.String(strings.Repeat(unit, maxUnits))
+			if err := regexp.Validate(nil, unicodeversion.Default(), okPat, "v"); err != nil {
+				t.Errorf("Validate(maxUnits=%d): unexpected error %v", maxUnits, err)
+			}
+			if _, err := regexp.Compile(nil, unicodeversion.Default(), okPat, regexp.FlagUnicodeSets); err != nil {
+				t.Errorf("Compile(maxUnits=%d): unexpected error %v", maxUnits, err)
+			}
+
+			overPat := wtf8.String(strings.Repeat(unit, maxUnits+1))
+			valErr := regexp.Validate(nil, unicodeversion.Default(), overPat, "v")
+			_, cmpErr := regexp.Compile(nil, unicodeversion.Default(), overPat, regexp.FlagUnicodeSets)
+			if valErr == nil {
+				t.Errorf("Validate(maxUnits+1=%d): expected error, got nil", maxUnits+1)
+			}
+			if cmpErr == nil {
+				t.Errorf("Compile(maxUnits+1=%d): expected error, got nil", maxUnits+1)
+			}
+		})
+	}
+}
+
+func TestIgnoreCaseLiteralNonASCIILinear(t *testing.T) {
+	const n = 20_000
+	subject := wtf8.String("é" + strings.Repeat("a", n) + "b")
+	missPat := wtf8.String(strings.Repeat("a", n/2) + "c")
+	hitPat := wtf8.String(strings.Repeat("a", n/2) + "b")
+
+	for _, flags := range []wtf8.String{"i", "iu", "iv"} {
+		t.Run("flags_"+string(flags), func(t *testing.T) {
+			reMiss := mustCompile(t, missPat, flags)
+			var m regexp.Matcher
+			var p tickPoller
+			if got := mustMatch(t, reMiss, &p, &m, subject, 0); got != nil {
+				t.Errorf("miss Match = %v, want nil", got)
+			}
+			// Linear matching over 20 KiB polls at most a few times; O(N^2) polls thousands of times.
+			if p.n > 16 {
+				t.Errorf("miss polls = %d, want <= 16 (linear search)", p.n)
+			}
+
+			reHit := mustCompile(t, hitPat, flags)
+			p.n = 0
+			want := []int{1 + n/2, 1 + n + 1}
+			if got := mustMatch(t, reHit, &p, &m, subject, 0); !slices.Equal(got, want) {
+				t.Errorf("hit Match = %v, want %v", got, want)
+			}
+			if p.n > 16 {
+				t.Errorf("hit polls = %d, want <= 16 (linear search)", p.n)
+			}
+		})
+	}
+
+	// Patterns with k/s under /iu and /iv must still match U+212A and U+017F.
+	var m regexp.Matcher
+	for _, flags := range []wtf8.String{"iu", "iv"} {
+		reK := mustCompile(t, "abckdef", flags)
+		if got := mustMatch(t, reK, nil, &m, "éabc\u212Adef", 0); !slices.Equal(got, []int{1, 8}) {
+			t.Errorf("/abckdef/%s on Kelvin = %v, want [1 8]", flags, got)
+		}
+		reS := mustCompile(t, "abcsdef", flags)
+		if got := mustMatch(t, reS, nil, &m, "éabc\u017Fdef", 0); !slices.Equal(got, []int{1, 8}) {
+			t.Errorf("/abcsdef/%s on long s = %v, want [1 8]", flags, got)
+		}
+	}
+}
+
+func TestAltCommonPrefixInstBudget(t *testing.T) {
+	prefix := strings.Repeat("a", 64)
+	cases := []struct {
+		name    string
+		pattern wtf8.String
+		flags   wtf8.String
+		match   wtf8.String
+		nomatch wtf8.String
+		maxInst int
+	}{
+		{
+			name:    "literal_64",
+			pattern: wtf8.String("(?:" + prefix + "x|" + prefix + "y)"),
+			match:   wtf8.String(prefix + "y"),
+			nomatch: wtf8.String(prefix + "z"),
+			maxInst: 16,
+		},
+		{
+			name:    "fold_64",
+			pattern: wtf8.String("(?:" + prefix + "x|" + prefix + "y)"),
+			flags:   "i",
+			match:   wtf8.String(strings.ToUpper(prefix) + "Y"),
+			nomatch: wtf8.String(strings.ToUpper(prefix) + "Z"),
+			maxInst: 16,
+		},
+		{
+			name:    "mixed_modifier",
+			pattern: `(?:(?i:abcd)Ef1|(?i:abcd)Ef2)`,
+			match:   "AbCdEf2",
+			nomatch: "AbCdEF2",
+			maxInst: 16,
+		},
+	}
+
+	var m regexp.Matcher
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			re := mustCompile(t, tc.pattern, tc.flags)
+			if n := regexp.InstCountForTest(re); n > tc.maxInst {
+				t.Errorf("inst count = %d, want <= %d", n, tc.maxInst)
+			}
+			if got := mustMatch(t, re, nil, &m, tc.match, 0); got == nil {
+				t.Errorf("expected match on %q, got nil", tc.match)
+			}
+			if got := mustMatch(t, re, nil, &m, tc.nomatch, 0); got != nil {
+				t.Errorf("expected no match on %q, got %v", tc.nomatch, got)
+			}
+		})
+	}
+
+	// Repeating many common-prefix alternations must stay within MaxRegExpInsts.
+	const reps = 2000
+	unit := "(?:" + prefix + "x|" + prefix + "y)"
+	re := mustCompile(t, wtf8.String(strings.Repeat(unit, reps)), "")
+	if n := regexp.InstCountForTest(re); n > limits.MaxRegExpInsts {
+		t.Errorf("repeated common-prefix inst count = %d, want <= %d", n, limits.MaxRegExpInsts)
+	}
+}
+
+func TestRegExpAllocCharging(t *testing.T) {
+	t.Run("invalid_long_property_name_rejected_early", func(t *testing.T) {
+		pat := wtf8.String("é\\p{" + strings.Repeat("a", 64<<10) + "}")
+		var p allocChargePoller
+		_, err := regexp.Compile(&p, unicodeversion.Default(), pat, regexp.FlagUnicode)
+		if err == nil {
+			t.Errorf("expected syntax error for overlong property name, got nil")
+		}
+	})
+
+	t.Run("v_q_disjunction_charges_alloc", func(t *testing.T) {
+		n := 64 << 10
+		if limits.SmallAddressSpace {
+			n = 32 << 10
+		}
+		pat := wtf8.String(`[\q{` + strings.Repeat("a", n) + `}]`)
+		var p allocChargePoller
+		if _, err := regexp.Compile(&p, unicodeversion.Default(), pat, regexp.FlagUnicodeSets); err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		if p.polls < 1 {
+			t.Errorf("polls = %d, want >= 1", p.polls)
+		}
+	})
+
+	t.Run("prog_insts_growth_charges_alloc", func(t *testing.T) {
+		n := 8192
+		if limits.SmallAddressSpace {
+			n = 4096
+		}
+		pat := wtf8.String(strings.Repeat("(?:a|b)", n))
+		var p allocChargePoller
+		if _, err := regexp.Compile(&p, unicodeversion.Default(), pat, 0); err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		if p.polls < 1 {
+			t.Errorf("polls = %d, want >= 1", p.polls)
 		}
 	})
 }

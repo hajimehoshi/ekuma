@@ -359,10 +359,10 @@ func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bo
 			for i, c := range s {
 				f[i] = canonUnicode(ver, c)
 			}
-			v.addString(f, nil)
+			v.addString(f, poll.Bounded)
 			continue
 		}
-		v.addString(s, nil)
+		v.addString(s, poll.Bounded)
 	}
 	v.set = v.set.normalize(nil)
 	if folded {
