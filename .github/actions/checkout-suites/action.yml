@@ -32,7 +32,7 @@ runs:
       id: suites
       shell: bash
       run: |
-        entries=$(jq -er 'to_entries[] | "\(.key)\t\(.value)"' internal/suitecheckout/revisions.json)
+        entries=$(jq --binary -er 'to_entries[] | "\(.key)\t\(.value)"' internal/suitecheckout/revisions.json)
         while IFS=$'\t' read -r suite revision; do
           if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
             echo "Expected a commit SHA for $suite in internal/suitecheckout/revisions.json"
