@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: 0BSD
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
-// Package opgen generates internal/bytecode/opcodesgen.go from the single-source-of-truth opcode table.
+// Package opgen generates internal/bytecode/zopcodes.go from the single-source-of-truth opcode table.
 package opgen
 
 import (
@@ -32,7 +32,7 @@ type Spec struct {
 	SkipSuperSpreadArg bool
 }
 
-// Generate returns the formatted Go source for internal/bytecode/opcodesgen.go.
+// Generate returns the formatted Go source for internal/bytecode/zopcodes.go.
 func Generate() ([]byte, error) {
 	var fast, slow []Spec
 	var extra *Spec

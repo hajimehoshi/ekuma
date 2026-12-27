@@ -16,11 +16,11 @@ func TestGeneratedOpcodesUpToDate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opgen.Generate: %v", err)
 	}
-	got, err := os.ReadFile("opcodesgen.go")
+	got, err := os.ReadFile("zopcodes.go")
 	if err != nil {
-		t.Fatalf("ReadFile(opcodesgen.go): %v", err)
+		t.Fatalf("ReadFile(zopcodes.go): %v", err)
 	}
 	if !bytes.Equal(got, want) {
-		t.Error("opcodesgen.go is out of date; run `go generate ./internal/bytecode/...`")
+		t.Error("zopcodes.go is out of date; run `go generate ./internal/bytecode/...`")
 	}
 }

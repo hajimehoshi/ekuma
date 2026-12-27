@@ -23,12 +23,12 @@ func main() {
 
 	fastSrc, err := generateExecFast()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "gendispatch: execfastgen.go: %v\n", err)
+		fmt.Fprintf(os.Stderr, "gendispatch: zexecfast.go: %v\n", err)
 		os.Exit(1)
 	}
 	quietSrc, err := generateExecQuiet()
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "gendispatch: quietexecgen.go: %v\n", err)
+		fmt.Fprintf(os.Stderr, "gendispatch: zquietexec.go: %v\n", err)
 		os.Exit(1)
 	}
 
@@ -37,11 +37,11 @@ func main() {
 		data []byte
 	}{
 		{
-			path: "execfastgen.go",
+			path: "zexecfast.go",
 			data: fastSrc,
 		},
 		{
-			path: "quietexecgen.go",
+			path: "zquietexec.go",
 			data: quietSrc,
 		},
 	}

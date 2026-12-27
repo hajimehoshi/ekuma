@@ -18,8 +18,8 @@ func main() {
 		fmt.Fprintf(os.Stderr, "opgen: %v\n", err)
 		os.Exit(1)
 	}
-	if err := os.WriteFile("opcodesgen.go", src, 0644); err != nil {
-		fmt.Fprintf(os.Stderr, "write opcodesgen.go: %v\n", err)
+	if err := os.WriteFile("zopcodes.go", src, 0644); err != nil {
+		fmt.Fprintf(os.Stderr, "write zopcodes.go: %v\n", err)
 		os.Exit(1)
 	}
 }
