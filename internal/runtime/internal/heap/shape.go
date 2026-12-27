@@ -247,8 +247,9 @@ func (t *transitionTable) get(key *Object, flags uint8) *Shape {
 	})
 }
 
-// put adds s under the key that s adds to parent, which the table must not have.
-func (t *transitionTable) put(parent, s *Shape) {
+// transitionTablePutMode adds s under the key that s adds to parent, which the table must not have.
+// Polled callers run full sweptTable sweeps; unpolled callers stay O(1) bounded.
+func transitionTablePutMode[P poll.Mode](t *transitionTable, p P, parent, s *Shape) {
 	if t.rest.entries == nil {
 		only := t.only.Value()
 		if only == nil {
@@ -256,23 +257,40 @@ func (t *transitionTable) put(parent, s *Shape) {
 			return
 		}
 		t.only = weak.Pointer[Shape]{}
-		sweptTablePutWeakBounded(&t.rest, poll.Noop{}, transitionKey{
+		onlyKey := transitionKey{
 			keyID: only.key.propertyKeyID(),
 			flags: only.flags,
-		}, only, transitionsMinSweep)
-		if parent.space != nil {
-			sweptTablePutWeakBounded(&parent.space.transitionShapes, poll.Noop{}, parent.id, parent, transitionShapesMinSweep)
+		}
+		if poll.Enabled[P]() {
+			sweptTablePut(&t.rest, p, onlyKey, only, transitionsMinSweep, true, nil)
+			if parent.space != nil {
+				sweptTablePut(&parent.space.transitionShapes, p, parent.id, parent, transitionShapesMinSweep, true, nil)
+			}
+		} else {
+			sweptTablePutWeakBounded(&t.rest, poll.Noop{}, onlyKey, only, transitionsMinSweep)
+			if parent.space != nil {
+				sweptTablePutWeakBounded(&parent.space.transitionShapes, poll.Noop{}, parent.id, parent, transitionShapesMinSweep)
+			}
 		}
 	}
 	if len(ObjectRawString(s.key)) > largeInternedBytes && len(t.rest.entries) > 0 {
-		if ep, ok := gcCyclesElapsed(t.rest.epoch); ok {
-			sweptTableSweepWeakBounded(&t.rest, ep)
+		if ep, ok := gcCyclesElapsed(t.rest.epoch); ok || (poll.Enabled[P]() && t.rest.partial) {
+			if poll.Enabled[P]() {
+				sweptTableSweep(&t.rest, p, nil)
+			} else {
+				sweptTableSweepWeakBounded(&t.rest, ep)
+			}
 		}
 	}
-	sweptTablePutWeakBounded(&t.rest, poll.Noop{}, transitionKey{
+	key := transitionKey{
 		keyID: s.key.propertyKeyID(),
 		flags: s.flags,
-	}, s, transitionsMinSweep)
+	}
+	if poll.Enabled[P]() {
+		sweptTablePut(&t.rest, p, key, s, transitionsMinSweep, true, nil)
+	} else {
+		sweptTablePutWeakBounded(&t.rest, poll.Noop{}, key, s, transitionsMinSweep)
+	}
 }
 
 // empty reports whether no transition was ever added.
@@ -512,25 +530,6 @@ func shapeWithNewMode[P poll.Mode](s *Shape, p P, key *Object, flags uint8) *Sha
 				value Prop
 			}](p, int(nextCount))
 		}
-		if s.transitions.rest.entries == nil {
-			if s.transitions.only != (weak.Pointer[Shape]{}) {
-				poll.BeforeAllocFor[struct {
-					key   transitionKey
-					value sweptRef[Shape]
-				}](p, 2)
-				if sp != nil {
-					poll.BeforeAllocFor[struct {
-						key   uint64
-						value sweptRef[Shape]
-					}](p, 1)
-				}
-			}
-		} else {
-			poll.BeforeAllocFor[struct {
-				key   transitionKey
-				value sweptRef[Shape]
-			}](p, 1)
-		}
 	}
 	var transSlot uint8
 	if sp != nil {
@@ -591,7 +590,11 @@ func shapeWithNewMode[P poll.Mode](s *Shape, p P, key *Object, flags uint8) *Sha
 			flags: flags,
 		}
 	}
-	s.transitions.put(s, t)
+	if sp != nil && sp.builtins.building {
+		transitionTablePutMode(&s.transitions, poll.Noop{}, s, t)
+	} else {
+		transitionTablePutMode(&s.transitions, p, s, t)
+	}
 	d := 1
 	//ekuma:bounded-loop iterates s.small (<= smallShapeSize) and walks <= maxInstanceSlots ancestors
 	for p := s; p != nil && d <= maxInstanceSlots; p = p.parent {

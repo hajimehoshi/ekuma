@@ -721,3 +721,46 @@ func TestLongKeyTransitionsNoShadingDeadSymbols(t *testing.T) {
 	runtime.KeepAlive(probeSym)
 	runtime.KeepAlive(probeChild)
 }
+
+func TestPolledTransitionTableSweepsInline(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	root := heap.RealmObjectShape(r)
+
+	// Keep one anchor transition alive so root's transition table stays in rest.
+	anchorKey := r.Intern("anchor")
+	anchorObj := heap.NewObject(root)
+	heap.SpaceAdd(r.Space, anchorObj, anchorKey, heap.Number(1), heap.FlagsData)
+
+	// Create many dead transitions through polled SpaceAdd with GC cycles in between,
+	// without ever calling SpaceSweepStale.
+	const rounds = 6
+	const perRound = 500
+	var firstDead weak.Pointer[heap.Shape]
+	for round := range rounds {
+		for i := range perRound {
+			k := r.Intern(wtf8.String(fmt.Sprintf("dyn_%d_%d", round, i)))
+			o := heap.NewObject(root)
+			heap.SpaceAdd(r.Space, o, k, heap.Number(float64(i)), heap.FlagsData)
+			if round == 0 && i == 0 {
+				firstDead = weak.Make(heap.ObjectShape(o))
+			}
+		}
+		for range 4 {
+			runtime.GC()
+		}
+	}
+
+	// One more polled SpaceAdd after GC should sweep dead entries inline.
+	finalObj := heap.NewObject(root)
+	heap.SpaceAdd(r.Space, finalObj, r.Intern("final_key"), heap.Number(0), heap.FlagsData)
+
+	if firstDead.Value() != nil {
+		t.Errorf("first dead transition shape was not collected")
+	}
+	if got := root.TransitionCount(); got > 2*perRound {
+		t.Errorf("root.TransitionCount() = %d after %d polled SpaceAdd transitions, want <= %d (inline full sweep should reclaim dead transitions)", got, rounds*perRound, 2*perRound)
+	}
+
+	runtime.KeepAlive(anchorObj)
+	runtime.KeepAlive(finalObj)
+}

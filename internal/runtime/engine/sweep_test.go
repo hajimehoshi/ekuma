@@ -82,6 +82,47 @@ func TestDynamicKeysCollected(t *testing.T) {
 	}
 }
 
+func TestSingleEvaluateDynamicKeysBoundedTransitions(t *testing.T) {
+	cx := newTestContext(t)
+	var midCount int
+	gcFn := cx.NewFunction("gc", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		for range 3 {
+			runtime.GC()
+		}
+		return heap.Undefined
+	})
+	sampleFn := cx.NewFunction("sample", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		midCount = engine.ObjectTransitionCount(cx)
+		return heap.Undefined
+	})
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("gc"), gcFn, heap.FlagsData)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("sample"), sampleFn, heap.FlagsData)
+
+	// All rounds run inside a single ScriptEvaluation, before exitReclaim / SpaceSweepStale runs.
+	const rounds = 6
+	const perRound = 1000
+	if _, err := runScript(cx, "single-eval", `
+		for (let r = 0; r < 6; r++) {
+			for (let i = 0; i < 1000; i++) {
+				o = {};
+				o["single_" + r + "_" + i] = i;
+			}
+			gc();
+		}
+		// One more dynamic property addition after GC triggers inline full sweep.
+		o = {};
+		o["single_final"] = 0;
+		sample();
+	`); err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+
+	if midCount > 2*perRound {
+		t.Errorf("ObjectTransitionCount during single Evaluate = %d after %d dynamic keys, want <= %d",
+			midCount, rounds*perRound, 2*perRound)
+	}
+}
+
 func TestSlidingWindowSparsifiesElems(t *testing.T) {
 	for _, tc := range []struct {
 		name string

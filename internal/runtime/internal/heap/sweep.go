@@ -78,7 +78,7 @@ func sweptTablePut[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P, k
 		if len(t.entries) >= max(t.sweepAt, minSweep) {
 			if !storeWeak {
 				sweptTableSweep(t, p, keep)
-			} else if _, ok := gcCyclesElapsed(t.epoch); ok {
+			} else if _, ok := gcCyclesElapsed(t.epoch); ok || t.partial {
 				sweptTableSweep(t, p, keep)
 			} else {
 				t.sweepAt = max(minSweep, len(t.entries)+len(t.entries)/2)
@@ -87,7 +87,7 @@ func sweptTablePut[K comparable, V any, P poll.Mode](t *sweptTable[K, V], p P, k
 			t.inserts++
 			if t.inserts >= sweptMinInserts {
 				t.inserts = 0
-				if _, ok := gcCyclesElapsed(t.epoch); ok {
+				if _, ok := gcCyclesElapsed(t.epoch); ok || t.partial {
 					sweptTableSweep(t, p, keep)
 				}
 			}
@@ -192,7 +192,7 @@ func sweptTableSweepWeakBounded[K comparable, V any](t *sweptTable[K, V], ep uin
 	}
 	t.peak = max(t.peak, len(t.entries))
 	var scanned int
-	//ekuma:bounded-chunk scans at most sweptTableBoundedSweepMax (poll.Interval) entries per unpolled step
+	//ekuma:bounded-chunk scans at most sweptTableBoundedSweepMax (256) entries per unpolled step
 	for k, r := range t.entries {
 		if r.strong != nil {
 			t.entries[k] = sweptRef[V]{weak: weak.Make(r.strong)}
