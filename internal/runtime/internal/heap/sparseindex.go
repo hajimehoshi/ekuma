@@ -310,6 +310,8 @@ func (t *sparseIndexTree[K]) collect(p *Poller) []K {
 const sparseIndexCacheSlots = 8
 
 type sparseIndexEntry struct {
+	check sparseIndexCheckState
+
 	// shape, shapeID, and count identify the shape whose array index keys tree holds in
 	// ascending order. A private shape only grows in place, so its count tells whether the keys
 	// changed. shape is held weakly so the cache does not keep a dropped realm's shape alive,
@@ -588,6 +590,7 @@ func largeStringIndex(s wtf8.String) (int64, bool) {
 }
 
 type largeIndexEntry struct {
+	check   sparseIndexCheckState
 	shape   weak.Pointer[Shape]
 	shapeID uint64
 	count   int32

@@ -29,6 +29,8 @@ func (r *RealmPart) checkRegExpShape(*Object) {}
 
 func (s *Shape) checkEnumerable() {}
 
+type sparseIndexCheckState struct{}
+
 func (e *sparseIndexEntry) checkSparseIndices(*Shape) {}
 
 func (e *largeIndexEntry) checkLargeIndices(*Shape) {}

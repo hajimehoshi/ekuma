@@ -9,6 +9,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // ValidateExec enables the interpreter's frame and bytecode checks. The registers must belong
@@ -116,7 +117,7 @@ func ObjectCheckArrayInvariants(o *Object) {
 			}
 		}
 	}
-	for _, k := range o.shape.Keys() {
+	for _, k := range keysMode(o.shape, poll.Noop{}) {
 		if k.kind != KindString {
 			continue
 		}

@@ -8,6 +8,8 @@ package heap
 import (
 	"fmt"
 	"slices"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // peekKind is the kind of the outcome of a lookup that runs no JavaScript.
@@ -326,17 +328,40 @@ func (s *Shape) checkEnumerable() {
 	}
 }
 
-// maxCheckedSparseIndices is the number of properties up to which checkSparseIndices lists them
-// again, which bounds its cost.
-const maxCheckedSparseIndices = 4096
+const (
+	// maxCheckedSparseIndices is the number of properties up to which checkSparseIndices and
+	// checkLargeIndices validate the cached B-tree against the shape's keys.
+	maxCheckedSparseIndices = 4096
 
-// checkSparseIndices checks the array indices that c remembers of the shape s.
+	// sparseIndexCheckBudget is the number of shape properties worth of validation work paid
+	// per cache hit. Shapes up to this size are checked on every hit; larger shapes are checked
+	// proportionally less often so repeated lookups stay linear in the number of operations.
+	sparseIndexCheckBudget = 64
+)
+
+type sparseIndexCheckState struct {
+	hits int32
+}
+
+func (c *sparseIndexCheckState) shouldCheck(count int32) bool {
+	if count > maxCheckedSparseIndices {
+		return false
+	}
+	c.hits++
+	if int64(c.hits)*sparseIndexCheckBudget < int64(count) {
+		return false
+	}
+	c.hits = 0
+	return true
+}
+
+// checkSparseIndices checks the array indices that e remembers of the shape s.
 func (e *sparseIndexEntry) checkSparseIndices(s *Shape) {
-	if s.count > maxCheckedSparseIndices {
+	if !e.check.shouldCheck(s.count) {
 		return
 	}
 	var want []uint32
-	for _, k := range s.Keys() {
+	for _, k := range keysMode(s, poll.Noop{}) {
 		if k.kind == KindString {
 			if i, ok := StringIndex(ObjectRawString(k)); ok {
 				want = append(want, i)
@@ -353,11 +378,11 @@ func (e *sparseIndexEntry) checkSparseIndices(s *Shape) {
 
 // checkLargeIndices checks the large indices that e remembers of the shape s.
 func (e *largeIndexEntry) checkLargeIndices(s *Shape) {
-	if s.count > maxCheckedSparseIndices {
+	if !e.check.shouldCheck(s.count) {
 		return
 	}
 	var want []int64
-	for _, k := range s.Keys() {
+	for _, k := range keysMode(s, poll.Noop{}) {
 		if k.kind == KindString {
 			if i, ok := largeStringIndex(ObjectRawString(k)); ok {
 				want = append(want, i)
