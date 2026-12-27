@@ -3,7 +3,8 @@
 
 /*---
 description: "v-flag character classes combining empty escapes with \\q{...} round-trip consistently through eval near MaxRegExpNodes"
-flags: [onlyStrict]
+flags: [onlyStrict, noRepeat]
+noRepeatReason: "each evaluation builds RegExp patterns at the MaxRegExpNodes boundary"
 ---*/
 
 // Basic matching and round-trip for empty /v escapes combined with \q{...}.
@@ -16,29 +17,27 @@ for (const pat of ["[\\P{Any}\\q{ab}]", "[\\p{sc=Hrkt}\\q{ab|cd}]"]) {
   assert.sameValue(rt.test("z"), false, pat + " roundtrip");
 }
 
-// Check the MaxRegExpNodes boundary (500_000 on native -> 124_999 units;
-// 250_000 on wasm -> 62_499 units) for both \P{Any} and \p{sc=Hrkt}.
-const unit = "[\\P{Any}\\q{ab}]";
-let maxUnits = 124999;
+// Check the MaxRegExpNodes boundary (500_000 on native -> 249_995 (?:) pads;
+// 250_000 on wasm -> 124_995 (?:) pads) for both \P{Any} and \p{sc=Hrkt}.
+// Each (?:) charges 2 nodes and 0 insts, "a" charges 1 node, the top-level
+// sequence charges 1 node, and each empty-escape class charges 4 nodes
+// (2*padCount + 10 total).
+const units = "[\\P{Any}\\q{ab}][\\p{sc=Hrkt}\\q{ab}]";
+let pad = "(?:)".repeat(249995) + "a";
 let maxRe;
 try {
-  maxRe = new RegExp(unit.repeat(maxUnits), "v");
+  maxRe = new RegExp(pad + units, "v");
 } catch (e) {
   assert.sameValue(e instanceof SyntaxError, true);
-  maxUnits = 62499;
-  maxRe = new RegExp(unit.repeat(maxUnits), "v");
+  pad = "(?:)".repeat(124995) + "a";
+  maxRe = new RegExp(pad + units, "v");
 }
 
 const maxRt = eval("/" + maxRe.source + "/" + maxRe.flags);
 assert.sameValue(maxRt.source, maxRe.source);
 assert.throws(SyntaxError, function () {
-  eval("/" + unit.repeat(maxUnits + 1) + "/v");
+  new RegExp(pad + units + "b", "v");
 });
-
-const hrktUnit = "[\\p{sc=Hrkt}\\q{ab}]";
-const hrktRe = new RegExp(hrktUnit.repeat(maxUnits), "v");
-const hrktRt = eval("/" + hrktRe.source + "/" + hrktRe.flags);
-assert.sameValue(hrktRt.source, hrktRe.source);
 assert.throws(SyntaxError, function () {
-  eval("/" + hrktUnit.repeat(maxUnits + 1) + "/v");
+  eval("if (false) /" + pad + units + "b/v");
 });
