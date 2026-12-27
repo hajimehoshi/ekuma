@@ -179,20 +179,9 @@ func joinElements(cx *engine.ExecutionContext, o *value.Object, n int64, sep wtf
 	if method == nil && !jb.Overflow() {
 		checkOverflowAt = 1 << 20
 	}
-	for i := int64(0); i < n; {
-		if i > 0 {
-			cx.Poll()
-		}
-		i, checkOverflowAt = joinRun(cx, &jb, o, i, min(n, i+poll.Interval), n, sep, method, checkOverflowAt)
-	}
-	return jb.Finish(cx)
-}
-
-// joinRun writes the elements of o from i up to end, or further when holes follow, to jb as
-// joinElements joins the first n elements, and returns the index after the last one it wrote
-// along with the updated overflow-check threshold.
-func joinRun(cx *engine.ExecutionContext, jb *JoinBuilder, o *value.Object, i, end, n int64, sep wtf8.String, method *value.Object, checkOverflowAt int) (int64, int) {
-	for ; i < end; i++ {
+	var pacer poll.Pacer
+	for i := int64(0); i < n; i++ {
+		pacer.Step(cx)
 		if i > 0 {
 			jb.WriteSeparator(cx)
 		}
@@ -220,7 +209,8 @@ func joinRun(cx *engine.ExecutionContext, jb *JoinBuilder, o *value.Object, i, e
 			}
 		}
 	}
-	return i, checkOverflowAt
+	pacer.Flush(cx)
+	return jb.Finish(cx)
 }
 
 // flatCollector collects the flattened output elements of Array.prototype.flat and flatMap.

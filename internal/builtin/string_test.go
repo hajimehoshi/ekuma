@@ -5,6 +5,7 @@ package builtin_test
 
 import (
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -677,5 +678,60 @@ func TestCompareNFC(t *testing.T) {
 		if got := builtin.CompareNFC(nil, a, b); got != want {
 			t.Errorf("pair %d: got %d, want %d", i, got, want)
 		}
+	}
+}
+
+func TestUint8ArraySharedBufferToBase64ToHexOverflowBeforeCopy(t *testing.T) {
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates SharedArrayBuffer > MaxStringLength/2 (skipped in short or small address space mode)")
+	}
+	t.Cleanup(runtime.GC)
+
+	// Base64 expands by 4/3 (overflows at > 3/4 MaxStringLength) and hex expands by 2x
+	// (overflows at > 1/2 MaxStringLength). Use 3/4 MaxStringLength + 3 so both overflow.
+	bufLen := (limits.MaxStringLength/4)*3 + 3
+
+	var polls int
+	cx, _ := engine.NewExecutionContext(poll.Func(func() {
+		polls++
+	}))
+	builtin.Install(cx)
+	setup, err := cx.ParseScript(nil, "setup.js", wtf8.String("const ta = new Uint8Array(new SharedArrayBuffer("+strconv.Itoa(bufLen)+"));"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := setup.ScriptEvaluation(); err != nil {
+		t.Fatalf("setup failed: %v", err)
+	}
+
+	for _, method := range []string{"toBase64", "toHex"} {
+		t.Run(method, func(t *testing.T) {
+			script, err := cx.ParseScript(nil, method+".js", wtf8.String(`
+				(() => {
+					try {
+						ta.`+method+`();
+					} catch (e) {
+						return e instanceof RangeError;
+					}
+					return false;
+				})();
+			`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			polls = 0
+			v, _, err := script.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("%s failed: %v", method, err)
+			}
+			if !value.ToBoolean(v) {
+				t.Errorf("%s: expected RangeError", method)
+			}
+			// If elementsOf copied the SharedArrayBuffer before checking MaxStringLength,
+			// it would poll hundreds of times across poll.Chunk copies.
+			if polls != 0 {
+				t.Errorf("%s: polls = %d, want 0 (must reject before copying SharedArrayBuffer)", method, polls)
+			}
+		})
 	}
 }

@@ -386,10 +386,26 @@ func requireUint8ArrayInBounds(cx *engine.ExecutionContext, inBounds bool, what 
 	}
 }
 
-// uint8ArrayBytes implements GetUint8ArrayBytes.
-func uint8ArrayBytes(cx *engine.ExecutionContext, t *value.TypedArray, what string) []byte {
-	_, ok := t.Length()
+// checkEncodedLength checks that n and its encoded byte length with enc (or hex when enc is nil)
+// fit within MaxStringLength, and returns the encoded length.
+func checkEncodedLength(cx *engine.ExecutionContext, n int, enc *base64.Encoding) int {
+	checkStringLength(cx, n)
+	var size int
+	if enc != nil {
+		size = enc.EncodedLen(n)
+	} else {
+		size = hex.EncodedLen(n)
+	}
+	checkStringLength(cx, size)
+	return size
+}
+
+// uint8ArrayBytesForEncoding implements GetUint8ArrayBytes and validates the encoded output
+// length before copying SharedArrayBuffer bytes.
+func uint8ArrayBytesForEncoding(cx *engine.ExecutionContext, t *value.TypedArray, what string, enc *base64.Encoding) []byte {
+	n, ok := t.Length()
 	requireUint8ArrayInBounds(cx, ok, what)
+	checkEncodedLength(cx, n, enc)
 	return elementsOf(cx, t)
 }
 
@@ -507,7 +523,6 @@ func uint8ArrayToBase64(cx *engine.ExecutionContext, this value.Value, args []va
 		alphabet = stringOption(cx, opts, "alphabet", "base64", "base64url")
 		omitPadding = value.ToBoolean(cx.Get(opts, value.NamedKey(cx.Intern("omitPadding"))))
 	}
-	b := uint8ArrayBytes(cx, t, "toBase64")
 	var enc *base64.Encoding
 	switch {
 	case alphabet == "base64url" && omitPadding:
@@ -519,12 +534,13 @@ func uint8ArrayToBase64(cx *engine.ExecutionContext, this value.Value, args []va
 	default:
 		enc = base64.StdEncoding
 	}
+	b := uint8ArrayBytesForEncoding(cx, t, "toBase64", enc)
 	return encodeInChunks(cx, b, enc)
 }
 
 func uint8ArrayToHex(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	t := thisUint8Array(cx, this, false, "toHex")
-	return encodeInChunks(cx, uint8ArrayBytes(cx, t, "toHex"), nil)
+	return encodeInChunks(cx, uint8ArrayBytesForEncoding(cx, t, "toHex", nil), nil)
 }
 
 // encodeChunk is the number of bytes that encodeInChunks encodes between two checks for an
@@ -534,14 +550,7 @@ const encodeChunk = 1 << 20
 // encodeInChunks encodes b with enc (or as lowercase hexadecimal when enc is nil), checking for
 // interruption every encodeChunk bytes.
 func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding) value.Value {
-	checkStringLength(cx, len(b))
-	var size int
-	if enc != nil {
-		size = enc.EncodedLen(len(b))
-	} else {
-		size = hex.EncodedLen(len(b))
-	}
-	checkStringLength(cx, size)
+	size := checkEncodedLength(cx, len(b), enc)
 	var buf [256]byte
 	if size <= len(buf) {
 		if enc != nil {
