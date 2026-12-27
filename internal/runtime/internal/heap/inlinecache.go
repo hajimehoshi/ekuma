@@ -162,7 +162,7 @@ const (
 	cacheWriteNew
 )
 
-func ownCacheEntry(s *Shape, slot int32) CacheEntry {
+func ownCacheEntry(s *Shape, slot int32, epoch uint64) CacheEntry {
 	kind := CacheOwn
 	if s != nil && s.unpacked != nil {
 		kind = CacheOwnNum
@@ -171,6 +171,7 @@ func ownCacheEntry(s *Shape, slot int32) CacheEntry {
 		shape: s,
 		kind:  kind,
 		slot:  slot,
+		epoch: epoch,
 	}
 }
 
@@ -225,43 +226,120 @@ func (r *RealmPart) canCacheReadSlot(start, holder *Object, p Prop) bool {
 
 func (e CacheEntry) stale(epoch uint64) bool {
 	switch e.kind {
-	case CacheProto, CacheGetter, CacheSetter, CacheAdd:
+	case CacheProto, CacheGetter, CacheSetter, CacheAdd, CacheSimpleCtor:
 		return e.epoch != epoch
+	case CacheOwn:
+		// OpInstanceof stores the constructor in holder (with next == nil) and relies on
+		// protoEpoch for Function.prototype[@@hasInstance] inheritance.
+		return e.holder != nil && e.next == nil && e.epoch != epoch
 	default:
 		return false
+	}
+}
+
+// validatedCacheEntry returns the validated form of e for r at epoch and whether e remains valid.
+func (r *RealmPart) validatedCacheEntry(e CacheEntry, epoch uint64) (CacheEntry, bool) {
+	if e.kind == cacheNone {
+		return CacheEntry{}, false
+	}
+	if e.epoch != epoch {
+		if e.stale(epoch) || !r.canCacheEntry(e) {
+			return CacheEntry{}, false
+		}
+		return CacheEntry{
+			shape:  e.shape,
+			kind:   e.kind,
+			slot:   e.slot,
+			holder: e.holder,
+			epoch:  epoch,
+			next:   e.next,
+			ref:    e.ref,
+		}, true
+	}
+	if e.holder != nil && !r.canCacheObject(e.holder) {
+		return CacheEntry{}, false
+	}
+	return e, true
+}
+
+// prunePropCache evicts entries in c that are stale or became foreign-realm-reachable.
+func (r *RealmPart) prunePropCache(c *PropCache) {
+	if c == nil {
+		return
+	}
+	epoch := r.protoEpoch
+	firstValid := c.first.kind != cacheNone
+	if firstValid && (c.first.epoch != epoch || c.first.holder != nil) {
+		first, ok := r.validatedCacheEntry(c.first, epoch)
+		c.first = first
+		firstValid = ok
+	}
+	if !firstValid && c.second.kind == CacheSimpleCtor {
+		c.second = CacheEntry{}
+	} else if c.second.kind != cacheNone && (c.second.epoch != epoch || c.second.holder != nil) {
+		c.second, _ = r.validatedCacheEntry(c.second, epoch)
+	}
+	if c.reads != nil && c.reads.poly != nil {
+		p := c.reads.poly
+		n := 0
+		for j := range p.entries {
+			e := p.entries[j]
+			if e.kind == cacheNone {
+				continue
+			}
+			if e.epoch != epoch || e.holder != nil {
+				var ok bool
+				e, ok = r.validatedCacheEntry(e, epoch)
+				if !ok {
+					continue
+				}
+				p.entries[n] = e
+				n++
+				continue
+			}
+			if n != j {
+				p.entries[n] = e
+			}
+			n++
+		}
+		if n < len(p.entries) {
+			clear(p.entries[n:])
+		}
+		if n == 0 {
+			c.reads.poly = nil
+			if len(c.reads.shapes) == 0 {
+				c.reads = nil
+			}
+		}
 	}
 }
 
 // writeFirst validates e against r, applies mode's rotation or invalidation policy, and stores e
 // in c.first. It reports whether rotating displaced an entry for a third distinct shape.
 func (r *RealmPart) writeFirst(c *PropCache, e CacheEntry, mode cacheWriteMode) (displaced bool) {
-	if c == nil || !r.canCacheEntry(e) {
+	if c == nil {
 		return false
+	}
+	if mode == cacheWriteInstanceof || mode == cacheWriteNew {
+		if !r.canCacheEntry(e) {
+			r.clearPropCache(c)
+			if ValidateExec {
+				r.CheckPropCache(c)
+			}
+			return false
+		}
+	} else {
+		r.prunePropCache(c)
+		if !r.canCacheEntry(e) {
+			if ValidateExec {
+				r.CheckPropCache(c)
+			}
+			return false
+		}
 	}
 	switch mode {
 	case cacheWriteKeep:
-		epoch := r.protoEpoch
-		if c.second.stale(epoch) {
-			c.second = CacheEntry{}
-		}
-		if c.reads != nil && c.reads.poly != nil {
-			p := c.reads.poly
-			n := 0
-			for j := range p.entries {
-				if p.entries[j].shape != nil && !p.entries[j].stale(epoch) {
-					p.entries[n] = p.entries[j]
-					n++
-				}
-			}
-			clear(p.entries[n:])
-			if n == 0 {
-				c.reads.poly = nil
-				if len(c.reads.shapes) == 0 {
-					c.reads = nil
-				}
-			}
-		}
-		if c.first.shape != nil && c.first.shape != e.shape && !c.first.stale(epoch) {
+		if c.first.shape != nil && c.first.shape != e.shape {
 			previous := c.second.shape
 			if previous != nil && previous != e.shape && previous != c.first.shape {
 				reads := c.reads
@@ -315,10 +393,14 @@ func (r *RealmPart) writeFirst(c *PropCache, e CacheEntry, mode cacheWriteMode) 
 
 // writeSecond validates e against r and stores it in c.second.
 func (r *RealmPart) writeSecond(c *PropCache, e CacheEntry) {
-	if c == nil || !r.canCacheEntry(e) {
+	if c == nil {
 		return
 	}
-	if e.kind == CacheSimpleCtor && c.first.kind != CacheOwn {
+	r.prunePropCache(c)
+	if !r.canCacheEntry(e) || (e.kind == CacheSimpleCtor && c.first.kind != CacheOwn) {
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return
 	}
 	c.second = e
@@ -330,7 +412,14 @@ func (r *RealmPart) writeSecond(c *PropCache, e CacheEntry) {
 // writeInstanceShape updates the prototype and initial instance shape on c.first and clears any
 // dependent CacheSimpleCtor entry in c.second.
 func (r *RealmPart) writeInstanceShape(c *PropCache, proto *Object, next *Shape) {
-	if c == nil || c.first.kind != CacheOwn {
+	if c == nil {
+		return
+	}
+	r.prunePropCache(c)
+	if c.first.kind != CacheOwn {
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return
 	}
 	// A simple constructor entry holds the final shape for the previous prototype.
@@ -342,7 +431,7 @@ func (r *RealmPart) writeInstanceShape(c *PropCache, proto *Object, next *Shape)
 		kind:   c.first.kind,
 		slot:   c.first.slot,
 		holder: proto,
-		epoch:  c.first.epoch,
+		epoch:  r.protoEpoch,
 		next:   next,
 		ref:    c.first.ref,
 	}
@@ -351,9 +440,11 @@ func (r *RealmPart) writeInstanceShape(c *PropCache, proto *Object, next *Shape)
 			shape: c.first.shape,
 			kind:  c.first.kind,
 			slot:  c.first.slot,
-			epoch: c.first.epoch,
+			epoch: r.protoEpoch,
 			ref:   c.first.ref,
 		}
+		c.second = CacheEntry{}
+		c.reads = nil
 		if ValidateExec {
 			r.CheckPropCache(c)
 		}
@@ -374,6 +465,7 @@ func (r *RealmPart) clearSimpleCtor(c *PropCache) {
 		return
 	}
 	c.second = CacheEntry{}
+	r.prunePropCache(c)
 	if ValidateExec {
 		r.CheckPropCache(c)
 	}
@@ -391,7 +483,13 @@ func (r *RealmPart) clearPropCache(c *PropCache) {
 
 // writeGlobal validates global and s against r and stores the global cache entry in g.
 func (r *RealmPart) writeGlobal(g *GlobalCache, global *Object, s *Shape, ref *Value) {
-	if g == nil || !r.canCacheObject(global) || !r.canCacheShape(s) {
+	if g == nil {
+		return
+	}
+	if !r.canCacheObject(global) || !r.canCacheShape(s) {
+		if g.shape != nil && (!r.canCacheShape(g.shape) || !r.canCacheObject(g.holder)) {
+			*g = GlobalCache{}
+		}
 		return
 	}
 	*g = GlobalCache{
@@ -405,7 +503,7 @@ func (r *RealmPart) writeGlobal(g *GlobalCache, global *Object, s *Shape, ref *V
 }
 
 func (r *RealmPart) cacheOwn(c *PropCache, s *Shape, slot int32, mode cacheWriteMode) bool {
-	return r.writeFirst(c, ownCacheEntry(s, slot), mode)
+	return r.writeFirst(c, ownCacheEntry(s, slot, r.protoEpoch), mode)
 }
 
 func (r *RealmPart) cacheOwnGetter(c *PropCache, s *Shape, slot int32, mode cacheWriteMode) bool {
@@ -413,11 +511,13 @@ func (r *RealmPart) cacheOwnGetter(c *PropCache, s *Shape, slot int32, mode cach
 		shape: s,
 		kind:  CacheOwnGetter,
 		slot:  slot,
+		epoch: r.protoEpoch,
 	}, mode)
 }
 
 func (r *RealmPart) cacheGetter(c *PropCache, s *Shape, holder, getter *Object, mode cacheWriteMode) bool {
 	if !r.canCacheObject(holder) {
+		r.prunePropCache(c)
 		return false
 	}
 	return r.writeFirst(c, CacheEntry{
@@ -430,6 +530,7 @@ func (r *RealmPart) cacheGetter(c *PropCache, s *Shape, holder, getter *Object, 
 
 func (r *RealmPart) cacheProto(c *PropCache, s *Shape, holder *Object, ref *Value, mode cacheWriteMode) bool {
 	if !r.canCacheObject(holder) {
+		r.prunePropCache(c)
 		return false
 	}
 	return r.writeFirst(c, CacheEntry{
@@ -442,6 +543,7 @@ func (r *RealmPart) cacheProto(c *PropCache, s *Shape, holder *Object, ref *Valu
 
 func (r *RealmPart) cacheInstanceof(c *PropCache, s *Shape, slot int32, ctor, proto *Object) {
 	if !r.canCacheObject(proto) {
+		r.clearPropCache(c)
 		return
 	}
 	r.writeFirst(c, CacheEntry{
@@ -464,6 +566,7 @@ func RealmCacheSetter(r *RealmPart, c *PropCache, start, holder, setter *Object)
 		return
 	}
 	if !r.canCacheObject(holder) {
+		r.prunePropCache(c)
 		return
 	}
 	if ValidateExec && !ObjectIsProto(holder) {
@@ -511,7 +614,7 @@ func RealmCacheNewPrototype(r *RealmPart, c *PropCache, ctor *Object) {
 	if ctor != nil && ctor.flags&objExotic == 0 && ctor.shape.unpacked == nil {
 		if p, ok := ctor.shape.Lookup(r.Key(KeyPrototype)); ok && p.flags&FlagAccessor == 0 {
 			if !ValueIsPendingGlobal(ctor.readSlot(int(p.slot))) && r.canCacheShape(ctor.shape) {
-				r.writeFirst(c, ownCacheEntry(ctor.shape, p.slot), cacheWriteNew)
+				r.writeFirst(c, ownCacheEntry(ctor.shape, p.slot, r.protoEpoch), cacheWriteNew)
 				return
 			}
 		}
@@ -555,7 +658,11 @@ func RealmCacheAbsent(r *RealmPart, c *PropCache, s *Shape) {
 
 // RealmCacheRememberRead records the location of p for subsequent reads from start's shape.
 func RealmCacheRememberRead(r *RealmPart, c *PropCache, start, holder *Object, p Prop) {
-	if c == nil || !r.canCacheReadSlot(start, holder, p) {
+	if c == nil {
+		return
+	}
+	if !r.canCacheReadSlot(start, holder, p) {
+		r.prunePropCache(c)
 		return
 	}
 	if ValidateExec && holder != start && !ObjectIsProto(holder) {

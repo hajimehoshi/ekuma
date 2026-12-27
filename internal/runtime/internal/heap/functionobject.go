@@ -387,26 +387,33 @@ func ObjectNeedsFunctionIntrinsics(o *Object) bool {
 // RealmOwnFunctionPrototypeSlot returns the own prototype slot of an ordinary function, or nil.
 func RealmOwnFunctionPrototypeSlot(r *RealmPart, ctor *Object, site *PropCache) *Value {
 	if ctor.class != ClassFunction {
+		r.clearPropCache(site)
 		return nil
 	}
 	if ctor.flags&objExotic != 0 {
 		if ObjectIsLazyPrototype(ctor) || ObjectNeedsFunctionIntrinsics(ctor) {
+			r.clearPropCache(site)
 			return nil
 		}
 		RealmMaterialize(r, ctor)
 	}
 	p, ok := ctor.shape.Lookup(r.Key(KeyPrototype))
 	if !ok {
+		r.clearPropCache(site)
 		return nil
 	}
 	slot := ctor.slotAt(int(p.slot))
-	if site != nil && ctor.flags&objExotic == 0 && slot.IsObject() {
-		// Caching the constructor's own prototype slot also relies on @@hasInstance staying inherited.
-		var target *Object
-		if ctor.fn != nil && ctor.fn.bound == nil {
-			target = ctor
+	if site != nil {
+		if ctor.flags&objExotic == 0 && slot.IsObject() {
+			// Caching the constructor's own prototype slot also relies on @@hasInstance staying inherited.
+			var target *Object
+			if ctor.fn != nil && ctor.fn.bound == nil {
+				target = ctor
+			}
+			r.cacheInstanceof(site, ctor.shape, p.slot, target, slot.o)
+		} else {
+			r.clearPropCache(site)
 		}
-		r.cacheInstanceof(site, ctor.shape, p.slot, target, slot.o)
 	}
 	return slot
 }

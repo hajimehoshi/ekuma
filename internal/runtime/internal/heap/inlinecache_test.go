@@ -753,3 +753,85 @@ func TestPropCacheWriteFirstDropsStaleEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
+	a, b := heap.NewTestTwoRealms()
+	sp := a.Space
+
+	keyX := a.Intern("x")
+	foreignObj := b.NewObjectFromProperties(nil, nil)
+
+	// 1. writeFirst evicts a CacheOwn entry whose prototype chain was mutated to reach realm b,
+	// both when the incoming entry is foreign-realm and when it is same-realm.
+	t.Run("writeFirstEvictsMutatedCacheOwn", func(t *testing.T) {
+		p := a.NewObjectFromProperties(nil, nil)
+		o := heap.NewObject(heap.RealmShapeFor(a, p))
+		heap.SpaceAdd(sp, o, keyX, heap.Number(1), heap.FlagsData)
+
+		var c heap.PropCache
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(o), 0)
+		if c.First().Shape() != heap.ObjectShape(o) {
+			t.Fatalf("failed to seed CacheOwn entry")
+		}
+
+		// Mutate p's prototype to foreignObj, making o's cached shape retain realm b.
+		heap.SpaceSetProto(sp, p, foreignObj)
+
+		// Incoming foreign-realm write must still evict the now-foreign c.first before returning.
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(o), 0)
+		if c.First().Shape() != nil {
+			t.Errorf("writeFirst retained mutated foreign-realm CacheOwn entry on rejected write: %+v", *c.First())
+		}
+		a.CheckPropCache(&c)
+
+		// Re-seed with another mutated object and write a fresh same-realm entry: must not rotate
+		// the foreign-realm entry into c.second.
+		p2 := a.NewObjectFromProperties(nil, nil)
+		o2 := heap.NewObject(heap.RealmShapeFor(a, p2))
+		heap.SpaceAdd(sp, o2, keyX, heap.Number(2), heap.FlagsData)
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(o2), 0)
+		heap.SpaceSetProto(sp, p2, foreignObj)
+
+		local := a.NewObjectFromProperties([]heap.PropKey{heap.NamedKey(keyX)}, []heap.Value{heap.Number(3)})
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(local), 0)
+		if c.Second().Shape() != nil {
+			t.Errorf("writeFirst rotated mutated foreign-realm CacheOwn into second: %+v", *c.Second())
+		}
+		a.CheckPropCache(&c)
+	})
+
+	// 2. writeInstanceShape and clearSimpleCtor revalidate c.first when its prototype chain was
+	// mutated to reach realm b.
+	t.Run("writeInstanceShapeAndClearSimpleCtor", func(t *testing.T) {
+		ctorProto := a.NewObjectFromProperties(nil, nil)
+		ctor := heap.NewObject(heap.RealmShapeFor(a, ctorProto))
+		instProto := a.NewObjectFromProperties(nil, nil)
+		instShape := heap.RealmShapeFor(a, instProto)
+
+		var c heap.PropCache
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(ctor), 0)
+		heap.RealmCacheInstanceShape(a, &c, instProto, instShape)
+		heap.RealmCacheSimpleCtor(a, &c, ctor, instShape, heap.SpaceProtoEpoch(sp), 0)
+
+		// Mutate ctorProto to reach foreignObj.
+		heap.SpaceSetProto(sp, ctorProto, foreignObj)
+
+		// clearSimpleCtor must evict both c.second and the now-foreign c.first.
+		heap.RealmClearSimpleCtor(a, &c)
+		if c.First().Shape() != nil || c.Second().Kind() != 0 {
+			t.Errorf("clearSimpleCtor left foreign entry: first=%+v second=%+v", *c.First(), *c.Second())
+		}
+		a.CheckPropCache(&c)
+
+		// Repeat for writeInstanceShape.
+		ctorProto2 := a.NewObjectFromProperties(nil, nil)
+		ctor2 := heap.NewObject(heap.RealmShapeFor(a, ctorProto2))
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(ctor2), 0)
+		heap.SpaceSetProto(sp, ctorProto2, foreignObj)
+		heap.RealmCacheInstanceShape(a, &c, instProto, instShape)
+		if c.First().Shape() != nil {
+			t.Errorf("writeInstanceShape left foreign c.first: %+v", *c.First())
+		}
+		a.CheckPropCache(&c)
+	})
+}

@@ -2459,3 +2459,134 @@ func TestPropCacheWriteFirstDropsStaleProtoEntries(t *testing.T) {
 		})
 	}
 }
+
+func TestCrossRealmInlineCacheMutatedProtoNoRetention(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("CacheOwnMutatedToForeignRealm", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function readX(o) { return o.x; }
+			var p = {};
+			var o = Object.create(p);
+			o.x = 42;
+			readX(o);
+			readX(o);
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({ tag: 1 })`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				Object.setPrototypeOf(p, r2Obj);
+				r2Obj = null;
+				// Miss with the mutated object (rejected by canCacheEntry) and then a fresh local object.
+				readX(o);
+				readX({ y: 1, x: 7 });
+				p = null;
+				o = null;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "CacheOwn mutated to foreign realm retained r2")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("OpInstanceofForeignBoundAndCustom", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function check(x, C) { return x instanceof C; }
+			function Local() {}
+			var inst = new Local();
+			check(inst, Local);
+			check(inst, Local);
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Ctor, err := runScriptInRealm(ctx, r2, "r2.js", `(function Foreign() {})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Ctor", r2Ctor); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "run.js", `
+				// Mutate Local's prototype chain to reach r2, then miss with foreign/bound/custom RHS.
+				var lp = {};
+				Object.setPrototypeOf(Local, lp);
+				Object.setPrototypeOf(lp, r2Ctor);
+				check(inst, r2Ctor);
+				check(inst, Local.bind(null));
+				check(inst, { [Symbol.hasInstance]() { return false; } });
+				r2Ctor = null;
+				lp = null;
+				Local = null;
+				inst = null;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "OpInstanceof retained foreign realm r2")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("OpNewMutatedCtorProto", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function make(C) { return new C(1); }
+			var cp = {};
+			function Ctor(a) { this.a = a; }
+			Object.setPrototypeOf(Ctor, cp);
+			make(Ctor);
+			make(Ctor);
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				Object.setPrototypeOf(cp, r2Obj);
+				Ctor.prototype = r2Obj;
+				r2Obj = null;
+				make(Ctor);
+				function Fresh(a) { this.a = a; }
+				make(Fresh);
+				cp = null;
+				Ctor = null;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "OpNew mutated constructor prototype retained r2")
+		runtime.KeepAlive(&vm)
+	})
+}

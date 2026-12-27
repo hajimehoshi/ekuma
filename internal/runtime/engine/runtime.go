@@ -449,6 +449,9 @@ func (cx *ExecutionContext) setSuper(base, k, val, this heap.Value, strict bool)
 //ekuma:bounded-recursion delegates to iterative defaultHasInstanceCall.run or guarded Call (depth <= 2)
 func (cx *ExecutionContext) instanceOf(v, c heap.Value, site *heap.PropCache) bool {
 	if !c.IsObject() {
+		if site != nil {
+			heap.RealmClearPropCache(cx.realmPart, site)
+		}
 		cx.ThrowTypeError("right-hand side of 'instanceof' is not an object")
 	}
 	defaultMethod := cx.Intrinsic(heap.IntrinsicFunctionPrototypeHasInstance)
@@ -456,7 +459,10 @@ func (cx *ExecutionContext) instanceOf(v, c heap.Value, site *heap.PropCache) bo
 		cx.PollAt(i)
 		method := defaultMethod
 		if !heap.RealmInheritsHasInstance(cx.realmPart, heap.ValueRawObject(c)) {
-			site = nil
+			if site != nil {
+				heap.RealmClearPropCache(cx.realmPart, site)
+				site = nil
+			}
 			method = cx.GetMethod(c, cx.WellKnownSymbol(heap.SymbolHasInstance))
 		}
 		if method == nil {
@@ -520,6 +526,10 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site 
 	ctor := call.receiver
 	var hops int64
 	for ; heap.ObjectFn(ctor) != nil && heap.ObjectFn(ctor).Bound() != nil; hops++ {
+		if site != nil {
+			heap.RealmClearPropCache(cx.realmPart, site)
+			site = nil
+		}
 		cx.PollAt(hops)
 		target := heap.ObjectFn(ctor).Bound().Target()
 		if heap.PollerInterrupted(&cx.space.Poller) {
@@ -535,12 +545,15 @@ func (call defaultHasInstanceCall) run(cx *ExecutionContext, v heap.Value, site 
 			cx.truncateNatives(depth)
 			return result
 		}
-		ctor, site = target, nil
+		ctor = target
 	}
 	if hops >= execFastProtoWalkLimit {
 		cx.FinishPollAt(hops)
 	}
 	if heap.ObjectFn(ctor) == nil {
+		if site != nil {
+			heap.RealmClearPropCache(cx.realmPart, site)
+		}
 		return false
 	}
 	if !v.IsObject() {
