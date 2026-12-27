@@ -125,6 +125,37 @@ func (cx *ExecutionContext) enterWithJobs(f func() heap.Value, drainJobs bool) (
 	return result, err
 }
 
+type parsePoller struct {
+	first     poll.Poller
+	second    poll.Poller
+	allocDebt int
+}
+
+func (p *parsePoller) Poll() {
+	p.allocDebt = 0
+	p.first.Poll()
+	p.second.Poll()
+}
+
+func (p *parsePoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if ac, ok := p.first.(poll.AllocCharger); ok {
+		ac.ChargeAlloc(bytes)
+	}
+	if ac, ok := p.second.(poll.AllocCharger); ok {
+		ac.ChargeAlloc(bytes)
+		return
+	}
+	if bytes >= poll.Interval-p.allocDebt {
+		p.allocDebt = 0
+		p.second.Poll()
+		return
+	}
+	p.allocDebt += bytes
+}
+
 // parsePoll returns the poller of a parse, which calls poller. While JavaScript is running,
 // it also stops the parse at an interruption.
 func (cx *ExecutionContext) parsePoll(poller poll.Poller) poll.Poller {
@@ -135,10 +166,10 @@ func (cx *ExecutionContext) parsePoll(poller poll.Poller) poll.Poller {
 	if poller == nil {
 		return cx
 	}
-	return poll.Func(func() {
-		cx.Poll()
-		poller.Poll()
-	})
+	return &parsePoller{
+		first:  cx,
+		second: poller,
+	}
 }
 
 // runningPoll returns cx while JavaScript is running, or nil otherwise.

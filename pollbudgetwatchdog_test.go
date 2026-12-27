@@ -2939,3 +2939,58 @@ func TestCollectionEncodingReviverAndValueOfPollBudget(t *testing.T) {
 		})
 	}
 }
+
+func TestParsePollAllocCharger(t *testing.T) {
+	// Target-independent input: 64 escaped strings of 4 KiB each (~256 KiB total) so every
+	// individual string allocation is below poll.Interval (64 KiB) while cumulative charges
+	// exceed several poll intervals on all targets including 386 and wasm.
+	chunk := `"\n` + strings.Repeat("a", 4096) + `"`
+	src := "const a = [" + strings.Repeat(chunk+",", 64) + "];"
+
+	t.Run("ParseUnboundScript", func(t *testing.T) {
+		var err error
+		polls, maxGap := ekuma.MeasureParsePoll(0, func(pctx context.Context) {
+			_, err = ekuma.ParseUnboundScript(pctx, "subchunk.js", src)
+		})
+		if err != nil {
+			t.Errorf("ParseUnboundScript: %v", err)
+		}
+		if polls < 2 {
+			t.Errorf("polls = %d, want >= 2", polls)
+		}
+		checkAllocGap(t, maxGap, 8<<20)
+
+		polls, _ = ekuma.MeasureParsePoll(1, func(pctx context.Context) {
+			_, err = ekuma.ParseUnboundScript(pctx, "subchunk.js", src)
+		})
+		if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("error = %v (polls=%d), want %v", err, polls, ekuma.ErrPollBudgetExceeded)
+		}
+	})
+
+	t.Run("NestedParseScriptInRunningVM", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx := t.Context()
+		var innerErr error
+		var innerPolls uint64
+		fn := vm.ValueOf(ekuma.Func(func(callCtx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			innerPolls, _ = ekuma.MeasureParsePoll(0, func(pctx context.Context) {
+				_, innerErr = vm.ParseScript(pctx, "nested.js", src)
+			})
+			return nil, innerErr
+		}))
+		if err := vm.Global().Set(ctx, "doParse", fn); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		script, err := vm.ParseScript(ctx, "driver.js", "doParse()")
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		if _, err := script.Evaluate(ctx); err != nil {
+			t.Errorf("Evaluate: %v", err)
+		}
+		if innerPolls < 2 {
+			t.Errorf("nested parse polls = %d, want >= 2", innerPolls)
+		}
+	})
+}

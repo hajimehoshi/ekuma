@@ -215,6 +215,45 @@ var parsePollHook atomic.Pointer[func()]
 // contextDone is what the poll function of [pollContext] panics with.
 type contextDone struct{}
 
+// contextPoller adapts a context or VM interruption check to [poll.Poller] and
+// [poll.AllocCharger] with cumulative work and allocation debt accounting.
+type contextPoller struct {
+	vm        *VM
+	done      <-chan struct{}
+	allocDebt int
+}
+
+func (p *contextPoller) Poll() {
+	p.allocDebt = 0
+	if h := parsePollHook.Load(); h != nil {
+		(*h)()
+	}
+	if runtime.GOARCH == "wasm" {
+		// The goroutine that makes ctx done runs only when this one yields.
+		runtime.Gosched()
+	}
+	if p.vm != nil {
+		p.vm.checkInterrupt()
+		return
+	}
+	select {
+	case <-p.done:
+		panic(contextDone{})
+	default:
+	}
+}
+
+func (p *contextPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes >= poll.Interval-p.allocDebt {
+		p.Poll()
+		return
+	}
+	p.allocDebt += bytes
+}
+
 // pollContext parses source text for vm, or for no VM if vm is nil.
 func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) (T, error)) (result T, err error) {
 	if vm != nil {
@@ -264,24 +303,10 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 		}
 		result, err = zero, publicErrorIn(vm, nil, vm.e.RecoverInterrupt(r))
 	}()
-	result, err = f(poll.Func(func() {
-		if h := parsePollHook.Load(); h != nil {
-			(*h)()
-		}
-		if runtime.GOARCH == "wasm" {
-			// The goroutine that makes ctx done runs only when this one yields.
-			runtime.Gosched()
-		}
-		if vm != nil {
-			vm.checkInterrupt()
-			return
-		}
-		select {
-		case <-done:
-			panic(contextDone{})
-		default:
-		}
-	}))
+	result, err = f(&contextPoller{
+		vm:   vm,
+		done: done,
+	})
 	finished = true
 	if vm == nil {
 		return result, publicErrorIn(nil, nil, err)
