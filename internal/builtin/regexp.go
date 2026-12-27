@@ -114,7 +114,7 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 		cx.FinishPollAt(int64(re.GroupCount()))
 		return value.ObjectValue(g)
 	}
-	matched := map[wtf8.String]bool{}
+	var matched map[wtf8.String]bool
 	for i := 1; i <= re.GroupCount(); i++ {
 		cx.PollAt(int64(i))
 		name := re.GroupName(i)
@@ -123,6 +123,13 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 		}
 		v := vals(i)
 		if !v.IsUndefined() {
+			if matched == nil {
+				matched = poll.MakeMap[wtf8.String, bool](cx, 1)
+			}
+			poll.BeforeAllocFor[struct {
+				key   wtf8.String
+				value bool
+			}](cx, 1)
 			matched[name] = true
 		}
 		cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(name)), v)

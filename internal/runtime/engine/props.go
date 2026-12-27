@@ -784,6 +784,9 @@ func (cx *ExecutionContext) setArrayLength(o *heap.Object, n uint32) bool {
 					continue
 				}
 				if idx, isIdx := heap.StringIndex(heap.ObjectRawString(k)); isIdx && idx >= n {
+					if len(idxs) == cap(idxs) {
+						idxs = GrowList(cx, idxs, heap.MaxValueSliceLen())
+					}
 					idxs = append(idxs, idx)
 				}
 			}

@@ -262,17 +262,18 @@ func (t *Table) resizeStorage(poller poll.Poller, n int) {
 	//ekuma:bounded-bulk block pointer slice bounded by maxEntries/blockSize (1<<17 << PollChunk); small bounded by blockSize (128)
 	first := copy(blocks, t.blocks)
 	if t.small != nil {
+		poll.BeforeAllocFor[[blockSize]entry](poller, 1)
 		blocks[0] = new([blockSize]entry)
 		copy(blocks[0][:], t.small)
 		first = 1
 	}
-	const blocksPerPoll = poll.Interval / blockSize
+	var pacer poll.Pacer
 	for i := first; i < len(blocks); i++ {
-		if poller != nil && i%blocksPerPoll == blocksPerPoll-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
+		poll.BeforeAllocFor[[blockSize]entry](poller, 1)
 		blocks[i] = new([blockSize]entry)
 	}
+	pacer.Flush(poller)
 	t.small, t.blocks = nil, blocks
 	t.updateFastLimit()
 }

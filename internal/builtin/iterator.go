@@ -594,6 +594,9 @@ func iteratorZipKeyed(cx *engine.ExecutionContext, this value.Value, args []valu
 				return
 			}
 			open, next = appendZipIterator(cx, open, next, v)
+			if len(keys) == cap(keys) {
+				keys = engine.GrowList(cx, keys, value.ListLimit[value.PropKey]())
+			}
 			keys = append(keys, key)
 		})
 	}

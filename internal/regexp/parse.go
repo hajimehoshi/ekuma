@@ -1847,8 +1847,12 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 			p.step(1)
 			if _, ok := large[k]; ok {
 				if out.strs == nil {
-					out.strs = make(map[string][]rune)
+					out.strs = poll.MakeMap[string, []rune](p.poller, 1)
 				}
+				poll.BeforeAllocFor[struct {
+					k string
+					v []rune
+				}](p.poller, 1)
 				out.strs[k] = s
 			}
 		}
@@ -1873,8 +1877,12 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 				p.step(1)
 				if _, ok := b.strs[k]; !ok {
 					if out.strs == nil {
-						out.strs = make(map[string][]rune)
+						out.strs = poll.MakeMap[string, []rune](p.poller, 1)
 					}
+					poll.BeforeAllocFor[struct {
+						k string
+						v []rune
+					}](p.poller, 1)
 					out.strs[k] = s
 				}
 			}

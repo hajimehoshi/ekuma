@@ -3351,3 +3351,219 @@ func TestShapeDynamicAllocAndResidualPollAccounting(t *testing.T) {
 		})
 	})
 }
+
+func TestAllocationPollingDebt(t *testing.T) {
+	ctx := t.Context()
+	const maxAllocGapBudget = 12 << 20
+
+	// Derive all element/entry counts dynamically from poll.AllocLimit so every case
+	// crosses poll.Interval on both 64-bit (amd64/arm64/wasm) and 32-bit (386) targets.
+	setBlockEntries := (poll.AllocLimit[[128]struct {
+		key   value.Value
+		value value.Value
+	}]() + 2) * 128
+	decoratorDefLimit := poll.AllocLimit[struct {
+		decorator value.Value
+		receiver  value.Value
+	}]() + 1
+	sparseIdxLimit := poll.AllocLimit[uint32]() + 1
+	regexpStrEntryLimit := poll.AllocLimit[struct {
+		k string
+		v []rune
+	}]() + 1
+	groupByEntryLimit := poll.AllocLimit[struct {
+		key   value.PropKey
+		value uintptr
+	}]() + 1
+	zipPropKeyLimit := poll.AllocLimit[value.PropKey]() + 1
+	regexpMatchedLimit := poll.AllocLimit[struct {
+		key   string
+		value bool
+	}]() + 1
+
+	var decPrefix strings.Builder
+	for range decoratorDefLimit {
+		decPrefix.WriteString("@dec ")
+	}
+	var qParts strings.Builder
+	for i := range regexpStrEntryLimit {
+		if i > 0 {
+			qParts.WriteByte('|')
+		}
+		fmt.Fprintf(&qParts, "s%d", i)
+	}
+	qStr := qParts.String()
+
+	var dupGroups strings.Builder
+	dupGroups.WriteString("(?:(?<dup>a)|(?<dup>b))")
+	for i := range regexpMatchedLimit {
+		fmt.Fprintf(&dupGroups, "(?<g%d>)", i)
+	}
+
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name: "SetBlockGrowth",
+			setup: fmt.Sprintf(`
+				const arr = new Array(%d);
+				for (let i = 0; i < arr.length; i++) arr[i] = i;
+			`, setBlockEntries),
+			code: `new Set(arr).size`,
+		},
+		{
+			name: "ClassElementDecorators",
+			code: fmt.Sprintf(`
+				function dec(v) { return v; }
+				class C {
+					%s x = 1;
+				}
+				new C().x
+			`, decPrefix.String()),
+		},
+		{
+			name: "SparseArrayLengthTruncate",
+			setup: fmt.Sprintf(`
+				const arr = [];
+				arr[1 << 20] = 1;
+				for (let i = 0; i < %d; i++) arr[i * 32] = i;
+			`, sparseIdxLimit),
+			code: `arr.length = 0`,
+		},
+		{
+			name: "RegExpVFlagSubtract",
+			code: fmt.Sprintf(`new RegExp("[\\q{%s}--[\\q{xx}]]", "v").test("s0")`, qStr),
+		},
+		{
+			name: "RegExpVFlagIntersect",
+			code: fmt.Sprintf(`new RegExp("[\\q{%s}&&\\q{%s}]", "v").test("s0")`, qStr, qStr),
+		},
+		{
+			name: "ObjectGroupBy",
+			setup: fmt.Sprintf(`
+				const items = new Array(%d);
+				for (let i = 0; i < items.length; i++) items[i] = "k" + i;
+			`, groupByEntryLimit),
+			code: `Object.groupBy(items, x => x)`,
+		},
+		{
+			name: "IteratorZipKeyed",
+			setup: fmt.Sprintf(`
+				const obj = {};
+				for (let i = 0; i < %d; i++) obj["k" + i] = [];
+			`, zipPropKeyLimit),
+			code: `Iterator.zipKeyed(obj).next().done`,
+		},
+		{
+			name: "RegExpDuplicateNamedGroups",
+			setup: fmt.Sprintf(`
+				const re = new RegExp(%q);
+			`, dupGroups.String()),
+			code: `re.exec("a").groups.dup`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			if tc.setup != "" {
+				if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+					t.Fatalf("setup failed: %v", err)
+				}
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			if tc.setup != "" {
+				if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+					t.Fatalf("setup failed: %v", err)
+				}
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+
+	t.Run("ModuleEvaluationList", func(t *testing.T) {
+		numImports := max(256, poll.AllocLimit[struct {
+			key   uintptr
+			value bool
+		}]()/8)
+		buildVM := func(t *testing.T) (*ekuma.VM, *ekuma.Module) {
+			t.Helper()
+			var vm ekuma.VM
+			sources := make(map[string]string, numImports)
+			var entrySrc strings.Builder
+			for i := range numImports {
+				name := fmt.Sprintf("dep_%d", i)
+				sources[name] = "export const v = 1;"
+				fmt.Fprintf(&entrySrc, "import {v as v%d} from %q;\n", i, name)
+			}
+			entrySrc.WriteString("export const ok = v0;\n")
+			vm.SetModuleLoader(func(loadCtx context.Context, req ekuma.ModuleRequest) (*ekuma.Module, error) {
+				src, ok := sources[req.Specifier]
+				if !ok {
+					return nil, fmt.Errorf("unknown module %q", req.Specifier)
+				}
+				return vm.ParseModule(loadCtx, req.Specifier+".mjs", src)
+			})
+			entry, err := vm.ParseModule(ctx, "entry.mjs", entrySrc.String())
+			if err != nil {
+				t.Fatalf("ParseModule: %v", err)
+			}
+			return &vm, entry
+		}
+
+		t.Run("Watchdog", func(t *testing.T) {
+			vm, entry := buildVM(t)
+			var err error
+			polls, maxGap := ekuma.MeasureVMPoll(vm, 0, func() {
+				_, err = entry.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run("Interrupt", func(t *testing.T) {
+			vm, entry := buildVM(t)
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(vm, 1, func() {
+				_, evalErr = entry.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	})
+}

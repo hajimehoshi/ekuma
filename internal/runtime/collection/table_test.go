@@ -1186,3 +1186,98 @@ func TestTableSubIntervalResidualWork(t *testing.T) {
 		}
 	})
 }
+
+func TestTableReserveAllocPolling(t *testing.T) {
+	t.Parallel()
+
+	// Derive the block count from poll.AllocLimit so the test crosses poll.Interval
+	// on both 64-bit and 32-bit targets.
+	const blockSize = 128
+	blocksNeeded := poll.AllocLimit[[blockSize]struct {
+		key   heap.Value
+		value heap.Value
+	}]() + 2
+	entriesNeeded := blocksNeeded * blockSize
+
+	t.Run("ReserveFromEmptyChargesBlocks", func(t *testing.T) {
+		var tab collection.Table
+		var p workChargerPoller
+		if !tab.Reserve(&p, entriesNeeded) {
+			t.Fatalf("Reserve(%d) = false, want true", entriesNeeded)
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after Reserve(%d), want > 0", entriesNeeded)
+		}
+		if len(p.charges) < blocksNeeded {
+			t.Errorf("len(charges) = %d, want >= %d", len(p.charges), blocksNeeded)
+		}
+	})
+
+	t.Run("ReserveFromSmallChargesMigratedBlock", func(t *testing.T) {
+		var tab collection.Table
+		for i := range 4 {
+			tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+		}
+		var p workChargerPoller
+		if !tab.Reserve(&p, entriesNeeded) {
+			t.Fatalf("Reserve(%d) = false, want true", entriesNeeded)
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after Reserve(%d) from small, want > 0", entriesNeeded)
+		}
+		if got := tab.Size(); got != 4 {
+			t.Errorf("Size() = %d, want 4", got)
+		}
+	})
+
+	t.Run("ReserveInterruptsCleanlyUnderOnePollBudget", func(t *testing.T) {
+		var tab collection.Table
+		for i := range 4 {
+			tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+		}
+		type stop struct{}
+		var stopped bool
+		func() {
+			defer func() {
+				if _, ok := recover().(stop); ok {
+					stopped = true
+				}
+			}()
+			tab.Reserve(&interruptingWorkCharger{
+				onPoll: func() {
+					panic(stop{})
+				},
+			}, entriesNeeded)
+		}()
+		if !stopped {
+			t.Errorf("Reserve(%d) did not interrupt under a 1-poll budget", entriesNeeded)
+		}
+		if got := tab.Size(); got != 4 {
+			t.Errorf("Size() after interrupted Reserve = %d, want 4", got)
+		}
+		if err := collection.CheckInvariants(&tab); err != nil {
+			t.Errorf("CheckInvariants after interrupted Reserve: %v", err)
+		}
+	})
+}
+
+type interruptingWorkCharger struct {
+	debt   int
+	onPoll func()
+}
+
+func (p *interruptingWorkCharger) Poll() {
+	p.debt = 0
+	p.onPoll()
+}
+
+func (p *interruptingWorkCharger) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes >= poll.Interval-p.debt {
+		p.Poll()
+		return
+	}
+	p.debt += bytes
+}

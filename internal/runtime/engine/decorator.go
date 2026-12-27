@@ -125,6 +125,9 @@ func (cx *ExecutionContext) decorateOp(regs []heap.Value, i, x *bytecode.Instr) 
 	st := heap.ObjectExtState(heap.ValueRawObject(regs[i.A])).(*classDecoration)
 	switch i.Op {
 	case bytecode.OpDecorateAdd:
+		if len(st.pending) == cap(st.pending) {
+			st.pending = GrowList(cx, st.pending, heap.MaxValueSliceLen())
+		}
 		st.pending = append(st.pending, decoratorDef{
 			decorator: regs[i.B],
 			receiver:  regs[i.C],
@@ -160,6 +163,9 @@ func (cx *ExecutionContext) addDecoratedElement(st *classDecoration, elem int, k
 	st.pending = nil
 	if e.kind == bytecode.ElemAccessor {
 		e.storage, e.getter, e.setter = cx.makeAutoAccessor(k)
+	}
+	if len(st.elements) == cap(st.elements) {
+		st.elements = GrowList(cx, st.elements, heap.MaxValueSliceLen())
 	}
 	st.elements = append(st.elements, e)
 }
@@ -427,6 +433,9 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 		case bytecode.ElemField:
 			if nv.IsCallable() {
 				dec := e.ensureDec()
+				if len(dec.Initializers) == cap(dec.Initializers) {
+					dec.Initializers = GrowList(cx, dec.Initializers, heap.MaxValueSliceLen())
+				}
 				dec.Initializers = append(dec.Initializers, heap.ValueRawObject(nv))
 			} else if !nv.IsUndefined() {
 				cx.ThrowTypeError("a field decorator must return a function or undefined")
@@ -441,6 +450,9 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 				}
 				if init := cx.decoratorResultFunction(nv, cx.Intern("init")); init != nil {
 					dec := e.ensureDec()
+					if len(dec.Initializers) == cap(dec.Initializers) {
+						dec.Initializers = GrowList(cx, dec.Initializers, heap.MaxValueSliceLen())
+					}
 					dec.Initializers = append(dec.Initializers, init)
 				}
 			} else if !nv.IsUndefined() {

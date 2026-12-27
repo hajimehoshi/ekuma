@@ -48,13 +48,19 @@ func (c *epochDepsCache) get(m *Module) ([]*Module, bool) {
 	return deps, ok
 }
 
-func (c *epochDepsCache) set(m *Module, deps []*Module) {
+func (c *epochDepsCache) set(cx *ExecutionContext, m *Module, deps []*Module) {
 	if c == nil {
 		return
 	}
 	c.validate()
 	if c.entries == nil {
-		c.entries = make(map[*Module][]*Module)
+		c.entries = poll.MakeMap[*Module, []*Module](cx, 1)
+	}
+	if _, ok := c.entries[m]; !ok {
+		poll.BeforeAllocFor[struct {
+			key   *Module
+			value []*Module
+		}](cx, 1)
 	}
 	c.entries[m] = deps
 }
@@ -314,15 +320,19 @@ func (l *asyncParentList) parents(cx *ExecutionContext) iter.Seq[*Module] {
 	}
 }
 
-func (m *Module) waitForModule(dep *Module) {
+func (m *Module) waitForModule(cx *ExecutionContext, dep *Module) {
 	a := m.ensureAsync()
 	// Distinct imports can resolve to the same cycle root.
 	if a.deps[dep] != nil {
 		return
 	}
 	if a.deps == nil {
-		a.deps = make(map[*Module]*asyncParentNode)
+		a.deps = poll.MakeMap[*Module, *asyncParentNode](cx, 1)
 	}
+	poll.BeforeAllocFor[struct {
+		key   *Module
+		value *asyncParentNode
+	}](cx, 1)
 	a.deps[dep] = dep.ensureAsync().parents.push(m)
 }
 
@@ -420,7 +430,7 @@ func (cx *ExecutionContext) innerModuleEvaluation(root *Module, stack *[]*Module
 			}
 		}
 		if dep.async != nil && dep.async.order > 0 {
-			m.waitForModule(dep)
+			m.waitForModule(cx, dep)
 		}
 		return heap.Undefined, true
 	}
@@ -513,6 +523,7 @@ func (m *Module) evaluationList(cx *ExecutionContext, cache *epochDepsCache) []*
 	var list []*Module
 	// listed holds the modules of list once it is long.
 	var listed map[*Module]bool
+	var pacer poll.Pacer
 	add := func(dep *Module) {
 		if listed == nil && len(list) < minListedSet {
 			//ekuma:bounded-stdlib bounded by module graph size
@@ -522,18 +533,24 @@ func (m *Module) evaluationList(cx *ExecutionContext, cache *epochDepsCache) []*
 			return
 		}
 		if listed == nil {
-			listed = make(map[*Module]bool, 2*minListedSet)
-			//ekuma:bounded-loop copies at most minListedSet (16) elements when promoting slice to set
+			listed = poll.MakeMap[*Module, bool](cx, max(len(list)+1, 2*minListedSet))
 			for _, m := range list {
+				pacer.Step(cx)
 				listed[m] = true
 			}
 		}
 		if !listed[dep] {
+			poll.BeforeAllocFor[struct {
+				key   *Module
+				value bool
+			}](cx, 1)
 			listed[dep] = true
+			if len(list) == cap(list) {
+				list = GrowList(cx, list, heap.MaxValueSliceLen())
+			}
 			list = append(list, dep)
 		}
 	}
-	var pacer poll.Pacer
 	for i, r := range m.node.Code().Requests {
 		cx.PollStep()
 		pacer.Steps(cx, modulePollStep)
@@ -699,7 +716,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 		frames = frames[:len(frames)-1]
 		state[finished.m] = stateDone
 		if !finished.noCache {
-			cache.set(finished.m, finished.res)
+			cache.set(cx, finished.m, finished.res)
 		}
 		if len(frames) == 0 {
 			pacer.Flush(cx)
