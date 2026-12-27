@@ -537,18 +537,15 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 			recordLiteralMatch(q, r, s, text, lastStart, next)
 			return replacedString(q, out, ascii)
 		}
-		var b strings.Builder
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-		b.Grow(max(literalReplaceCapacity(len(text), len(literal), len(rep)), len(out)+len(text)-next))
-		b.Write(out)
+		var b poll.StringBuilder
+		b.Grow(q.realm, max(literalReplaceCapacity(len(text), len(literal), len(rep)), len(out)+len(text)-next))
+		b.Write(q.realm, out)
 		if overflow {
 			//ekuma:bounded-chunk bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 			for {
 				lastStart = next + gap
-				//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-				b.WriteString(string(text[next:lastStart]))
-				//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-				b.WriteString(string(rep))
+				b.WriteString(q.realm, string(text[next:lastStart]))
+				b.WriteString(q.realm, string(rep))
 				next = lastStart + len(literal)
 				gap = literalByteIndex(text[next:], literal, sticky)
 				if gap < 0 {
@@ -556,37 +553,36 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 				}
 			}
 		}
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-		b.WriteString(string(text[next:]))
+		b.WriteString(q.realm, string(text[next:]))
+		if b.Len() > len(text) {
+			q.ChargeWork(b.Len() - len(text))
+		}
 		q.SetRegExpLastIndex(r, heap.Number(0))
 		recordLiteralMatch(q, r, s, text, lastStart, next)
-		return replacedBuilder(q, &b, ascii)
+		return q.realm.NewChargedBuilderString(&b, ascii)
 	}
-	var b strings.Builder
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.Grow(literalReplaceCapacity(len(text), len(literal), len(rep)))
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.WriteString(string(text[:firstStart]))
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.WriteString(string(rep))
+	var b poll.StringBuilder
+	b.Grow(q.realm, literalReplaceCapacity(len(text), len(literal), len(rep)))
+	b.WriteString(q.realm, string(text[:firstStart]))
+	b.WriteString(q.realm, string(rep))
 	//ekuma:bounded-chunk bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
 	for {
 		lastStart = next + gap
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-		b.WriteString(string(text[next:lastStart]))
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-		b.WriteString(string(rep))
+		b.WriteString(q.realm, string(text[next:lastStart]))
+		b.WriteString(q.realm, string(rep))
 		next = lastStart + len(literal)
 		gap = literalByteIndex(text[next:], literal, sticky)
 		if gap < 0 {
 			break
 		}
 	}
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-	b.WriteString(string(text[next:]))
+	b.WriteString(q.realm, string(text[next:]))
+	if b.Len() > len(text) {
+		q.ChargeWork(b.Len() - len(text))
+	}
 	q.SetRegExpLastIndex(r, heap.Number(0))
 	recordLiteralMatch(q, r, s, text, lastStart, next)
-	return replacedBuilder(q, &b, ascii)
+	return q.realm.NewChargedBuilderString(&b, ascii)
 }
 
 func recordRegExpMatch(q Context, r *heap.Object, s heap.Value, groupCount int, caps []int, start, end int) {

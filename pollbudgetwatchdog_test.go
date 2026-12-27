@@ -1881,6 +1881,31 @@ func TestSubChunkChargeWorkPolls(t *testing.T) {
 			setup: `const s = "\u03b1" + "\u0301".repeat(4096);`,
 			run:   strings.Repeat("s.toLocaleUpperCase('el');\n", 16),
 		},
+		{
+			name:  "StringConcatSubChunkNonBuffered",
+			setup: `const a = "a".repeat(32768); const b = "b".repeat(32768);`,
+			run:   strings.Repeat("a + b;\n", 16),
+		},
+		{
+			name:  "StringConcatASCIIBytesSuffixSubChunk",
+			setup: `const a = "a".repeat(32768);`,
+			run:   strings.Repeat("a + 12345;\n", 16),
+		},
+		{
+			name:  "StringConcatASCIIBytesPrefixSubChunk",
+			setup: `const b = "b".repeat(32768);`,
+			run:   strings.Repeat("12345 + b;\n", 16),
+		},
+		{
+			name:  "ArrayJoinElementsSubChunk",
+			setup: `const o = { length: 4096 }; for (let i = 0; i < 4096; i++) o[i] = "";`,
+			run:   strings.Repeat("Array.prototype.join.call(o, '');\n", 20),
+		},
+		{
+			name:  "RegExpReplaceLiteralExpansionSubChunk",
+			setup: `const s = "a".repeat(64); const rep = "b".repeat(1024);`,
+			run:   strings.Repeat("s.replace(/a/g, rep);\n", 16),
+		},
 	}
 
 	for _, tc := range cases {
