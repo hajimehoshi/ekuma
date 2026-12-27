@@ -68,8 +68,8 @@ func TestAppendStringPartSurrogateBoundary(t *testing.T) {
 }
 
 func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		t.Skip("allocates strings at MaxStringLength")
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates strings at MaxStringLength (skipped in short or small address space mode)")
 	}
 	t.Cleanup(runtime.GC)
 
@@ -141,8 +141,8 @@ func TestReplaceSurrogateMergeAtMaxStringLength(t *testing.T) {
 }
 
 func TestStringConcatObjectOverflowNoBufferDoubling(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		t.Skip("allocates strings at MaxStringLength")
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates strings at MaxStringLength (skipped in short or small address space mode)")
 	}
 	t.Cleanup(runtime.GC)
 
@@ -552,8 +552,8 @@ func BenchmarkStringPadAndCase(b *testing.B) {
 }
 
 func TestReplaceAllEmptySurrogateMergePrecheck(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		t.Skip("allocates strings near MaxStringLength")
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates strings near MaxStringLength (skipped in short or small address space mode)")
 	}
 	t.Cleanup(runtime.GC)
 
@@ -581,8 +581,8 @@ func TestReplaceAllEmptySurrogateMergePrecheck(t *testing.T) {
 }
 
 func TestStringReplaceAllFunctionalOrderBeforeOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		t.Skip("allocates strings near MaxStringLength/2")
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates strings near MaxStringLength/2 (skipped in short or small address space mode)")
 	}
 	t.Cleanup(runtime.GC)
 

@@ -8,13 +8,13 @@ import (
 	"fmt"
 	"math/big"
 	"math/bits"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -680,9 +680,9 @@ func TestBigIntBitLenOverflowAndLimits(t *testing.T) {
 		cx.HostBigInt(over128, engine.ThrowOnOverflow)
 	})
 
-	// Huge word-count boundaries covering MaxBigIntBits+1 and 2^31 bits (which overflows 32-bit int
-	// in math/big.Int.BitLen on GOARCH=386). Skip on wasm where linear memory is tighter.
-	if runtime.GOARCH == "wasm" {
+	// Huge word-count boundaries covering MaxBigIntBits+1 and 2^31 bits (256 MiB per
+	// []big.Word allocation). Skip in short mode or on 32-bit / small address spaces.
+	if testing.Short() || limits.SmallAddressSpace {
 		return
 	}
 	for _, tc := range []struct {

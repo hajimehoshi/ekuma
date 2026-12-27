@@ -2010,8 +2010,8 @@ func TestAtomicsNotifyOrdering(t *testing.T) {
 }
 
 func TestHostNameLengthLimit(t *testing.T) {
-	if testing.Short() || raceEnabled || runtime.GOARCH == "wasm" {
-		t.Skip("allocates a string beyond the maximum length")
+	if testing.Short() || raceEnabled || limits.SmallAddressSpace {
+		t.Skip("allocates a string beyond the maximum length (skipped in short, race, or small address space mode)")
 	}
 	name := strings.Repeat("x", limits.MaxStringLength+1)
 	var vm ekuma.VM
@@ -2038,8 +2038,8 @@ func TestHostNameLengthLimit(t *testing.T) {
 }
 
 func TestImportMetaElementLimit(t *testing.T) {
-	if testing.Short() || raceEnabled || runtime.GOARCH == "wasm" {
-		t.Skip("allocates a slice near the element limit")
+	if testing.Short() || raceEnabled || limits.SmallAddressSpace {
+		t.Skip("allocates a slice near the element limit (skipped in short, race, or small address space mode)")
 	}
 	var vm ekuma.VM
 	vm.SetImportMeta(func(context.Context, *ekuma.Module) map[string]any {

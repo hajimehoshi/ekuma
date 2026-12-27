@@ -269,8 +269,8 @@ func TestRegExpStringIteratorReleasesInputAndMatcher(t *testing.T) {
 }
 
 func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		t.Skip("allocates strings near MaxStringLength/2")
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates strings near MaxStringLength/2 (skipped in short or small address space mode)")
 	}
 	t.Cleanup(runtime.GC)
 
@@ -325,8 +325,8 @@ func TestRegExpReplaceGetSubstitutionBeforeOverflow(t *testing.T) {
 }
 
 func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		t.Skip("allocates strings near MaxStringLength/2")
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates strings near MaxStringLength/2 (skipped in short or small address space mode)")
 	}
 	t.Cleanup(runtime.GC)
 
@@ -393,8 +393,8 @@ func TestRegExpReplaceCustomMatchAfterFastPathOverflow(t *testing.T) {
 }
 
 func TestRegExpSplitFlagsLengthOverflow(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		t.Skip("allocates a string of length MaxStringLength")
+	if testing.Short() || limits.SmallAddressSpace {
+		t.Skip("allocates a string of length MaxStringLength (skipped in short or small address space mode)")
 	}
 	t.Cleanup(runtime.GC)
 

@@ -37,19 +37,14 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		tightMaxGap = 8 << 20
 	)
 
-	shortMode := testing.Short()
+	shortMode := testing.Short() || limits.SmallAddressSpace
 	pickSize := func(full, scaled int) int {
 		if shortMode {
 			return scaled
 		}
 		return full
 	}
-	pickLarge := func(full, scaled int) int {
-		if shortMode || limits.SmallAddressSpace {
-			return scaled
-		}
-		return full
-	}
+	pickLarge := pickSize
 	scalePolls := func(n uint64) uint64 {
 		if !shortMode || n == 0 {
 			return n
@@ -392,11 +387,6 @@ func TestPollBudgetWatchdog(t *testing.T) {
 
 	t.Run("BytePacing", func(t *testing.T) {
 		blocks := pickSize(512, 64)
-		var scale uint64 = 1
-		if limits.SmallAddressSpace && !testing.Short() {
-			blocks = 64
-			scale = 8
-		}
 		evalSetup("pacing.js", fmt.Sprintf(`
 			const replacementBlock = "a".repeat(65536);
 			const matches = "a".repeat(%d);
@@ -404,11 +394,11 @@ func TestPollBudgetWatchdog(t *testing.T) {
 		`, blocks, blocks<<16))
 		// Allow one backing array growth, but require polls during the writes themselves.
 		growthGap := uint64(blocks) * (96 << 10)
-		runJS(t, "replaceAll", "matches.replaceAll('a', replacementBlock).length", 900/scale, growthGap, false)
-		runJS(t, "substitution", "replacementBlock.replace(/a+/, '$&'.repeat(matches.length)).length", 900/scale, growthGap, false)
-		runJS(t, "encodeURIComponent", "encodeURIComponent(span).length", 900/scale, growthGap, false)
-		runJS(t, "RegExp_escape", "RegExp.escape(span).length", 1350/scale, growthGap, false)
-		runJS(t, "join", "Array(matches.length).fill(replacementBlock).join('').length", 500/scale, growthGap, false)
+		runJS(t, "replaceAll", "matches.replaceAll('a', replacementBlock).length", 900, growthGap, false)
+		runJS(t, "substitution", "replacementBlock.replace(/a+/, '$&'.repeat(matches.length)).length", 900, growthGap, false)
+		runJS(t, "encodeURIComponent", "encodeURIComponent(span).length", 900, growthGap, false)
+		runJS(t, "RegExp_escape", "RegExp.escape(span).length", 1350, growthGap, false)
+		runJS(t, "join", "Array(matches.length).fill(replacementBlock).join('').length", 500, growthGap, false)
 	})
 
 	t.Run("ArrayPresize", func(t *testing.T) {
@@ -630,7 +620,7 @@ func TestFirstPollBudget(t *testing.T) {
 	ctx := t.Context()
 	shortRace := testing.Short() && raceEnabled
 	pickSize := func(full, scaled int) int {
-		if shortRace {
+		if shortRace || limits.SmallAddressSpace {
 			return scaled
 		}
 		return full
@@ -642,7 +632,7 @@ func TestFirstPollBudget(t *testing.T) {
 		return full
 	}
 	weakRemaining := 240000
-	if testing.Short() {
+	if testing.Short() || limits.SmallAddressSpace {
 		weakRemaining = 66000
 	}
 	cacheCount := 50000
@@ -983,7 +973,7 @@ func TestBufferCopyPolls(t *testing.T) {
 	ctx := t.Context()
 	bufSize := 32 << 20
 	var minPolls uint64 = 31
-	if testing.Short() {
+	if testing.Short() || limits.SmallAddressSpace {
 		bufSize = 4 << 20
 		minPolls = 3
 	}

@@ -87,9 +87,10 @@ func TestConcatShortSuffix(t *testing.T) {
 // TestConcatShortSuffixLengthLimit tests that appending a short string to a tail fails at the
 // string length limit.
 func TestConcatShortSuffixLengthLimit(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		// The memory of wasm never shrinks, so the tests that follow would lose it.
-		t.Skip("a tail at the string length limit takes 1 GiB")
+	if testing.Short() || limits.SmallAddressSpace {
+		// 32-bit virtual address spaces (including wasm, where linear memory never shrinks)
+		// cannot reliably sustain a 1 GiB tail allocation.
+		t.Skip("a tail at the string length limit takes 1 GiB (skipped in short or small address space mode)")
 	}
 	// The memory of the tail goes back before the tests that follow.
 	t.Cleanup(runtime.GC)
@@ -122,9 +123,10 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 // RangeError on intermediate string-length overflow before evaluating or coercing later operands,
 // including across >64 operands.
 func TestConcatChainOverflowEvalOrder(t *testing.T) {
-	if testing.Short() || runtime.GOARCH == "wasm" {
-		// The memory of wasm never shrinks, so the tests that follow would lose it.
-		t.Skip("strings near MaxStringLength take too much memory in short or wasm mode")
+	if testing.Short() || limits.SmallAddressSpace {
+		// 32-bit virtual address spaces (including wasm, where linear memory never shrinks)
+		// cannot reliably sustain multiple allocations near MaxStringLength/2.
+		t.Skip("strings near MaxStringLength take too much memory in short or small address space mode")
 	}
 	t.Cleanup(runtime.GC)
 

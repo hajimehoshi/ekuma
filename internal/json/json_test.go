@@ -468,8 +468,8 @@ func TestParseValueStringBacking(t *testing.T) {
 
 func TestStringifyObjectValueBeforeKey(t *testing.T) {
 	t.Run("oversized_key_omitted_or_value_throws_first", func(t *testing.T) {
-		if testing.Short() || runtime.GOARCH == "wasm" {
-			t.Skip("allocates a large key near MaxStringLength/6")
+		if testing.Short() || limits.SmallAddressSpace {
+			t.Skip("allocates a large key near MaxStringLength/6 (skipped in short or small address space mode)")
 		}
 		t.Cleanup(runtime.GC)
 

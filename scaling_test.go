@@ -6,7 +6,6 @@ package ekuma_test
 import (
 	"context"
 	"fmt"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -67,7 +66,7 @@ func measureScalingRun(t *testing.T, tc scalingCase, size int) uint64 {
 func assertLinearScaling(t *testing.T, tc scalingCase) {
 	t.Helper()
 	n := tc.n
-	if (testing.Short() || runtime.GOARCH == "wasm" || limits.SmallAddressSpace) && tc.shortN > 0 {
+	if (testing.Short() || limits.SmallAddressSpace) && tc.shortN > 0 {
 		n = tc.shortN
 	}
 
