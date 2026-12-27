@@ -402,6 +402,8 @@ func (q *finalizationQueue) nextDeadCell(poller poll.Poller) (*FinalizationRegis
 // NewFinalizationRegistryObject returns a FinalizationRegistry object with the prototype proto
 // and the cleanup callback callback.
 func (cx *ExecutionContext) NewFinalizationRegistryObject(proto *heap.Object, callback *heap.Object) *heap.Object {
+	poll.BeforeAllocFor[FinalizationRegistry](cx, 1)
+	poll.BeforeAllocFor[cellCleanups](cx, 1)
 	if cx.finalization == nil {
 		cx.finalization = &finalizationQueue{
 			mailbox: weak.Make(&cx.mailbox),

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -67,14 +68,21 @@ func (cx *ExecutionContext) dynamicImportAttributes(o *heap.Object) []bytecode.I
 		if !ok || !d.Enumerable() {
 			continue
 		}
+		v := cx.Get(o, k)
+		if len(entries) == cap(entries) {
+			entries = GrowList(cx, entries, heap.MaxValueSliceLen())
+		}
 		entries = append(entries, entry{
 			key:   cx.KeyString(k),
-			value: cx.Get(o, k),
+			value: v,
 		})
 	}
 	cx.FinishPollAt(int64(len(keys)))
 	// All attribute getters run before their values are checked.
 	var attrs []bytecode.ImportAttribute
+	if len(entries) > 0 {
+		attrs = poll.MakeSliceCap[bytecode.ImportAttribute](cx, 0, len(entries))
+	}
 	for i, e := range entries {
 		cx.PollAt(int64(i))
 		if !e.value.IsString() {

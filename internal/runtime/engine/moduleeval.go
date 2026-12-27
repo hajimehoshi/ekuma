@@ -598,6 +598,7 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 		res     []*Module
 		resSet  map[*Module]bool
 	}
+	var pacer poll.Pacer
 	appendUnique := func(f *frame, dep *Module) {
 		if f.resSet == nil && len(f.res) < minListedSet {
 			//ekuma:bounded-stdlib slices.Contains bounded to minListedSet (16)
@@ -607,18 +608,26 @@ func (m *Module) asyncTransitiveDependencies(cx *ExecutionContext, cache *epochD
 			return
 		}
 		if f.resSet == nil {
-			f.resSet = make(map[*Module]bool, 2*minListedSet)
-			//ekuma:bounded-loop copies at most minListedSet (16) elements when promoting slice to set
+			f.resSet = poll.MakeMap[*Module, bool](cx, max(len(f.res)+1, 2*minListedSet))
 			for _, d := range f.res {
+				pacer.Step(cx)
 				f.resSet[d] = true
 			}
 		}
 		if !f.resSet[dep] {
+			poll.BeforeAllocFor[struct {
+				key   *Module
+				value bool
+			}](cx, 1)
 			f.resSet[dep] = true
+			if len(f.res) == cap(f.res) {
+				grown := poll.MakeSliceCap[*Module](cx, len(f.res), max(2*minListedSet, len(f.res)+len(f.res)/2))
+				poll.Copy(cx, grown, f.res)
+				f.res = grown
+			}
 			f.res = append(f.res, dep)
 		}
 	}
-	var pacer poll.Pacer
 	mergeRes := func(dst *frame, src []*Module) {
 		if len(src) == 0 {
 			return

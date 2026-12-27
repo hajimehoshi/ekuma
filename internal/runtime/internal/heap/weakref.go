@@ -5,6 +5,8 @@ package heap
 
 import (
 	"weak"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // CanBeHeldWeakly implements CanBeHeldWeakly.
@@ -41,9 +43,11 @@ type keptObjects struct {
 	objects map[*Object]struct{}
 }
 
-func (k *keptObjects) add(o *Object) {
+func (k *keptObjects) add(p poll.Poller, o *Object) {
 	if k.objects == nil {
-		k.objects = map[*Object]struct{}{}
+		k.objects = poll.MakeMap[*Object, struct{}](p, 1)
+	} else if _, ok := k.objects[o]; !ok {
+		poll.BeforeAllocFor[*Object](p, 1)
 	}
 	k.objects[o] = struct{}{}
 }
@@ -54,7 +58,7 @@ func (k *keptObjects) clear() {
 
 // AddToKeptObjects implements AddToKeptObjects: o stays alive until the current job ends.
 func (sp *Space) AddToKeptObjects(o *Object) {
-	sp.keptObjects.add(o)
+	sp.keptObjects.add(&sp.Poller, o)
 }
 
 // SpaceClearKeptObjects implements ClearKeptObjects.

@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -273,6 +274,9 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 	// The instance elements run in the order of InitializeInstanceElements: the private
 	// methods, the initializers of the methods and then the fields.
 	var fields []heap.ClassElement
+	if len(instanceMethodInitializers) > 0 {
+		fields = poll.MakeSliceCap[heap.ClassElement](cx, 0, len(instanceMethodInitializers))
+	}
 	for i, init := range instanceMethodInitializers {
 		cx.PollAt(int64(i))
 		fields = append(fields, heap.ClassElement{
@@ -322,6 +326,9 @@ func (e *elementDef) appendPrivateElements(cx *ExecutionContext, elems []heap.Cl
 	}
 	switch e.kind {
 	case bytecode.ElemMethod:
+		if len(elems) == cap(elems) {
+			elems = GrowList(cx, elems, heap.MaxValueSliceLen())
+		}
 		elems = append(elems, heap.ClassElement{
 			Kind: bytecode.ElemMethod,
 			Key:  e.key,
@@ -343,6 +350,9 @@ func (e *elementDef) appendElements(cx *ExecutionContext, elems []heap.ClassElem
 	elems = e.appendPrivateElements(cx, elems)
 	switch e.kind {
 	case bytecode.ElemAccessor:
+		if len(elems) == cap(elems) {
+			elems = GrowList(cx, elems, heap.MaxValueSliceLen())
+		}
 		elems = append(elems, heap.ClassElement{
 			Kind: bytecode.ElemField,
 			Key:  heap.RawObjectValue(e.storage),
@@ -350,6 +360,9 @@ func (e *elementDef) appendElements(cx *ExecutionContext, elems []heap.ClassElem
 			Dec:  e.dec,
 		})
 	case bytecode.ElemField:
+		if len(elems) == cap(elems) {
+			elems = GrowList(cx, elems, heap.MaxValueSliceLen())
+		}
 		elems = append(elems, heap.ClassElement{
 			Kind: bytecode.ElemField,
 			Key:  e.key,
@@ -583,6 +596,9 @@ func addInitializerFunction(cx *ExecutionContext, this heap.Value, args []heap.V
 	}
 	if int64(len(*st.initializers)) >= heap.MaxValueSliceLen() {
 		cx.ThrowRangeError("too many initializers")
+	}
+	if len(*st.initializers) == cap(*st.initializers) {
+		*st.initializers = GrowList(cx, *st.initializers, heap.MaxValueSliceLen())
 	}
 	*st.initializers = append(*st.initializers, heap.ValueRawObject(init))
 	return heap.Undefined
