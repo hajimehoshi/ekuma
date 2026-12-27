@@ -159,9 +159,6 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 	var out []big.Word
 	if i.Sign() >= 0 {
 		low := min(len(src), nWords)
-		if low >= poll.Interval/8 {
-			cx.Poll()
-		}
 		out = poll.MakeSlice[big.Word](cx, low)
 		for k := range low {
 			cx.PollAt(int64(k))
@@ -172,9 +169,6 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 			out[nWords-1] &= topMask
 		}
 	} else {
-		if nWords >= poll.Interval/8 {
-			cx.Poll()
-		}
 		out = poll.MakeSlice[big.Word](cx, nWords)
 		carry := uint(1)
 		for k := range nWords {

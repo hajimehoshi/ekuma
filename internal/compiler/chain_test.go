@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
@@ -393,13 +394,10 @@ func TestModuleRequestAttributesScalingAndPoll(t *testing.T) {
 		}
 	}
 
-	// Verify cancellation during attribute sorting/hashing on a single import with many attributes.
+	// Verify cancellation during attribute allocation/sorting/hashing on a single import with many attributes.
 	var wide strings.Builder
 	wide.WriteString(`import "m" with { `)
-	attrCount := 4000
-	if limits.SmallAddressSpace {
-		attrCount = 1500
-	}
+	attrCount := poll.AllocLimit[bytecode.ImportAttribute]() + 1
 	for i := range attrCount {
 		if i > 0 {
 			wide.WriteString(", ")
