@@ -115,12 +115,6 @@ func ChunkFor[T any]() int {
 	return min(Chunk, max(1, maxChunkBytes/size))
 }
 
-// BeforeAlloc polls before reserving more than [Interval] entries.
-// Deprecated: use [BeforeAllocFor] or [BeforeAllocBytes]. Kept temporarily for Wave 2E cleanup.
-func BeforeAlloc[N ~int | ~int64 | ~uint32](p Poller, n N) {
-	BeforeAllocBytes(p, int64(n))
-}
-
 // BeforeAllocBytes polls before reserving bytes bytes.
 // A nil poller is ignored.
 func BeforeAllocBytes(p Poller, bytes int64) {

@@ -1673,6 +1673,30 @@ func TestFormatResidualWorkPolls(t *testing.T) {
 				_, _ = f.FormatRangeToStringLimited(p, x, y, 1<<20)
 			},
 		},
+		{
+			name: "ParseDecimalDigits",
+			run: func(p poll.Poller) {
+				_ = number.Parse(p, strings.Repeat("1", 4096))
+			},
+		},
+		{
+			name: "ParseRadixDigits",
+			run: func(p poll.Poller) {
+				_ = number.Parse(p, "0x"+strings.Repeat("f", 4096))
+			},
+		},
+		{
+			name: "ParseLeadingZeros",
+			run: func(p poll.Poller) {
+				_ = number.Parse(p, strings.Repeat("0", 4096)+"1")
+			},
+		},
+		{
+			name: "ParseTrailingZeros",
+			run: func(p poll.Poller) {
+				_ = number.Parse(p, "1."+strings.Repeat("0", 4096))
+			},
+		},
 	}
 
 	for _, tc := range cases {

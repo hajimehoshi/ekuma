@@ -151,9 +151,20 @@ type operands struct {
 const pollStep = 1 << 16
 
 func indexDot(poller poll.Poller, s string) int {
-	if poller == nil || len(s) <= pollStep {
-		//ekuma:bounded-chunk chunked by pollChunk (64 KiB)
+	if poller == nil || len(s) < poll.WorkThreshold {
+		//ekuma:bounded-chunk bounded by poll.WorkThreshold when poller != nil
 		return strings.IndexByte(s, '.')
+	}
+	if len(s) <= pollStep {
+		k := strings.IndexByte(s, '.')
+		scanned := len(s)
+		if k >= 0 {
+			scanned = k + 1
+		}
+		if scanned >= poll.WorkThreshold {
+			poll.Work(poller, scanned)
+		}
+		return k
 	}
 	for i, end := range poll.Ranges(poller, len(s), pollStep) {
 		if k := strings.IndexByte(s[i:end], '.'); k >= 0 {
@@ -164,29 +175,49 @@ func indexDot(poller poll.Poller, s string) int {
 }
 
 func trimLeftZeros(poller poll.Poller, s string) string {
-	if poller == nil || len(s) <= pollStep {
-		//ekuma:bounded-chunk chunked by pollChunk (64 KiB)
+	if poller == nil || len(s) < poll.WorkThreshold {
+		//ekuma:bounded-chunk bounded by poll.WorkThreshold when poller != nil
 		return strings.TrimLeft(s, "0")
 	}
-	i := 0
+	if len(s) <= pollStep {
+		trimmed := strings.TrimLeft(s, "0")
+		if scanned := len(s) - len(trimmed); scanned >= poll.WorkThreshold {
+			poll.Work(poller, scanned)
+		}
+		return trimmed
+	}
+	var i int
+	var polled bool
 	for {
 		end := i + min(pollStep, len(s)-i)
 		for i < end && s[i] == '0' {
 			i++
 		}
 		if i < end || i == len(s) {
+			if !polled && i >= poll.WorkThreshold {
+				poll.Work(poller, i)
+			}
 			return s[i:]
 		}
 		poller.Poll()
+		polled = true
 	}
 }
 
 func trimRightZeros(poller poll.Poller, s string) string {
-	if poller == nil || len(s) <= pollStep {
-		//ekuma:bounded-chunk chunked by pollChunk (64 KiB)
+	if poller == nil || len(s) < poll.WorkThreshold {
+		//ekuma:bounded-chunk bounded by poll.WorkThreshold when poller != nil
 		return strings.TrimRight(s, "0")
 	}
+	if len(s) <= pollStep {
+		trimmed := strings.TrimRight(s, "0")
+		if scanned := len(s) - len(trimmed); scanned >= poll.WorkThreshold {
+			poll.Work(poller, scanned)
+		}
+		return trimmed
+	}
 	i := len(s)
+	var polled bool
 	for {
 		start := max(0, i-pollStep)
 		//ekuma:bounded-chunk inner loop scans at most pollStep bytes per poll in outer loop
@@ -194,9 +225,13 @@ func trimRightZeros(poller poll.Poller, s string) string {
 			i--
 		}
 		if i > start || i == 0 {
+			if !polled && len(s)-i >= poll.WorkThreshold {
+				poll.Work(poller, len(s)-i)
+			}
 			return s[:i]
 		}
 		poller.Poll()
+		polled = true
 	}
 }
 

@@ -120,47 +120,65 @@ func callPoll(poller poll.Poller) {
 }
 
 func skipDecimalDigits(poller poll.Poller, s string, i int) int {
+	start := i
+	var polled bool
 	for {
 		end := i + min(scanStep, len(s)-i)
 		for i < end && '0' <= s[i] && s[i] <= '9' {
 			i++
 		}
 		if i < end || i == len(s) {
+			if !polled && i-start >= poll.WorkThreshold {
+				poll.Work(poller, i-start)
+			}
 			return i
 		}
 		callPoll(poller)
+		polled = true
 	}
 }
 
 func skipRadixDigits(poller poll.Poller, s string, i, radix int) int {
+	start := i
+	var polled bool
 	for {
 		end := i + min(scanStep, len(s)-i)
 		for i < end && numconv.DigitValue(s[i]) < radix {
 			i++
 		}
 		if i < end || i == len(s) {
+			if !polled && i-start >= poll.WorkThreshold {
+				poll.Work(poller, i-start)
+			}
 			return i
 		}
 		callPoll(poller)
+		polled = true
 	}
 }
 
 func trimLeftZeros(poller poll.Poller, s string) string {
-	i := 0
+	var i int
+	var polled bool
 	for {
 		end := i + min(scanStep, len(s)-i)
 		for i < end && s[i] == '0' {
 			i++
 		}
 		if i < end || i == len(s) {
+			if !polled && i >= poll.WorkThreshold {
+				poll.Work(poller, i)
+			}
 			return s[i:]
 		}
 		callPoll(poller)
+		polled = true
 	}
 }
 
 func trimRightZeros(poller poll.Poller, s string) string {
 	i := len(s)
+	var polled bool
 	for {
 		start := max(0, i-scanStep)
 		//ekuma:bounded-loop inner loop scans at most scanStep bytes per poll in outer loop
@@ -168,9 +186,13 @@ func trimRightZeros(poller poll.Poller, s string) string {
 			i--
 		}
 		if i > start || i == 0 {
+			if !polled && len(s)-i >= poll.WorkThreshold {
+				poll.Work(poller, len(s)-i)
+			}
 			return s[:i]
 		}
 		callPoll(poller)
+		polled = true
 	}
 }
 

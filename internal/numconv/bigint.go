@@ -16,8 +16,14 @@ import (
 // other than a power of two in one step, and the number of digits between polls otherwise.
 const parseLeafDigits = 1 << 13
 
+// parseLeafPollWeight advances a [poll.Pacer] so parsePow2Digits polls every [parseLeafDigits] digits.
+const parseLeafPollWeight = poll.Interval / parseLeafDigits
+
 // formatLeafBits is the size in bits up to which FormatBigInt converts an integer in one step.
 const formatLeafBits = 1 << 15
+
+// formatLeafPollWeight advances a [poll.Pacer] so formatBigDigits zero-padding polls every [formatLeafBits] bytes.
+const formatLeafPollWeight = poll.Interval / formatLeafBits
 
 // ParseBigInt returns the integer that the digits s denote in the radix, which is from 2 to 36.
 // It reports false when s is empty or has a character other than such a digit. poller, which may
@@ -58,15 +64,28 @@ func validDigits(poller poll.Poller, s string, radix int) bool {
 	if s == "" {
 		return false
 	}
-	for i := 0; i < len(s); i++ {
-		if poller != nil && i%(1<<20) == 0 {
-			poller.Poll()
+	var i int
+	var polled bool
+	for {
+		end := i + min(scanStep, len(s)-i)
+		for i < end && DigitValue(s[i]) < radix {
+			i++
 		}
-		if DigitValue(s[i]) >= radix {
+		if i < end {
+			if !polled && i+1 >= poll.WorkThreshold {
+				poll.Work(poller, i+1)
+			}
 			return false
 		}
+		if i == len(s) {
+			if !polled && i >= poll.WorkThreshold {
+				poll.Work(poller, i)
+			}
+			return true
+		}
+		callPoll(poller)
+		polled = true
 	}
-	return true
 }
 
 // pow2WordCount returns the number of words of width wordBits needed to represent digitLen
@@ -99,10 +118,9 @@ func parsePow2Digits(poller poll.Poller, s string, shift int) *big.Int {
 	words := poll.MakeSlice[big.Word](poller, wordCount)
 	var w big.Word
 	var n, wi int
+	var pacer poll.Pacer
 	for i := len(s) - 1; i >= 0; i-- {
-		if poller != nil && i%parseLeafDigits == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, parseLeafPollWeight)
 		d := big.Word(DigitValue(s[i]))
 		w |= d << n
 		n += shift
@@ -117,6 +135,7 @@ func parsePow2Digits(poller poll.Poller, s string, shift int) *big.Int {
 	if n > 0 {
 		words[wi] = w
 	}
+	pacer.Flush(poller)
 	return new(big.Int).SetBits(words)
 }
 
@@ -250,12 +269,12 @@ func formatBigDigits(poller poll.Poller, sb *poll.StringBuilder, x *big.Int, rad
 		if x.Sign() == 0 {
 			s = ""
 		}
-		for i := range width - len(s) {
+		var pacer poll.Pacer
+		for range width - len(s) {
+			pacer.Steps(poller, formatLeafPollWeight)
 			sb.AppendByte(poller, '0')
-			if i%formatLeafBits == formatLeafBits-1 {
-				callPoll(poller)
-			}
 		}
+		pacer.Flush(poller)
 		sb.WriteString(poller, s)
 		return
 	}

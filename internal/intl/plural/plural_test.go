@@ -10,6 +10,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/plural"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestSelect(t *testing.T) {
@@ -226,6 +227,67 @@ func BenchmarkPluralSelectRange(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				_ = plural.SelectRange(tc.locale, tc.start, tc.end)
+			}
+		})
+	}
+}
+
+type residualPoller struct {
+	debt  int
+	polls int
+}
+
+func (p *residualPoller) Poll() {
+	p.polls++
+}
+
+func (p *residualPoller) ChargeAlloc(n int) {
+	p.debt += n
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestSelectResidualWorkPolls(t *testing.T) {
+	cases := []struct {
+		name   string
+		locale locale.CLDR
+		s      string
+	}{
+		{
+			name:   "indexDot no dot",
+			locale: "en",
+			s:      strings.Repeat("1", 4096),
+		},
+		{
+			name:   "indexDot early dot",
+			locale: "en",
+			s:      strings.Repeat("1", 4096) + ".5",
+		},
+		{
+			name:   "trimLeftZeros",
+			locale: "en",
+			s:      strings.Repeat("0", 4096) + "1",
+		},
+		{
+			name:   "trimRightZeros",
+			locale: "is",
+			s:      "1." + strings.Repeat("0", 4096),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p residualPoller
+			for range poll.Interval/4096 + 2 {
+				_ = plural.Select(&p, tc.locale, false, tc.s, 0)
+				if p.polls > 0 {
+					break
+				}
+			}
+			if p.polls == 0 {
+				t.Errorf("%s: repeated sub-interval Select calls did not trigger Poll", tc.name)
 			}
 		})
 	}

@@ -318,22 +318,45 @@ func (p *residualPoller) ChargeAlloc(n int) {
 }
 
 func TestBoundariesResidualWorkPolls(t *testing.T) {
-	rs := []rune("a" + strings.Repeat("\u0301", 512))
-	var p residualPoller
-	segment.Boundaries(&p, unicodeversion.Default(), segment.Word, rs, "en")
-	if p.polls != 0 {
-		t.Errorf("single sub-interval Boundaries polled %d times, want 0", p.polls)
-	}
-	if p.debt == 0 {
-		t.Error("single sub-interval Boundaries charged no residual work")
-	}
-	for range poll.Interval/512 + 1 {
+	t.Run("Word", func(t *testing.T) {
+		rs := []rune("a" + strings.Repeat("\u0301", 512))
+		var p residualPoller
 		segment.Boundaries(&p, unicodeversion.Default(), segment.Word, rs, "en")
-		if p.polls > 0 {
-			break
+		if p.polls != 0 {
+			t.Errorf("single sub-interval Boundaries polled %d times, want 0", p.polls)
 		}
-	}
-	if p.polls == 0 {
-		t.Error("repeated sub-interval Boundaries calls did not accumulate residual work to trigger Poll")
-	}
+		if p.debt == 0 {
+			t.Error("single sub-interval Boundaries charged no residual work")
+		}
+		for range poll.Interval/512 + 1 {
+			segment.Boundaries(&p, unicodeversion.Default(), segment.Word, rs, "en")
+			if p.polls > 0 {
+				break
+			}
+		}
+		if p.polls == 0 {
+			t.Error("repeated sub-interval Boundaries calls did not accumulate residual work to trigger Poll")
+		}
+	})
+
+	t.Run("Grapheme", func(t *testing.T) {
+		rs := []rune(strings.Repeat("a", 4096))
+		var p residualPoller
+		segment.Boundaries(&p, unicodeversion.Default(), segment.Grapheme, rs, "en")
+		if p.polls != 0 {
+			t.Errorf("single sub-interval Grapheme Boundaries polled %d times, want 0", p.polls)
+		}
+		if p.debt == 0 {
+			t.Error("single sub-interval Grapheme Boundaries charged no residual work")
+		}
+		for range poll.Interval/4096 + 1 {
+			segment.Boundaries(&p, unicodeversion.Default(), segment.Grapheme, rs, "en")
+			if p.polls > 0 {
+				break
+			}
+		}
+		if p.polls == 0 {
+			t.Error("repeated sub-interval Grapheme Boundaries calls did not accumulate residual work to trigger Poll")
+		}
+	})
 }

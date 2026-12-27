@@ -1122,3 +1122,45 @@ func TestParseSmallBigIntChargesWork(t *testing.T) {
 		t.Error("expected repeated ParseSmallBigInt calls on whitespace-padded strings to trigger a poll via cumulative work charging")
 	}
 }
+
+func TestBigIntResidualWorkPolls(t *testing.T) {
+	t.Run("validDigits invalid tail", func(t *testing.T) {
+		in := strings.Repeat("1", 4096) + "!"
+		var p workDebtPoller
+		for range poll.Interval/len(in) + 2 {
+			if _, ok := numconv.ParseBigInt(&p, in, 10); ok {
+				t.Fatalf("ParseBigInt unexpectedly succeeded on invalid input")
+			}
+		}
+		if p.polls == 0 {
+			t.Error("repeated invalid-digit ParseBigInt calls did not trigger Poll")
+		}
+	})
+
+	t.Run("parsePow2Digits sub-threshold", func(t *testing.T) {
+		in := strings.Repeat("f", 2048)
+		var p workDebtPoller
+		for range poll.Interval/len(in) + 2 {
+			z, ok := numconv.ParseBigInt(&p, in, 16)
+			if !ok || z.BitLen() != len(in)*4 {
+				t.Fatalf("ParseBigInt = (%v, %v), want %d-bit value", z, ok, len(in)*4)
+			}
+		}
+		if p.polls == 0 {
+			t.Error("repeated sub-threshold hex ParseBigInt calls did not trigger Poll")
+		}
+	})
+
+	t.Run("formatBigDigits zero padding", func(t *testing.T) {
+		// 10^10000 exceeds formatLeafBits (32768 bits) and has a zero low half that triggers zero-padding.
+		x := new(big.Int).Exp(big.NewInt(10), big.NewInt(10000), nil)
+		var p workDebtPoller
+		got := numconv.FormatBigInt(&p, x, 10)
+		if len(got) != 10001 || got[0] != '1' {
+			t.Fatalf("FormatBigInt(10^10000) length = %d, want 10001", len(got))
+		}
+		if p.charged == 0 {
+			t.Error("FormatBigInt zero-padding loop charged no residual work")
+		}
+	})
+}

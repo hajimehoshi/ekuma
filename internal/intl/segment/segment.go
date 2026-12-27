@@ -239,14 +239,13 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 	language, _, _ := strings.Cut(locale, "-")
 	greekSentence := g == Sentence && language == "el"
 	var dictionaryWords bool
+	var dp poll.Pacer
 	const smallProps = 1 << 17
 	var ps []propertyIndex
 	if len(rs) <= smallProps || poller == nil {
 		ps = poll.MakeSlice[propertyIndex](poller, len(rs))
 		for i, r := range rs {
-			if poller != nil && i%pollSteps == pollSteps-1 {
-				poller.Poll()
-			}
+			dp.Steps(poller, pollWeight)
 			p := props(table, meta, r)
 			if g == Word && scriptOf(p) != otherScript {
 				dictionaryWords = true
@@ -258,10 +257,8 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 		}
 	} else {
 		ps = poll.MakeSliceCap[propertyIndex](poller, 0, smallProps)
-		for i, r := range rs {
-			if i%pollSteps == 0 {
-				poller.Poll()
-			}
+		for _, r := range rs {
+			dp.Steps(poller, pollWeight)
 			p := props(table, meta, r)
 			if g == Word && scriptOf(p) != otherScript {
 				dictionaryWords = true
@@ -283,12 +280,9 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 	case Sentence:
 		ss.advance(ps, 0)
 	}
-	var dp poll.Pacer
 	bs = append(bs, 0)
 	for i := 1; i < len(rs); i++ {
-		if poller != nil && i%pollSteps == 0 {
-			poller.Poll()
-		}
+		dp.Steps(poller, pollWeight)
 		var brk bool
 		switch g {
 		case Grapheme:

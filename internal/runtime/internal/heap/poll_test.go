@@ -135,3 +135,52 @@ func TestSubIntervalResidualWork(t *testing.T) {
 		}
 	})
 }
+
+func TestObjectRoomAllocAccounting(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		make func(*heap.RealmPart, int) *heap.Object
+	}{
+		{
+			name: "RealmNewEmptyObjectWithRoom",
+			make: heap.RealmNewEmptyObjectWithRoom,
+		},
+		{
+			name: "RealmNewOrdinaryObjectWithTailRoom",
+			make: heap.RealmNewOrdinaryObjectWithTailRoom,
+		},
+	}
+
+	overLimit := poll.AllocLimit[heap.Value]() + 1
+	halfLimit := poll.AllocLimit[heap.Value]()/2 + 1
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/over_limit_polls_immediately", func(t *testing.T) {
+			r := heap.NewTestArrayRealm()
+			heap.PollerStartPollWatchdog(&r.Poller, 0, nil)
+			defer heap.PollerStopPollWatchdog(&r.Poller)
+
+			_ = tc.make(r, overLimit)
+			polls, _ := heap.PollerStopPollWatchdog(&r.Poller)
+			if polls != 1 {
+				t.Errorf("polls = %d, want 1", polls)
+			}
+		})
+
+		t.Run(tc.name+"/sub_limit_accumulates", func(t *testing.T) {
+			r := heap.NewTestArrayRealm()
+			heap.PollerStartPollWatchdog(&r.Poller, 0, nil)
+			defer heap.PollerStopPollWatchdog(&r.Poller)
+
+			for range 8 {
+				_ = tc.make(r, halfLimit)
+			}
+			polls, _ := heap.PollerStopPollWatchdog(&r.Poller)
+			if polls != 4 {
+				t.Errorf("polls = %d, want 4", polls)
+			}
+		})
+	}
+}
