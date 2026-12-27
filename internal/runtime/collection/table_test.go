@@ -1041,3 +1041,87 @@ func TestTableDynamicMaxEntries(t *testing.T) {
 		})
 	}
 }
+
+type workChargerPoller struct {
+	polls   int
+	debt    int
+	charges []int
+}
+
+func (p *workChargerPoller) Poll() {
+	p.polls++
+	p.debt = 0
+}
+
+func (p *workChargerPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	p.charges = append(p.charges, bytes)
+	if bytes >= poll.Interval-p.debt {
+		p.Poll()
+		return
+	}
+	p.debt += bytes
+}
+
+func TestTableSubIntervalResidualWork(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Keys", func(t *testing.T) {
+		var tab collection.Table
+		const n = 2000
+		for i := range n {
+			tab.Set(nil, heap.Number(float64(i)), heap.Undefined)
+		}
+
+		var p workChargerPoller
+		keys := tab.Keys(&p)
+		if len(keys) != n {
+			t.Fatalf("len(Keys) = %d, want %d", len(keys), n)
+		}
+		if len(p.charges) < 2 || p.charges[len(p.charges)-1] != n {
+			t.Errorf("Keys charges = %v, want trailing residual work charge of %d", p.charges, n)
+		}
+
+		// Repeated sub-interval calls must accumulate debt and trigger polls.
+		const repeats = poll.Interval/n + 2
+		for range repeats {
+			_ = tab.Keys(&p)
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after %d Keys calls over %d entries, want > 0", repeats+1, n)
+		}
+	})
+
+	t.Run("nextAfterDeletion", func(t *testing.T) {
+		var tab collection.Table
+		const total = 4000
+		const tombstones = 1900
+		for i := range total {
+			tab.Set(nil, heap.Number(float64(i)), heap.Undefined)
+		}
+		// Keep entry 0 and entries > tombstones live so head stays at 0 and
+		// live count remains above half of total (avoiding compaction).
+		for i := 1; i <= tombstones; i++ {
+			tab.Delete(nil, heap.Number(float64(i)))
+		}
+
+		var p workChargerPoller
+		const repeats = poll.Interval/tombstones + 2
+		for range repeats {
+			c := tab.Start()
+			k0, _, ok := tab.Next(&p, &c)
+			if !ok || k0.Number() != 0 {
+				t.Fatalf("first Next = (%v, %t), want (0, true)", k0, ok)
+			}
+			k1, _, ok := tab.Next(&p, &c)
+			if !ok || k1.Number() != float64(tombstones+1) {
+				t.Fatalf("second Next = (%v, %t), want (%d, true)", k1, ok, tombstones+1)
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after %d tombstone scans of %d entries, want > 0", repeats, tombstones)
+		}
+	})
+}

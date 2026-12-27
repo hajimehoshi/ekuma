@@ -416,15 +416,16 @@ const (
 // for an interruption while it looks at many.
 func (s *Shape) HasEnumerableString() bool {
 	if s.private {
-		var n int
+		var i int64
 		for k, p := range s.table {
+			PollerPollAtIndex(&s.space.Poller, i)
+			i++
 			if isEnumerableString(k, p.flags) {
+				PollerFinishPollAt(&s.space.Poller, i)
 				return true
 			}
-			if n++; n%poll.Interval == 0 {
-				s.space.Poll()
-			}
 		}
+		PollerFinishPollAt(&s.space.Poller, i)
 		return false
 	}
 	// A shared shape does not change.
@@ -1103,10 +1104,9 @@ func (o *Object) compact(poller poll.Poller) {
 	o.ensureArraySlotMeta()
 	slots := o.slotsSlice()
 	n := 0
+	var pacer poll.Pacer
 	for i, k := range s.order {
-		if poller != nil && i > 0 && i&(poll.Interval-1) == 0 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if k == nil {
 			continue
 		}
@@ -1117,6 +1117,7 @@ func (o *Object) compact(poller poll.Poller) {
 		slots[n] = slots[i]
 		n++
 	}
+	pacer.Flush(poller)
 	poll.Clear(poller, s.order[n:])
 	s.order = s.order[:n]
 	o.truncateSlots(n)

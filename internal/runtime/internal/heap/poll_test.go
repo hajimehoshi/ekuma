@@ -78,3 +78,60 @@ func TestPollerAllocDebt(t *testing.T) {
 		}
 	})
 }
+
+func TestSubIntervalResidualWork(t *testing.T) {
+	t.Parallel()
+
+	t.Run("joinShort", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		const n = 4000
+		elems := make([]heap.Value, n)
+		empty := r.NewString("")
+		for i := range elems {
+			elems[i] = empty
+		}
+		arr := heap.RealmNewArrayUnpolled(r, elems)
+
+		heap.PollerStartPollWatchdog(&r.Poller, 0, nil)
+		defer heap.PollerStopPollWatchdog(&r.Poller)
+
+		const repeats = 20
+		for range repeats {
+			v, res := heap.RealmJoinStrings(r, arr, n, ",")
+			if res != heap.FastOK {
+				t.Fatalf("RealmJoinStrings result = %v, want FastOK", res)
+			}
+			if got := len(v.String()); got != n-1 {
+				t.Fatalf("len(joined) = %d, want %d", got, n-1)
+			}
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Poller)
+		if polls == 0 {
+			t.Errorf("polls = 0 after %d joinShort calls of %d elements, want > 0", repeats, n)
+		}
+	})
+
+	t.Run("ObjectHasElement", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		const n = 4000
+		elems := make([]heap.Value, n)
+		for i := range elems {
+			elems[i] = heap.Hole
+		}
+		arr := heap.RealmNewArrayUnpolled(r, elems)
+
+		heap.PollerStartPollWatchdog(&r.Poller, 0, nil)
+		defer heap.PollerStopPollWatchdog(&r.Poller)
+
+		const repeats = 20
+		for range repeats {
+			if heap.ObjectHasElement(arr) {
+				t.Fatalf("ObjectHasElement returned true for all-hole array")
+			}
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Poller)
+		if polls == 0 {
+			t.Errorf("polls = 0 after %d ObjectHasElement scans of %d holes, want > 0", repeats, n)
+		}
+	})
+}

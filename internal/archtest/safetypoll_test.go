@@ -7019,24 +7019,8 @@ func BadFallthrough(ag *agent, n int64) {
 // modulo or power-of-two bitmask against a poll interval constant without a residual accounting
 // call in the same function. Prefer poll.Pacer + Flush for new code.
 var manualModuloPollAllowlist = map[string]string{
-	"runtime/collection.Table.Keys":                       "legacy bitmask poll counter; migrate to poll.Pacer",
-	"runtime/collection.Table.Next":                       "legacy bitmask poll counter; migrate to poll.Pacer",
-	"runtime/collection.Table.copyLive":                   "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/collection.Table.growSlots":                  "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/collection.Table.nextAfterDeletion":          "legacy bitmask poll counter; migrate to poll.Pacer",
-	"runtime/collection.Table.reindex":                    "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/engine.agent.PollAt":                         "PollAt primitive; callers enforced by TestPollAtResidualAccounting",
-	"runtime/internal/heap.Object.compact":                "legacy bitmask poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.ObjectHasElement":              "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.RealmPart.joinShort":           "legacy bitmask poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.RealmPart.newPackedFromValues": "legacy bitmask poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.Shape.HasEnumerableString":     "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.allNumeric":                    "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.classifyItems":                 "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.widenInts":                     "legacy bitmask poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.writeInts":                     "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.writeNums":                     "legacy modulo poll counter; migrate to poll.Pacer",
-	"runtime/internal/heap.writePacked":                   "legacy modulo poll counter; migrate to poll.Pacer",
+	"runtime/collection.Table.Next": "single-step cursor advance; callers account for residual work via FinishPollAt or ChargeWork",
+	"runtime/engine.agent.PollAt":   "PollAt primitive; callers enforced by TestPollAtResidualAccounting",
 }
 
 type manualModuloPollViolation struct {

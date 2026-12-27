@@ -749,10 +749,9 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 	oldSlots := t.slots
 	t.slots = nil
 	var mask uint32
+	var pacer poll.Pacer
 	for i := range t.n {
-		if poller != nil && i%poll.Interval == poll.Interval-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		e := t.at(i)
 		if e.deleted() {
 			continue
@@ -794,6 +793,7 @@ func (t *Table) reindex(poller poll.Poller, strRoom, objRoom int) {
 			t.mapIndex(e.key, i)
 		}
 	}
+	pacer.Flush(poller)
 	t.indexed = true
 }
 
@@ -807,10 +807,9 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 	}
 	slots := emptySlots(poller, nil, want)
 	mask := uint32(len(slots) - 1)
-	for i, sl := range old {
-		if poller != nil && i%poll.Interval == poll.Interval-1 {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for _, sl := range old {
+		pacer.Step(poller)
 		if sl.index <= 0 {
 			continue
 		}
@@ -821,6 +820,7 @@ func (t *Table) growSlots(poller poll.Poller, capacity int) {
 		}
 		slots[s] = sl
 	}
+	pacer.Flush(poller)
 	t.slots = slots
 }
 
@@ -1848,14 +1848,14 @@ func (t *Table) Keys(poller poll.Poller) []heap.Value {
 		return nil
 	}
 	keys := poll.MakeSliceCap[heap.Value](poller, 0, t.live)
+	var pacer poll.Pacer
 	for i := t.head; i < t.n; i++ {
-		if poller != nil && i&(poll.Interval-1) == poll.Interval-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if e := t.at(i); !e.deleted() {
 			keys = append(keys, e.key)
 		}
 	}
+	pacer.Flush(poller)
 	return keys
 }
 
@@ -1881,15 +1881,15 @@ func (t *Table) copyFrom(poller poll.Poller, src *Table) {
 
 func (t *Table) copyLive(poller poll.Poller, src *Table) {
 	t.resizeStorage(poller, src.live)
+	var pacer poll.Pacer
 	for i := range src.n {
-		if poller != nil && i%poll.Interval == poll.Interval-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		if e := src.at(i); !e.deleted() {
 			*t.at(t.n) = *e
 			t.n++
 		}
 	}
+	pacer.Flush(poller)
 	t.live = t.n
 	if src.indexed {
 		t.reindex(poller, len(src.strs), len(src.objs))
@@ -1974,14 +1974,9 @@ func (t *Table) Next(poller poll.Poller, c *Cursor) (key, value heap.Value, ok b
 }
 
 func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value heap.Value, ok bool) {
-	var steps int
+	var pacer poll.Pacer
 	for c.gen.next != nil {
-		if poller != nil {
-			steps++
-			if steps&(poll.Interval-1) == 0 {
-				poller.Poll()
-			}
-		}
+		pacer.Step(poller)
 		g := c.gen
 		if g.cleared {
 			c.pos = 0
@@ -1996,14 +1991,14 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 	// The entries before head are deleted.
 	c.pos = max(c.pos, t.head)
 	for c.pos < t.n {
-		if poller != nil && c.pos&(poll.Interval-1) == poll.Interval-1 {
-			poller.Poll()
-		}
+		pacer.Step(poller)
 		e := t.at(c.pos)
 		c.pos++
 		if !e.deleted() {
+			pacer.Flush(poller)
 			return e.key, e.value, true
 		}
 	}
+	pacer.Flush(poller)
 	return heap.Undefined, heap.Undefined, false
 }

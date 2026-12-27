@@ -335,6 +335,7 @@ func growJSONNumbers(r *RealmPart, dst []byte, extra int) []byte {
 // joinShort handles short strings for [RealmJoinStrings]. n is the byte length of the result.
 func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 	var lastPoll int
+	var elemSteps int
 	var w joinWriter
 	growJoin(r, &w.sb, n)
 	var sepData uint64
@@ -361,12 +362,17 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 			}
 			writeJoinPart(r, &w.sb, e.o.String())
 		}
-		if w.sb.Len()+w.k-lastPoll >= poll.Interval || i&(poll.Interval-1) == poll.Interval-1 {
+		elemSteps++
+		if w.sb.Len()+w.k-lastPoll >= poll.Interval || elemSteps >= poll.Interval {
 			r.Poll()
 			lastPoll = w.sb.Len() + w.k
+			elemSteps = 0
 		}
 	}
 	w.flush()
+	if rem := max(w.sb.Len()-lastPoll, elemSteps); rem > 0 {
+		r.ChargeWork(rem)
+	}
 	return r.NewASCIIBuilderString(&w.sb)
 }
 

@@ -49,11 +49,10 @@ func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 	if len(elems) >= packedIntThreshold {
 		ints := poll.MakeSlice[int32](p, len(elems))
 		for i, v := range elems {
-			if i > 0 && i&(poll.Interval-1) == 0 {
-				p.Poll()
-			}
+			PollerPollAtIndex(p, int64(i))
 			iv, ok := isInt32Val(v.n)
 			if !ok {
+				PollerFinishPollAt(p, int64(i+1))
 				nums := poll.MakeSlice[float64](p, len(elems))
 				widenInts(p, nums[:i], ints[:i])
 				writeNums(p, nums[i:], elems[i:])
@@ -61,6 +60,7 @@ func (r *RealmPart) newPackedFromValues(elems []Value) *Object {
 			}
 			ints[i] = iv
 		}
+		PollerFinishPollAt(p, int64(len(elems)))
 		return r.newPackedIntArray(ints)
 	}
 	nums := poll.MakeSlice[float64](p, len(elems))
@@ -947,14 +947,15 @@ func ObjectHasElement(o *Object) bool {
 	if o.isPacked() {
 		return o.elemsLen != 0
 	}
-	for i, e := range o.valueElems() {
+	elems := o.valueElems()
+	for i, e := range elems {
+		PollerPollAtIndex(&o.shape.space.Poller, int64(i))
 		if !e.IsHole() {
+			PollerFinishPollAt(&o.shape.space.Poller, int64(i+1))
 			return true
 		}
-		if i%poll.Interval == poll.Interval-1 {
-			o.shape.space.Poll()
-		}
 	}
+	PollerFinishPollAt(&o.shape.space.Poller, int64(len(elems)))
 	return false
 }
 

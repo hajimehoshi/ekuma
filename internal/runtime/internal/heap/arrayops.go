@@ -766,11 +766,10 @@ func splicePacked[T int32 | float64](r *RealmPart, o *Object, elems []T, start, 
 
 func writePacked[T int32 | float64](p *Poller, dst []T, vals []Value) {
 	for i, v := range vals {
-		if i > 0 && i%poll.Interval == 0 {
-			p.Poll()
-		}
+		PollerPollAtIndex(p, int64(i))
 		dst[i] = T(v.n)
 	}
+	PollerFinishPollAt(p, int64(len(vals)))
 }
 
 func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {

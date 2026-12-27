@@ -968,13 +968,13 @@ func (o *Object) tryPackNums(v float64) bool {
 
 func allNumeric(p *Poller, vals []Value) bool {
 	for i, v := range vals {
+		PollerPollAtIndex(p, int64(i))
 		if v.o != numberObject {
+			PollerFinishPollAt(p, int64(i+1))
 			return false
 		}
-		if i%poll.Interval == poll.Interval-1 {
-			p.Poll()
-		}
 	}
+	PollerFinishPollAt(p, int64(len(vals)))
 	return true
 }
 
@@ -989,7 +989,9 @@ const (
 func classifyItems(p *Poller, vals []Value) itemsStorage {
 	kind := itemsInts
 	for i, v := range vals {
+		PollerPollAtIndex(p, int64(i))
 		if v.o != numberObject {
+			PollerFinishPollAt(p, int64(i+1))
 			return itemsBoxed
 		}
 		if kind == itemsInts {
@@ -997,38 +999,33 @@ func classifyItems(p *Poller, vals []Value) itemsStorage {
 				kind = itemsNums
 			}
 		}
-		if i%poll.Interval == poll.Interval-1 {
-			p.Poll()
-		}
 	}
+	PollerFinishPollAt(p, int64(len(vals)))
 	return kind
 }
 
 func writeNums(p *Poller, dst []float64, vals []Value) {
 	for i, v := range vals {
-		if i > 0 && i%poll.Interval == 0 {
-			p.Poll()
-		}
+		PollerPollAtIndex(p, int64(i))
 		dst[i] = v.n
 	}
+	PollerFinishPollAt(p, int64(len(vals)))
 }
 
 func writeInts(p *Poller, dst []int32, vals []Value) {
 	for i, v := range vals {
-		if i > 0 && i%poll.Interval == 0 {
-			p.Poll()
-		}
+		PollerPollAtIndex(p, int64(i))
 		dst[i] = int32(v.n)
 	}
+	PollerFinishPollAt(p, int64(len(vals)))
 }
 
 func widenInts(p *Poller, dst []float64, src []int32) {
 	for i, v := range src {
-		if i > 0 && i&(poll.Interval-1) == 0 {
-			p.Poll()
-		}
+		PollerPollAtIndex(p, int64(i))
 		dst[i] = float64(v)
 	}
+	PollerFinishPollAt(p, int64(len(src)))
 }
 
 func appendIntsToNums(p *Poller, dst []float64, src []int32) []float64 {
