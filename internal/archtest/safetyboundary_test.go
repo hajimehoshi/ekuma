@@ -567,6 +567,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"runtime/internal/heap.SpaceEndLazy":                            true,
 			"runtime/internal/heap.SpaceEndLazyPrototype":                   true,
 			"runtime/internal/heap.Object.replaceSlots":                     true,
+			"runtime/internal/heap.Object.clearSparse":                      true,
 			"runtime/internal/heap.Object.unpackNumSlots":                   true,
 			"runtime/internal/heap.Object.unpackNumSlotsWithExtra":          true,
 			"runtime/internal/heap.SpaceInitMissHolder":                     true,

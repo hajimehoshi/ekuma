@@ -165,8 +165,8 @@ func SpaceSweepStaleEpoch(sp *Space, p poll.Poller, ep uint32) {
 		return
 	}
 	// Loading the weak pointer during marking keeps the shape alive for that cycle.
-	if sp.sparseIndices.retainedCount() > maxIdleSparseIndices && sp.sparseIndices.shape.Value() == nil {
-		sp.sparseIndices = sparseIndexCache{}
+	if sp.sparseIndices.retainedCount() > maxIdleSparseIndices {
+		sp.sparseIndices.sweepStale()
 	}
 	sp.strings.sweepIfNewEpoch(p, ep)
 	sp.symbolRegistry.sweepIfNewEpoch(p, ep)

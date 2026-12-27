@@ -331,7 +331,7 @@ func (s *Shape) checkEnumerable() {
 const maxCheckedSparseIndices = 4096
 
 // checkSparseIndices checks the array indices that c remembers of the shape s.
-func (c *sparseIndexCache) checkSparseIndices(s *Shape) {
+func (e *sparseIndexEntry) checkSparseIndices(s *Shape) {
 	if s.count > maxCheckedSparseIndices {
 		return
 	}
@@ -344,8 +344,8 @@ func (c *sparseIndexCache) checkSparseIndices(s *Shape) {
 		}
 	}
 	slices.Sort(want)
-	c.tree.checkInvariants()
-	got := c.tree.collect(nil)
+	e.tree.checkInvariants()
+	got := e.tree.collect(nil)
 	if !slices.Equal(got, want) {
 		panic("storage: " + CacheMismatch("the cache of array indices", fmt.Sprint(got), fmt.Sprint(want)))
 	}

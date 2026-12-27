@@ -283,8 +283,10 @@ func (t *sparseIndexTree) collect(p *Poller) []uint32 {
 	return dst
 }
 
-// sparseIndexCache holds the array indices that the keys of one shape contain.
-type sparseIndexCache struct {
+// sparseIndexCacheSlots is the fixed MRU capacity of sparseIndexCache.
+const sparseIndexCacheSlots = 8
+
+type sparseIndexEntry struct {
 	// shape, shapeID, and count identify the shape whose array index keys tree holds in
 	// ascending order. A private shape only grows in place, so its count tells whether the keys
 	// changed. shape is held weakly so the cache does not keep a dropped realm's shape alive,
@@ -296,52 +298,132 @@ type sparseIndexCache struct {
 	tree    sparseIndexTree
 }
 
-func (c *sparseIndexCache) retainedCount() int {
-	return c.tree.length
+// sparseIndexCache holds the array indices of recently queried sparse shapes in MRU order.
+type sparseIndexCache struct {
+	entries [sparseIndexCacheSlots]sparseIndexEntry
+	count   int
 }
 
-func (c *sparseIndexCache) ensure(o *Object) {
-	s := o.shape
-	if c.shapeID != 0 && c.shapeID == s.id && c.count == s.count && c.shape.Value() == s {
-		if ValidateExec {
-			c.checkSparseIndices(s)
+func (c *sparseIndexCache) retainedCount() int {
+	total := 0
+	//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
+	for i := range c.count {
+		total += c.entries[i].tree.length
+	}
+	return total
+}
+
+func (c *sparseIndexCache) removeAt(i int) {
+	copy(c.entries[i:c.count-1], c.entries[i+1:c.count])
+	c.count--
+	c.entries[c.count] = sparseIndexEntry{}
+}
+
+func (c *sparseIndexCache) sweepStale() {
+	n := 0
+	//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
+	for i := range c.count {
+		if c.entries[i].shape.Value() != nil {
+			if n != i {
+				c.entries[n] = c.entries[i]
+			}
+			n++
 		}
-		return
+	}
+	clear(c.entries[n:c.count])
+	c.count = n
+}
+
+func (c *sparseIndexCache) ensure(o *Object) *sparseIndexEntry {
+	s := o.shape
+	//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
+	for i := range c.count {
+		e := &c.entries[i]
+		if e.shapeID == s.id && e.count == s.count && e.shape.Value() == s {
+			if i > 0 {
+				hit := *e
+				copy(c.entries[1:i+1], c.entries[:i])
+				c.entries[0] = hit
+			}
+			if ValidateExec {
+				c.entries[0].checkSparseIndices(s)
+			}
+			if c.entries[0].tree.length == 0 {
+				o.clearSparse()
+			}
+			return &c.entries[0]
+		}
 	}
 	var tree sparseIndexTree
-	keys := s.Keys()
-	for i, k := range keys {
-		PollerPollAtIndex(&s.space.Poller, int64(i))
-		if k.kind != KindString {
-			continue
+	if s.private {
+		for i, k := range s.order {
+			PollerPollAtIndex(&s.space.Poller, int64(i))
+			if k == nil || k.kind != KindString {
+				continue
+			}
+			if idx, ok := StringIndex(ObjectRawString(k)); ok {
+				tree.insert(idx)
+			}
 		}
-		if idx, ok := StringIndex(ObjectRawString(k)); ok {
-			tree.insert(idx)
+		PollerFinishPollAt(&s.space.Poller, int64(len(s.order)))
+	} else {
+		var steps int64
+		for t := s; t.parent != nil; t = t.parent {
+			PollerPollAtIndex(&s.space.Poller, steps)
+			steps++
+			if t.key.kind != KindString {
+				continue
+			}
+			if idx, ok := StringIndex(ObjectRawString(t.key)); ok {
+				tree.insert(idx)
+			}
 		}
+		PollerFinishPollAt(&s.space.Poller, steps)
 	}
-	PollerFinishPollAt(&s.space.Poller, int64(len(keys)))
-	c.shape = weak.Make(s)
-	c.shapeID = s.id
-	c.count = s.count
-	c.tree = tree
+	if tree.length == 0 {
+		o.clearSparse()
+		return nil
+	}
+	if c.count < sparseIndexCacheSlots {
+		c.count++
+	}
+	if c.count > 1 {
+		copy(c.entries[1:c.count], c.entries[:c.count-1])
+	}
+	c.entries[0] = sparseIndexEntry{
+		shape:   weak.Make(s),
+		shapeID: s.id,
+		count:   s.count,
+		tree:    tree,
+	}
+	return &c.entries[0]
 }
 
 // nextGE returns the smallest array index in o's shape that is >= target.
 func (c *sparseIndexCache) nextGE(o *Object, target uint32) (uint32, bool) {
-	c.ensure(o)
-	return c.tree.nextGE(target)
+	e := c.ensure(o)
+	if e == nil {
+		return 0, false
+	}
+	return e.tree.nextGE(target)
 }
 
 // prevLE returns the largest array index in o's shape that is <= target.
 func (c *sparseIndexCache) prevLE(o *Object, target uint32) (uint32, bool) {
-	c.ensure(o)
-	return c.tree.prevLE(target)
+	e := c.ensure(o)
+	if e == nil {
+		return 0, false
+	}
+	return e.tree.prevLE(target)
 }
 
 // list returns the array indices that o stores in its shape, in ascending order.
 func (c *sparseIndexCache) list(o *Object) []uint32 {
-	c.ensure(o)
-	return c.tree.collect(&o.shape.space.Poller)
+	e := c.ensure(o)
+	if e == nil {
+		return nil
+	}
+	return e.tree.collect(&o.shape.space.Poller)
 }
 
 // SortUint32 sorts s in ascending order, checking p for interruptions on large slices.
@@ -381,34 +463,78 @@ func SortUint32(p *Poller, s []uint32) {
 // add updates the cache for the addition of key to the shape old (which had oldCount properties),
 // resulting in shape s.
 func (c *sparseIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object) {
-	if c.shapeID == 0 || c.shapeID != old.id || c.count != oldCount || c.shape.Value() != old {
+	hit := -1
+	//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
+	for i := range c.count {
+		e := &c.entries[i]
+		if e.shapeID == old.id && e.count == oldCount && e.shape.Value() == old {
+			hit = i
+			break
+		}
+	}
+	if hit < 0 {
 		return
 	}
+	if old != s {
+		//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
+		for j := range c.count {
+			if j != hit && c.entries[j].shapeID == s.id && c.entries[j].count == s.count {
+				c.removeAt(hit)
+				return
+			}
+		}
+	}
+	e := &c.entries[hit]
 	if key.kind == KindString {
 		if i, ok := StringIndex(ObjectRawString(key)); ok {
-			c.tree.insert(i)
+			e.tree.insert(i)
 		}
 	}
 	if old != s {
-		c.shape = weak.Make(s)
-		c.shapeID = s.id
+		e.shape = weak.Make(s)
+		e.shapeID = s.id
 	}
-	c.count = s.count
+	e.count = s.count
 }
 
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
-func (c *sparseIndexCache) remove(old, s *Shape, key *Object) {
-	if c.shapeID == 0 || c.shapeID != old.id || c.count != old.count || c.shape.Value() != old {
-		return
-	}
-	if key.kind == KindString {
-		if i, ok := StringIndex(ObjectRawString(key)); ok {
-			c.tree.delete(i)
+// It reports whether the cached shape now contains zero array-index keys.
+func (c *sparseIndexCache) remove(old, s *Shape, key *Object) bool {
+	hit := -1
+	//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
+	for i := range c.count {
+		e := &c.entries[i]
+		if e.shapeID == old.id && e.count == old.count && e.shape.Value() == old {
+			hit = i
+			break
 		}
 	}
-	c.shape = weak.Make(s)
-	c.shapeID = s.id
-	c.count = s.count
+	if hit < 0 {
+		return false
+	}
+	e := &c.entries[hit]
+	if key.kind == KindString {
+		if i, ok := StringIndex(ObjectRawString(key)); ok {
+			e.tree.delete(i)
+		}
+	}
+	if e.tree.length == 0 {
+		c.removeAt(hit)
+		return true
+	}
+	if old != s {
+		//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
+		for j := range c.count {
+			if j != hit && c.entries[j].shapeID == s.id && c.entries[j].count == s.count {
+				c.removeAt(hit)
+				return false
+			}
+		}
+	}
+	e.shape = weak.Make(s)
+	e.shapeID = s.id
+	e.count = s.count
+	return false
 }
 
 // denseFactor is the largest number of slots per element for which [RealmPart.densify] moves the

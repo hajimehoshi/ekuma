@@ -134,7 +134,7 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 		o.shape = shapeWithMode(s, p, key, flags)
 	}
 	o.appendSlot(val)
-	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
+	if sp.sparseIndices.count != 0 {
 		sp.sparseIndices.add(old, oldCount, o.shape, key)
 	}
 	sp.touchProto(o)
@@ -240,8 +240,8 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 		o.compact(&o.shape.space.Poller)
 	}
 	o.shrinkPrivate()
-	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
-		sp.sparseIndices.remove(old, s, key)
+	if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
+		o.clearSparse()
 	}
 	sp.touchProto(o)
 }
@@ -1254,8 +1254,8 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		if o.pinned&pinnedSampled != 0 {
 			s.recordSamplePeak(o, old.count)
 		}
-		if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
-			sp.sparseIndices.remove(old, s, key)
+		if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
+			o.clearSparse()
 		}
 		sp.touchProto(o)
 		return
@@ -1290,8 +1290,8 @@ func SpaceRemove(sp *Space, o, key *Object) {
 	pacer.Flush(&sp.Poller)
 	o.replaceSlots(slots)
 	o.shape = s
-	if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
-		sp.sparseIndices.remove(old, s, key)
+	if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
+		o.clearSparse()
 	}
 	sp.touchProto(o)
 }
@@ -1317,8 +1317,8 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 				if o.pinned&pinnedSampled != 0 {
 					next.recordSamplePeak(o, old.count)
 				}
-				if sp.sparseIndices.shapeID != 0 && sp.sparseIndices.shapeID == old.id {
-					sp.sparseIndices.remove(old, next, key)
+				if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, next, key) {
+					o.clearSparse()
 				}
 				sp.touchProto(o)
 				return true, true

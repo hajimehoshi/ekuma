@@ -29,7 +29,7 @@ func (r *RealmPart) checkRegExpShape(*Object) {}
 
 func (s *Shape) checkEnumerable() {}
 
-func (c *sparseIndexCache) checkSparseIndices(*Shape) {}
+func (e *sparseIndexEntry) checkSparseIndices(*Shape) {}
 
 func (r *RealmPart) checkArrayProtoPlain() {}
 

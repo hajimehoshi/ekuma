@@ -1631,6 +1631,10 @@ func ObjectIsSparse(o *Object) bool {
 	return o.flags&objSparse != 0
 }
 
+func (o *Object) clearSparse() {
+	o.flags &^= objSparse
+}
+
 // ObjectIsProto reports whether the object o is the prototype of some shape.
 func ObjectIsProto(o *Object) bool {
 	if ValidateExec && !ObjectHasProperties(o) {

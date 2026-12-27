@@ -702,3 +702,44 @@ func TestSparseIndexCacheNoShadingOnUnrelatedOps(t *testing.T) {
 		t.Errorf("after SpaceRemove: indices = %v, want [200000]", got)
 	}
 }
+
+func TestSparseIndexCacheMRUAndClearObjSparse(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	k1 := r.Intern("100000")
+	k3 := r.Intern("300000")
+
+	a := r.NewArray(nil)
+	heap.RealmAddIndex(r, a, 100000, heap.Number(1), heap.FlagsData)
+	heap.RealmAddIndex(r, a, 200000, heap.Number(2), heap.FlagsData)
+
+	b := r.NewArray(nil)
+	heap.RealmAddIndex(r, b, 300000, heap.Number(3), heap.FlagsData)
+
+	// Alternating queries across two sparse objects must keep both in the MRU cache.
+	if got := heap.PopulateSparseIndexCacheForTest(a); len(got) != 2 || got[0] != 100000 || got[1] != 200000 {
+		t.Fatalf("a indices = %v, want [100000 200000]", got)
+	}
+	if got := heap.PopulateSparseIndexCacheForTest(b); len(got) != 1 || got[0] != 300000 {
+		t.Fatalf("b indices = %v, want [300000]", got)
+	}
+	if got := heap.SparseIndicesCapForTest(r); got != 3 {
+		t.Errorf("SparseIndicesCapForTest with 2 cached sparse shapes = %d, want 3", got)
+	}
+
+	// Deleting the last sparse index key from a cached shape clears objSparse.
+	heap.SpaceRemove(r.Space, b, k3)
+	if _, sparse := heap.ElemsLenAndSparseForTest(b); sparse {
+		t.Error("objSparse remained set after deleting the last cached sparse index")
+	}
+
+	// Deleting the last sparse index key from an uncached shape clears objSparse on next scan.
+	c := r.NewArray(nil)
+	heap.RealmAddIndex(r, c, 100000, heap.Number(1), heap.FlagsData)
+	heap.SpaceRemove(r.Space, c, k1)
+	if got := heap.PopulateSparseIndexCacheForTest(c); len(got) != 0 {
+		t.Errorf("c indices after delete = %v, want empty", got)
+	}
+	if _, sparse := heap.ElemsLenAndSparseForTest(c); sparse {
+		t.Error("objSparse remained set after scan confirmed zero sparse indices")
+	}
+}

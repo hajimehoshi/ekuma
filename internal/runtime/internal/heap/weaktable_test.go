@@ -528,13 +528,16 @@ func TestSparseIndexCacheShrinksIndices(t *testing.T) {
 		t.Fatalf("cap before shrink = %d, want >= 6000", capBefore)
 	}
 
-	small := r.NewArray(nil)
-	heap.RealmAddIndex(r, small, 1000000, heap.Number(1), heap.FlagsData)
-	if n := heap.ListSparseIndicesForTest(r, small); n != 1 {
-		t.Fatalf("small sparse indices = %d, want 1", n)
+	// Fill all MRU cache slots with small sparse arrays to evict big.
+	for i := range 8 {
+		small := r.NewArray(nil)
+		heap.RealmAddIndex(r, small, uint32(1000000+i), heap.Number(1), heap.FlagsData)
+		if n := heap.ListSparseIndicesForTest(r, small); n != 1 {
+			t.Fatalf("small[%d] sparse indices = %d, want 1", i, n)
+		}
 	}
 	if capAfter := heap.SparseIndicesCapForTest(r); capAfter > 4096 {
-		t.Errorf("sparseIndexCache.indices cap after small array = %d, want <= 4096", capAfter)
+		t.Errorf("sparseIndexCache.indices cap after small arrays = %d, want <= 4096", capAfter)
 	}
 }
 

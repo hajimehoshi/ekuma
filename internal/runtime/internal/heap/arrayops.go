@@ -1194,24 +1194,15 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 			return i
 		}
 		if h.flags&objSparse != 0 {
-			keys := h.shape.Keys()
-			for kIdx, k := range keys {
-				PollerPollAtIndex(&r.Poller, int64(kIdx))
-				if k.kind != KindString {
-					continue
-				}
-				if idx, ok := StringIndex(ObjectRawString(k)); ok && int64(idx) >= i && int64(idx) < end {
-					end = int64(idx)
-					if end == i {
-						PollerFinishPollAt(&r.Poller, int64(kIdx+1))
-						if depth >= fastProtoWalkLimit {
-							PollerFinishPollAt(&r.Poller, depth+1)
-						}
-						return i
+			if next, ok := r.sparseIndices.nextGE(h, uint32(i)); ok && int64(next) < end {
+				end = int64(next)
+				if end == i {
+					if depth >= fastProtoWalkLimit {
+						PollerFinishPollAt(&r.Poller, depth+1)
 					}
+					return i
 				}
 			}
-			PollerFinishPollAt(&r.Poller, int64(len(keys)))
 		}
 		if ObjectElemCount(h) != 0 {
 			if next := nextDenseIndex(r, h, i, end); next < end {
@@ -1270,24 +1261,15 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 			return i
 		}
 		if h.flags&objSparse != 0 {
-			keys := h.shape.Keys()
-			for kIdx, k := range keys {
-				PollerPollAtIndex(&r.Poller, int64(kIdx))
-				if k.kind != KindString {
-					continue
-				}
-				if idx, ok := StringIndex(ObjectRawString(k)); ok && int64(idx) <= i && int64(idx) > end {
-					end = int64(idx)
-					if end == i {
-						PollerFinishPollAt(&r.Poller, int64(kIdx+1))
-						if depth >= fastProtoWalkLimit {
-							PollerFinishPollAt(&r.Poller, depth+1)
-						}
-						return i
+			if prev, ok := r.sparseIndices.prevLE(h, uint32(i)); ok && int64(prev) > end {
+				end = int64(prev)
+				if end == i {
+					if depth >= fastProtoWalkLimit {
+						PollerFinishPollAt(&r.Poller, depth+1)
 					}
+					return i
 				}
 			}
-			PollerFinishPollAt(&r.Poller, int64(len(keys)))
 		}
 		if ObjectElemCount(h) != 0 {
 			if prev := prevDenseIndex(r, h, i, end); prev > end {
