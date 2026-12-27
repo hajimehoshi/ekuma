@@ -1104,7 +1104,7 @@ func (cx *ExecutionContext) IteratorToList(v heap.Value, method *heap.Object) []
 			return elems
 		}
 		// The length of a sparse array says nothing about the memory it holds.
-		vals := MakeValuesInitialCap(int64(heap.ObjectElemCount(heap.ValueRawObject(v))))
+		vals := MakeValuesInitialCap(cx, int64(heap.ObjectElemCount(heap.ValueRawObject(v))))
 		cx.iteratePlainArray(heap.ValueRawObject(v), func(e heap.Value) bool {
 			vals = cx.AppendListValue(vals, e)
 			return true

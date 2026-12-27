@@ -1544,7 +1544,7 @@ func newArrayOfLength(cx *engine.ExecutionContext, n int64) []value.Value {
 		cx.ThrowRangeError("invalid array length")
 	}
 	// The length is not trusted to allocate: the values are read one by one, which may throw.
-	return engine.MakeValuesInitialCap(n)
+	return engine.MakeValuesInitialCap(cx, n)
 }
 
 var (

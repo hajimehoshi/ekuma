@@ -865,6 +865,9 @@ func (e *CacheEntry) AddTo(o *Object, v Value) {
 		o.unpackNumSlots()
 	}
 	o.ensureArraySlotMeta()
+	if ObjectSlotCount(o) == o.slotRoom() {
+		poll.BeforeAllocFor[Value](&o.shape.space.Poller, max(1, o.slotRoom()*2))
+	}
 	o.shape = e.next
 	o.appendSlot(v)
 }

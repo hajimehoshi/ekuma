@@ -128,12 +128,12 @@ func MakeValuesCap(cx *ExecutionContext, n int64) []heap.Value {
 
 // MakeValuesInitialCap allocates a zero-length []heap.Value with a bounded initial capacity
 // for incremental filling, avoiding upfront allocations larger than InitialArrayLikeCap.
-func MakeValuesInitialCap(n int64) []heap.Value {
+func MakeValuesInitialCap(cx *ExecutionContext, n int64) []heap.Value {
 	capHint := InitialArrayLikeCap(min(n, heap.MaxValueSliceLen()))
 	if capHint == 0 {
 		return nil
 	}
-	vals, _ := heap.MakeValuesCap(int64(capHint))
+	vals, _ := heap.MakeValuesCap(cx, int64(capHint))
 	return vals
 }
 

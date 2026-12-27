@@ -1067,7 +1067,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			p := cx.ToIntegerOrInfinity(cx.Get(res, value.NamedKey(cx.Key(value.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
 			// The length is not trusted to allocate: the values are read one by one, which may throw.
-			captures = engine.MakeValuesInitialCap(n)
+			captures = engine.MakeValuesInitialCap(cx, n)
 			for i := range n {
 				c := getAt(cx, res, i+1)
 				if !c.IsUndefined() {

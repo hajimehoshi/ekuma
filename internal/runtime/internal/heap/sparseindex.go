@@ -82,8 +82,14 @@ func (t *sparseIndexTree[K]) prevLE(target K) (K, bool) {
 	return best, foundBest
 }
 
-func splitSparseChild[K sparseIndexKey](parent *sparseIndexNode[K], i int) {
+func splitSparseChild[K sparseIndexKey, P poll.Mode](p P, parent *sparseIndexNode[K], i int) {
 	y := parent.children[i]
+	if poll.Enabled[P]() {
+		poll.BeforeAllocFor[sparseIndexNode[K]](p, 1)
+		if y.children != nil {
+			poll.BeforeAllocFor[[sparseTreeMaxKeys + 1]*sparseIndexNode[K]](p, 1)
+		}
+	}
 	z := &sparseIndexNode[K]{
 		n: sparseTreeMinKeys,
 	}
@@ -102,8 +108,11 @@ func splitSparseChild[K sparseIndexKey](parent *sparseIndexNode[K], i int) {
 	parent.n++
 }
 
-func (t *sparseIndexTree[K]) insert(x K) {
+func insertSparseIndex[K sparseIndexKey, P poll.Mode](t *sparseIndexTree[K], p P, x K) {
 	if t.root == nil {
+		if poll.Enabled[P]() {
+			poll.BeforeAllocFor[sparseIndexNode[K]](p, 1)
+		}
 		r := &sparseIndexNode[K]{
 			n: 1,
 		}
@@ -113,37 +122,41 @@ func (t *sparseIndexTree[K]) insert(x K) {
 		return
 	}
 	if t.root.n == sparseTreeMaxKeys {
+		if poll.Enabled[P]() {
+			poll.BeforeAllocFor[sparseIndexNode[K]](p, 1)
+			poll.BeforeAllocFor[[sparseTreeMaxKeys + 1]*sparseIndexNode[K]](p, 1)
+		}
 		r := &sparseIndexNode[K]{
 			children: new([sparseTreeMaxKeys + 1]*sparseIndexNode[K]),
 		}
 		r.children[0] = t.root
-		splitSparseChild(r, 0)
+		splitSparseChild(p, r, 0)
 		t.root = r
 	}
 	cur := t.root
 	//ekuma:bounded-loop B-tree height over index keys is at most 11 (32^11 > 2^53)
 	for {
-		p, found := slices.BinarySearch(cur.keys[:cur.n], x)
+		pos, found := slices.BinarySearch(cur.keys[:cur.n], x)
 		if found {
 			return
 		}
 		if cur.children == nil {
-			copy(cur.keys[p+1:cur.n+1], cur.keys[p:cur.n])
-			cur.keys[p] = x
+			copy(cur.keys[pos+1:cur.n+1], cur.keys[pos:cur.n])
+			cur.keys[pos] = x
 			cur.n++
 			t.length++
 			return
 		}
-		if cur.children[p].n == sparseTreeMaxKeys {
-			splitSparseChild(cur, p)
-			if x == cur.keys[p] {
+		if cur.children[pos].n == sparseTreeMaxKeys {
+			splitSparseChild(p, cur, pos)
+			if x == cur.keys[pos] {
 				return
 			}
-			if x > cur.keys[p] {
-				p++
+			if x > cur.keys[pos] {
+				pos++
 			}
 		}
-		cur = cur.children[p]
+		cur = cur.children[pos]
 	}
 }
 
@@ -372,7 +385,7 @@ func (c *sparseIndexCache) ensure(o *Object) *sparseIndexEntry {
 				continue
 			}
 			if idx, ok := StringIndex(ObjectRawString(k)); ok {
-				tree.insert(idx)
+				insertSparseIndex(&tree, &s.space.Poller, idx)
 			}
 		}
 		PollerFinishPollAt(&s.space.Poller, int64(len(s.order)))
@@ -385,7 +398,7 @@ func (c *sparseIndexCache) ensure(o *Object) *sparseIndexEntry {
 				continue
 			}
 			if idx, ok := StringIndex(ObjectRawString(t.key)); ok {
-				tree.insert(idx)
+				insertSparseIndex(&tree, &s.space.Poller, idx)
 			}
 		}
 		PollerFinishPollAt(&s.space.Poller, steps)
@@ -470,9 +483,9 @@ func SortUint32(p *Poller, s []uint32) {
 	}
 }
 
-// add updates the cache for the addition of key to the shape old (which had oldCount properties),
-// resulting in shape s.
-func (c *sparseIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object) {
+// sparseIndexCacheAdd updates the cache for the addition of key to the shape old (which had
+// oldCount properties), resulting in shape s.
+func sparseIndexCacheAdd[P poll.Mode](c *sparseIndexCache, p P, old *Shape, oldCount int32, s *Shape, key *Object) {
 	hit := -1
 	//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
 	for i := range c.count {
@@ -497,7 +510,7 @@ func (c *sparseIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object
 	e := &c.entries[hit]
 	if key.kind == KindString {
 		if i, ok := StringIndex(ObjectRawString(key)); ok {
-			e.tree.insert(i)
+			insertSparseIndex(&e.tree, p, i)
 		}
 	}
 	if old != s {
@@ -643,7 +656,7 @@ func (c *largeIndexCache) ensure(o *Object) *largeIndexEntry {
 				continue
 			}
 			if idx, ok := largeStringIndex(ObjectRawString(k)); ok {
-				tree.insert(idx)
+				insertSparseIndex(&tree, &s.space.Poller, idx)
 			}
 		}
 		PollerFinishPollAt(&s.space.Poller, int64(len(s.order)))
@@ -657,7 +670,7 @@ func (c *largeIndexCache) ensure(o *Object) *largeIndexEntry {
 				continue
 			}
 			if idx, ok := largeStringIndex(ObjectRawString(t.key)); ok {
-				tree.insert(idx)
+				insertSparseIndex(&tree, &s.space.Poller, idx)
 			}
 		}
 		for _, e := range t.small {
@@ -667,7 +680,7 @@ func (c *largeIndexCache) ensure(o *Object) *largeIndexEntry {
 				continue
 			}
 			if idx, ok := largeStringIndex(ObjectRawString(e.key)); ok {
-				tree.insert(idx)
+				insertSparseIndex(&tree, &s.space.Poller, idx)
 			}
 		}
 		for k := range t.table {
@@ -677,7 +690,7 @@ func (c *largeIndexCache) ensure(o *Object) *largeIndexEntry {
 				continue
 			}
 			if idx, ok := largeStringIndex(ObjectRawString(k)); ok {
-				tree.insert(idx)
+				insertSparseIndex(&tree, &s.space.Poller, idx)
 			}
 		}
 		PollerFinishPollAt(&s.space.Poller, steps)
@@ -715,9 +728,9 @@ func (c *largeIndexCache) prevLE(o *Object, target int64) (int64, bool) {
 	return e.tree.prevLE(target)
 }
 
-// add updates the cache for the addition of key to the shape old (which had oldCount properties),
-// resulting in shape s.
-func (c *largeIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object) {
+// largeIndexCacheAdd updates the cache for the addition of key to the shape old (which had
+// oldCount properties), resulting in shape s.
+func largeIndexCacheAdd[P poll.Mode](c *largeIndexCache, p P, old *Shape, oldCount int32, s *Shape, key *Object) {
 	hit := -1
 	//ekuma:bounded-loop fixed MRU cache of sparseIndexCacheSlots (8) entries
 	for i := range c.count {
@@ -742,7 +755,7 @@ func (c *largeIndexCache) add(old *Shape, oldCount int32, s *Shape, key *Object)
 	e := &c.entries[hit]
 	if key.kind == KindString {
 		if i, ok := largeStringIndex(ObjectRawString(key)); ok {
-			e.tree.insert(i)
+			insertSparseIndex(&e.tree, p, i)
 		}
 	}
 	if old != s {

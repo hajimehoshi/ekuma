@@ -135,10 +135,18 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 	}
 	o.appendSlot(val)
 	if sp.sparseIndices.count != 0 {
-		sp.sparseIndices.add(old, oldCount, o.shape, key)
+		if sp.builtins.building {
+			sparseIndexCacheAdd(&sp.sparseIndices, poll.Noop{}, old, oldCount, o.shape, key)
+		} else {
+			sparseIndexCacheAdd(&sp.sparseIndices, p, old, oldCount, o.shape, key)
+		}
 	}
 	if sp.largeIndices.count != 0 {
-		sp.largeIndices.add(old, oldCount, o.shape, key)
+		if sp.builtins.building {
+			largeIndexCacheAdd(&sp.largeIndices, poll.Noop{}, old, oldCount, o.shape, key)
+		} else {
+			largeIndexCacheAdd(&sp.largeIndices, p, old, oldCount, o.shape, key)
+		}
 	}
 	sp.touchProto(o)
 }

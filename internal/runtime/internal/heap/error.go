@@ -6,7 +6,6 @@ package heap
 import (
 	"cmp"
 	"strconv"
-	"strings"
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -201,7 +200,7 @@ const stackFramePrefix = "\n    at "
 
 // Fields are separated by ASCII, so surrogate pairs cannot span them.
 type stackText struct {
-	out       strings.Builder
+	out       poll.StringBuilder
 	remaining int
 }
 
@@ -215,19 +214,13 @@ func (b *stackText) add(poller poll.Poller, s string) {
 	} else {
 		b.remaining -= len(s)
 	}
-	for poller != nil && len(s) > poll.Interval {
-		b.out.WriteString(s[:poll.Interval])
-		s = s[poll.Interval:]
-		poller.Poll()
-	}
-	//ekuma:bounded-chunk chunks WriteString to <= poll.Interval with polling and enforces remaining limit
-	b.out.WriteString(s)
+	b.out.WriteString(poller, s)
 }
 
-func (b *stackText) addInt(n int) {
+func (b *stackText) addInt(poller poll.Poller, n int) {
 	var buf [20]byte
 	digits := strconv.AppendInt(buf[:0], int64(n), 10)
-	b.out.Write(digits[:min(len(digits), b.remaining)])
+	b.out.Write(poller, digits[:min(len(digits), b.remaining)])
 	b.remaining = max(0, b.remaining-len(digits))
 }
 
@@ -235,8 +228,7 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 	b := stackText{
 		remaining: limit,
 	}
-	//ekuma:bounded-stdlib exact sum of clipped fields bounded by MaxStringLength
-	b.out.Grow(min(limit, min(len(name), 1024)+min(len(msg), 1024)+2+32*min(len(calls), 32)))
+	b.out.Grow(poller, min(limit, min(len(name), 1024)+min(len(msg), 1024)+2+32*min(len(calls), 32)))
 	b.add(poller, string(name))
 	if msg != "" {
 		b.add(poller, ": ")
@@ -251,7 +243,7 @@ func formatStack(poller poll.Poller, name, msg wtf8.String, calls []StackCall, l
 		calls[i].write(poller, &b)
 	}
 	pacer.Flush(poller)
-	return wtf8.FromBuilder(poller, &b.out)
+	return wtf8.FromStringBuilder(poller, &b.out)
 }
 
 // maxFrameName is the length in bytes up to which a stack trace shows a name.
@@ -304,9 +296,9 @@ func writeLocation(poller poll.Poller, b *stackText, file string, line, column i
 		}
 		if line > 0 {
 			b.add(poller, ":")
-			b.addInt(line)
+			b.addInt(poller, line)
 			b.add(poller, ":")
-			b.addInt(column)
+			b.addInt(poller, column)
 		}
 	} else {
 		b.add(poller, "<anonymous>")

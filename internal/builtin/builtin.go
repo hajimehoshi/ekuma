@@ -384,7 +384,7 @@ func enumerableOwn(cx *engine.ExecutionContext, o *value.Object, entries bool) [
 		return out
 	}
 	ks := cx.OwnKeys(o)
-	out := engine.MakeValuesInitialCap(int64(len(ks)))
+	out := engine.MakeValuesInitialCap(cx, int64(len(ks)))
 	var pacer poll.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
@@ -755,7 +755,7 @@ func objectGetOwnPropertyDescriptors(cx *engine.ExecutionContext, this value.Val
 func objectGetOwnPropertyNames(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(arg(args, 0))
 	ks := cx.OwnKeys(o)
-	out := engine.MakeValuesInitialCap(int64(len(ks)))
+	out := engine.MakeValuesInitialCap(cx, int64(len(ks)))
 	var pacer poll.Pacer
 	for _, k := range ks {
 		pacer.Step(cx)
@@ -916,7 +916,7 @@ func readArrayLike(cx *engine.ExecutionContext, v value.Value) []value.Value {
 		cx.ThrowTypeError("CreateListFromArrayLike called on non-object")
 	}
 	n := numconv.ToLength(cx.ToNumber(cx.GetV(v, cx.Key(value.KeyLength))))
-	list := engine.MakeValuesInitialCap(n)
+	list := engine.MakeValuesInitialCap(cx, n)
 	for i := range n {
 		cx.PollStep()
 		if i >= engine.MaxCallArgs {

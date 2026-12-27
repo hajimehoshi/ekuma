@@ -236,7 +236,7 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 				continue
 			}
 			o.flags |= objSparse
-			defineMode(r, p, o, RealmIndexName(r, k.idx), v, FlagsData)
+			defineMode(r, p, o, realmIndexName(r, p, k.idx), v, FlagsData)
 			if c := int64(o.shape.count); c&(c-1) == 0 && (int64(ObjectElemCount(o))+c)*denseFactor > int64(k.idx) {
 				if densifyWithRoot(r, p, o, r.shapes.object, 0) {
 					o.flags &^= objSparse
@@ -247,6 +247,9 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 		// A transition exists only for a key that the shape does not have.
 		if s := o.shape; !s.private {
 			if t := s.transitions.get(k.key, FlagsData); t != nil {
+				if poll.Enabled[P]() && ObjectSlotCount(o) == o.slotRoom() {
+					poll.BeforeAllocFor[Value](p, max(1, o.slotRoom()*2))
+				}
 				o.shape = t
 				o.appendSlot(v)
 				continue

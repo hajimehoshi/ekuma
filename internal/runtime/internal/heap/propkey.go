@@ -65,6 +65,10 @@ func realmKeyOfString[P poll.Mode](r *RealmPart, p P, s wtf8.String) PropKey {
 
 // RealmIndexName returns the key under which the array index i is stored in a shape.
 func RealmIndexName(r *RealmPart, i uint32) *Object {
+	return realmIndexName(r, &r.Poller, i)
+}
+
+func realmIndexName[P poll.Mode](r *RealmPart, p P, i uint32) *Object {
 	if i < 10 {
 		return Character(byte('0' + i)).o
 	}
@@ -73,7 +77,7 @@ func RealmIndexName(r *RealmPart, i uint32) *Object {
 	if o := r.strings.interned.get(s); o != nil {
 		return o
 	}
-	return stringTableAdd(&r.strings, poll.Noop{}, wtf8.CloneMode(poll.Noop{}, s))
+	return stringTableAdd(&r.strings, p, wtf8.CloneMode(p, s))
 }
 
 // SpaceIndexKey returns the interned key for the index i, or nil when the key is not interned,

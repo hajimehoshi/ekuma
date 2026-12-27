@@ -96,16 +96,15 @@ func MaxCollectionEntries() int {
 }
 
 // MakeValuesCap allocates a zero-length []Value slice with capacity n if 0 <= n <= MaxValueSliceLen.
-func MakeValuesCap(n int64) ([]Value, bool) {
+func MakeValuesCap(p poll.Poller, n int64) ([]Value, bool) {
 	if n < 0 || n > maxDenseValueSliceLen.Load() {
 		return nil, false
 	}
 	if n == 0 {
 		return nil, true
 	}
-	//ekuma:bounded-alloc capacity <= MaxValueSliceLen, engine caps at InitialArrayLikeCap
 	//ekuma:bounded-narrow guarded by 0 <= n <= maxDenseValueSliceLen (<= math.MaxInt)
-	return make([]Value, 0, int(n)), true
+	return poll.MakeSliceCap[Value](p, 0, int(n)), true
 }
 
 // SetMaxValueSliceLen overrides the active maximum length for dense []Value slices and returns the
@@ -204,6 +203,8 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 					b.ints = builderInts.allocate(b, 0, b.initialRoom())
 				} else if len(b.ints) >= packedGrowthThreshold {
 					return b.appendInts([]int32{iv})
+				} else {
+					poll.BeforeAllocFor[int32](p, max(1, 2*len(b.ints)))
 				}
 				b.ints = append(b.ints, iv)
 				return true
@@ -247,6 +248,7 @@ func (b *ArrayBuilder) appendSlow(v Value) bool {
 			if n >= packedGrowthThreshold {
 				return b.appendNums([]float64{v.n})
 			}
+			poll.BeforeAllocFor[float64](p, max(1, 2*n))
 			b.nums = append(b.nums, v.n)
 			return true
 		}

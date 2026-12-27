@@ -3463,6 +3463,39 @@ func TestAllocationPollingDebt(t *testing.T) {
 			`, dupGroups.String()),
 			code: `re.exec("a").groups.dup`,
 		},
+		{
+			name: "SparseIndexCacheEnsure",
+			setup: fmt.Sprintf(`
+				const arr = [];
+				arr[1 << 20] = 1;
+				for (let i = 0; i < %d; i++) arr[i * 17] = i;
+			`, max(1024, poll.AllocLimit[[64]uint32]()*32)),
+			code: `arr.indexOf(-1)`,
+		},
+		{
+			name: "LargeIndexCacheEnsure",
+			setup: fmt.Sprintf(`
+				const base = 4294967296;
+				const obj = { length: base + %d * 17 + 10 };
+				for (let i = 0; i < %d; i++) obj[base + i * 17] = i;
+			`, max(1024, poll.AllocLimit[[64]int64]()*32), max(1024, poll.AllocLimit[[64]int64]()*32)),
+			code: `Array.prototype.indexOf.call(obj, -1)`,
+		},
+		{
+			name: "PackedIntArrayJoinGrowth",
+			setup: fmt.Sprintf(`
+				const arr = new Array(%d);
+				for (let i = 0; i < arr.length; i++) arr[i] = 1000000 + i;
+			`, poll.Interval/4),
+			code: `arr.join(",").length`,
+		},
+		{
+			name: "ErrorStackGrowth",
+			setup: fmt.Sprintf(`
+				const msg = "e".repeat(%d);
+			`, poll.Interval*2+17),
+			code: `new Error(msg).stack.length`,
+		},
 	}
 
 	for _, tc := range cases {

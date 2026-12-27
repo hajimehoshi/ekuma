@@ -174,9 +174,11 @@ func TestLimitedWTF8Builders(t *testing.T) {
 	})
 }
 
-// rawStringBuilderAllowlist lists non-test functions and struct fields in internal/builtin/...
+// rawStringBuilderAllowlist lists non-test functions and struct fields in checked packages
 // that intentionally instantiate a raw strings.Builder instead of poll.StringBuilder.
-var rawStringBuilderAllowlist = map[string]string{}
+var rawStringBuilderAllowlist = map[string]string{
+	"wtf8.Builder.sb": "backing builder wrapped by LimitedBuilder with explicit chargeGrowth",
+}
 
 func isRawStringBuilderType(t types.Type, rawBld types.Object) bool {
 	if t == nil {
@@ -196,9 +198,10 @@ func isRawStringBuilderType(t types.Type, rawBld types.Object) bool {
 	}
 }
 
-// TestChargedStringBuilders checks that functions and types in internal/builtin/... do not
-// instantiate raw strings.Builder outside an explicit allowlist, ensuring string construction
-// uses poll.StringBuilder so capacity-doubling growth is charged to the active poller.
+// TestChargedStringBuilders checks that functions and types in internal/builtin/...,
+// internal/runtime/internal/heap, and internal/wtf8 do not instantiate raw strings.Builder
+// outside an explicit allowlist, ensuring string construction uses poll.StringBuilder so
+// capacity-doubling growth is charged to the active poller.
 func TestChargedStringBuilders(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
@@ -229,7 +232,8 @@ func TestChargedStringBuilders(t *testing.T) {
 
 		for _, p := range prog.pkgs {
 			pkgRel := strings.TrimPrefix(p.path, modulePath+"/internal/")
-			if pkgRel != "builtin" && !strings.HasPrefix(pkgRel, "builtin/") {
+			if pkgRel != "builtin" && !strings.HasPrefix(pkgRel, "builtin/") &&
+				pkgRel != "runtime/internal/heap" && pkgRel != "wtf8" {
 				continue
 			}
 			for _, file := range p.files {

@@ -875,6 +875,8 @@ func (o *Object) appendNum(v float64) {
 					//ekuma:bounded-bulk copies n < MaxPresizedElems packed numbers
 					copy(grown, ints)
 					ints = grown
+				default:
+					poll.BeforeAllocFor[int32](&o.shape.space.Poller, max(1, 2*n))
 				}
 			}
 			o.setInt32Elems(append(ints, iv))
@@ -913,6 +915,8 @@ func (o *Object) appendNum(v float64) {
 			//ekuma:bounded-bulk copies n < MaxPresizedElems packed numbers
 			copy(grown, nums)
 			nums = grown
+		default:
+			poll.BeforeAllocFor[float64](&o.shape.space.Poller, max(1, 2*n))
 		}
 	}
 	o.setFloat64Elems(append(nums, v))

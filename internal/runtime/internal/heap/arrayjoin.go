@@ -7,7 +7,6 @@ import (
 	"encoding/binary"
 	"math"
 	"strconv"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
@@ -88,20 +87,21 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 	if short {
 		return r.joinShort(elems, sep, n), FastOK
 	}
-	var b strings.Builder
-	growJoin(r, &b, n)
+	var b poll.StringBuilder
+	//ekuma:bounded-narrow RealmJoinStrings checks the total against MaxStringLength
+	b.Grow(r, int(n))
 	var lastPoll int
 	for i, e := range elems {
 		if i > 0 {
-			b.WriteString(string(sep))
+			b.WriteString(r, string(sep))
 		}
-		writeJoinPart(r, &b, e.o.String())
+		b.WriteString(r, string(e.o.String()))
 		if b.Len()-lastPoll >= poll.Interval {
 			r.Poll()
 			lastPoll = b.Len()
 		}
 	}
-	return r.NewASCIIBuilderString(&b), FastOK
+	return r.NewChargedASCIIBuilderString(&b), FastOK
 }
 
 // minJoinedBytes returns a lower bound on the WTF-8 bytes added when appending s to a non-empty
@@ -209,12 +209,10 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	if sepBytes+int64(n) > limits.MaxStringLength {
 		return Value{}, FastOverflow
 	}
-	var b strings.Builder
-	poll.BeforeAllocBytes(r, sepBytes)
+	var b poll.StringBuilder
 	est := int64(n)*4 + sepBytes
 	//ekuma:bounded-narrow checked est against MaxStringLength and poll.Interval
-	//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
-	b.Grow(int(min(est, poll.Interval)))
+	b.Grow(r, int(min(est, poll.Interval)))
 	var pace poll.Pacer
 	var buf [32]byte
 	if o.isPackedInts() {
@@ -225,19 +223,18 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 					pace.Flush(r)
 					return Value{}, FastOverflow
 				}
-				//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
-				b.WriteString(string(sep))
+				b.WriteString(r, string(sep))
 			}
 			s := strconv.AppendInt(buf[:0], int64(v), 10)
 			if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
 				pace.Flush(r)
 				return Value{}, FastOverflow
 			}
-			b.Write(s)
+			b.Write(r, s)
 			pace.Steps(r, len(s)+sepLen)
 		}
 		pace.Flush(r)
-		return r.NewASCIIBuilderString(&b), FastOK
+		return r.NewChargedASCIIBuilderString(&b), FastOK
 	}
 	nums := o.float64Elems()
 	for i, v := range nums {
@@ -246,19 +243,18 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 				pace.Flush(r)
 				return Value{}, FastOverflow
 			}
-			//ekuma:bounded-chunk Grow capped to poll.Interval (64 KiB)
-			b.WriteString(string(sep))
+			b.WriteString(r, string(sep))
 		}
 		s := numconv.AppendNumber(buf[:0], v)
 		if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
 			pace.Flush(r)
 			return Value{}, FastOverflow
 		}
-		b.Write(s)
+		b.Write(r, s)
 		pace.Steps(r, len(s)+sepLen)
 	}
 	pace.Flush(r)
-	return r.NewASCIIBuilderString(&b), FastOK
+	return r.NewChargedASCIIBuilderString(&b), FastOK
 }
 
 // RealmAppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
@@ -337,7 +333,8 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 	var lastPoll int
 	var elemSteps int
 	var w joinWriter
-	growJoin(r, &w.sb, n)
+	//ekuma:bounded-narrow RealmJoinStrings checks the total against MaxStringLength
+	w.sb.Grow(r, int(n))
 	var sepData uint64
 	if len(sep) <= shortstrings.MaxBytes {
 		sepData = shortstrings.Pack(sep)
@@ -345,22 +342,21 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 	for i, e := range elems {
 		if i > 0 && len(sep) > 0 {
 			if len(sep) <= shortstrings.MaxBytes {
-				w.writePacked(sepData, len(sep))
+				w.writePacked(r, sepData, len(sep))
 			} else {
 				if w.k > 0 {
-					w.flush()
+					w.flush(r)
 				}
-				//ekuma:bounded-chunk caller RealmJoinStrings guards len(sep) <= poll.Interval
-				w.sb.WriteString(string(sep))
+				w.sb.WriteString(r, string(sep))
 			}
 		}
 		if m := len(ObjectRawString(e.o)); m <= shortstrings.MaxBytes {
-			w.writePacked(math.Float64bits(e.n), m)
+			w.writePacked(r, math.Float64bits(e.n), m)
 		} else {
 			if w.k > 0 {
-				w.flush()
+				w.flush(r)
 			}
-			writeJoinPart(r, &w.sb, e.o.String())
+			w.sb.WriteString(r, string(e.o.String()))
 		}
 		elemSteps++
 		if w.sb.Len()+w.k-lastPoll >= poll.Interval || elemSteps >= poll.Interval {
@@ -369,29 +365,11 @@ func (r *RealmPart) joinShort(elems []Value, sep wtf8.String, n int64) Value {
 			elemSteps = 0
 		}
 	}
-	w.flush()
+	w.flush(r)
 	if rem := max(w.sb.Len()-lastPoll, elemSteps); rem > 0 {
 		r.ChargeWork(rem)
 	}
-	return r.NewASCIIBuilderString(&w.sb)
-}
-
-// RealmJoinStrings has checked the total against MaxStringLength.
-func growJoin(r *RealmPart, b *strings.Builder, n int64) {
-	poll.BeforeAllocBytes(r, n)
-	//ekuma:bounded-narrow RealmJoinStrings checks the total against MaxStringLength
-	//ekuma:bounded-chunk exact joined length <= MaxStringLength, with a poll before Grow above poll.Interval
-	b.Grow(int(n))
-}
-
-func writeJoinPart(r *RealmPart, b *strings.Builder, s wtf8.String) {
-	if len(s) <= poll.Interval {
-		b.WriteString(string(s))
-		return
-	}
-	for part := range wtf8.Chunks(r, s, poll.Interval) {
-		b.WriteString(string(part))
-	}
+	return r.NewChargedASCIIBuilderString(&w.sb)
 }
 
 // joinChunk is the number of bytes of packed strings that a joinWriter collects before it
@@ -401,7 +379,7 @@ const joinChunk = 128
 // joinWriter writes the parts of a join to sb, collecting packed strings in chunk. A longer part
 // goes to sb after a flush of chunk.
 type joinWriter struct {
-	sb strings.Builder
+	sb poll.StringBuilder
 
 	// k is the number of bytes in chunk. It stays below joinChunk between writes, so that a
 	// packed string's eight bytes always fit.
@@ -410,16 +388,16 @@ type joinWriter struct {
 }
 
 // writePacked writes the packed string data whose byte length is n.
-func (w *joinWriter) writePacked(data uint64, n int) {
+func (w *joinWriter) writePacked(r *RealmPart, data uint64, n int) {
 	binary.LittleEndian.PutUint64(w.chunk[w.k:], data)
 	w.k += n
 	if w.k >= joinChunk {
-		w.flush()
+		w.flush(r)
 	}
 }
 
 // flush writes the collected bytes to sb.
-func (w *joinWriter) flush() {
-	w.sb.Write(w.chunk[:w.k])
+func (w *joinWriter) flush(r *RealmPart) {
+	w.sb.Write(r, w.chunk[:w.k])
 	w.k = 0
 }

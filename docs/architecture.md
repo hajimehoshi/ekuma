@@ -292,8 +292,9 @@ before reserving more than `poll.Interval` bytes and charge cumulative allocatio
 `heap.Poller` across calls. `poll.ShrinkSlice` and `poll.ShrinkMap` apply the same byte budget
 when rebuilding sparse storage and poll during copying.
 Use `poll.BeforeAllocFor` or `poll.BeforeAllocBytes` for other large reservations.
-Use `poll.StringBuilder` in `internal/builtin/...` so initial `Grow` and amortized capacity
-doublings are charged before allocating (`TestChargedStringBuilders`).
+Use `poll.StringBuilder` in `internal/builtin/...`, `internal/runtime/internal/heap`, and
+`internal/wtf8` so initial `Grow` and amortized capacity doublings are charged before allocating
+(`TestChargedStringBuilders`).
 Bound bulk operations in elements with `poll.ChunkFor[T]()` or the smaller `poll.Interval`
 for values and packed numbers. Reserve `poll.Chunk` for bytes.
 `wtf8.LimitedBuilder` counts bytes across successive writes and charges capacity growth.
