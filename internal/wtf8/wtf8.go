@@ -98,17 +98,25 @@ func WriteBacked(poller poll.Poller, b *poll.StringBuilder, s BackedString) {
 	b.WriteString(poller, s.Str)
 }
 
+func chargeStdBuilderGrowth(poller poll.Poller, b *strings.Builder, need int) {
+	if need > b.Cap()-b.Len() {
+		poll.BeforeAllocBytes(poller, int64(b.Cap())*2+int64(need))
+	}
+}
+
 // WriteBackedString appends s to b in polled chunks.
 func WriteBackedString(poller poll.Poller, b *strings.Builder, s BackedString) {
 	if len(s.Str) <= poll.Interval {
 		if len(s.Str) >= poll.WorkThreshold {
 			poll.Work(poller, len(s.Str))
 		}
+		chargeStdBuilderGrowth(poller, b, len(s.Str))
 		//ekuma:bounded-chunk guarded by len(s.Str) <= poll.Interval with work charging
 		b.WriteString(s.Str)
 		return
 	}
 	for lo, hi := range poll.Ranges(poller, len(s.Str), poll.Interval) {
+		chargeStdBuilderGrowth(poller, b, hi-lo)
 		b.WriteString(s.Str[lo:hi])
 	}
 }
@@ -128,18 +136,9 @@ func CloneMode[P poll.Mode, S ~string](p P, s S) S {
 		}
 		return S(strings.Clone(string(s)))
 	}
-	p.Poll()
-	var b strings.Builder
-	//ekuma:bounded-chunk strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
-	b.Grow(len(s))
-	p.Poll()
-	for len(s) > poll.Chunk {
-		b.WriteString(string(s[:poll.Chunk]))
-		s = s[poll.Chunk:]
-		p.Poll()
-	}
-	//ekuma:bounded-chunk strings.Clone for <= poll.Chunk bytes or poll.Noop, otherwise Grow after polling
-	b.WriteString(string(s))
+	var b poll.StringBuilder
+	b.Grow(p, len(s))
+	b.WriteString(p, string(s))
 	return S(b.String())
 }
 
@@ -336,7 +335,7 @@ func ToLowerASCII[S ~string](poller poll.Poller, s S) S {
 	if poller != nil && len(s) <= pollChunk && len(s) >= poll.WorkThreshold {
 		poll.Work(poller, len(s))
 	}
-	var b strings.Builder
+	var b poll.StringBuilder
 	var start int
 	for i := range len(s) {
 		if poller != nil && i > 0 && i&(pollChunk-1) == 0 {
@@ -347,18 +346,16 @@ func ToLowerASCII[S ~string](poller poll.Poller, s S) S {
 			continue
 		}
 		if start == 0 {
-			b.Grow(min(len(s), pollChunk))
+			b.Grow(poller, min(len(s), pollChunk))
 		}
-		//ekuma:bounded-stdlib pre-allocates builder for input already bounded by caller
-		b.WriteString(string(s[start:i]))
-		b.WriteByte(c + ('a' - 'A'))
+		b.WriteString(poller, string(s[start:i]))
+		b.AppendByte(poller, c+('a'-'A'))
 		start = i + 1
 	}
 	if start == 0 {
 		return s
 	}
-	//ekuma:bounded-stdlib pre-allocates builder for input already bounded by caller
-	b.WriteString(string(s[start:]))
+	b.WriteString(poller, string(s[start:]))
 	return S(b.String())
 }
 
@@ -652,53 +649,22 @@ func Slice(poller poll.Poller, s String, a, b Pos) (String, bool) {
 	if b.Low {
 		outLen += 3
 	}
-	var sb strings.Builder
-	if outLen <= pollChunk {
-		if outLen >= poll.WorkThreshold {
-			poll.BeforeAllocBytes(poller, int64(outLen))
-		}
-		//ekuma:bounded-chunk outLen <= pollChunk with poll.BeforeAllocBytes above WorkThreshold
-		sb.Grow(outLen)
-		if a.Low {
-			var surr [3]byte
-			sb.Write(AppendRune(surr[:0], rune(At(s, a))))
-		}
-		if midLen > 0 {
-			//ekuma:bounded-chunk midLen <= outLen <= pollChunk
-			sb.WriteString(string(s[start:b.Byte]))
-		}
-		if b.Low {
-			var surr [3]byte
-			sb.Write(AppendRune(surr[:0], rune(At(s, Pos{Byte: b.Byte}))))
-		}
-		res := String(sb.String())
-		checkCanonical(res)
-		return res, true
-	}
-	if poller != nil {
-		poller.Poll()
-	}
-	//ekuma:bounded-chunk polled immediately before Grow; middle copy polls every pollChunk bytes
-	sb.Grow(outLen)
+	var sb poll.StringBuilder
+	sb.Grow(poller, outLen)
 	if a.Low {
 		var surr [3]byte
-		sb.Write(AppendRune(surr[:0], rune(At(s, a))))
+		sb.Write(poll.Bounded, AppendRune(surr[:0], rune(At(s, a))))
 	}
 	if midLen > 0 {
-		mid := s[start:b.Byte]
-		for len(mid) > pollChunk {
-			sb.WriteString(string(mid[:pollChunk]))
-			mid = mid[pollChunk:]
-			if poller != nil {
-				poller.Poll()
-			}
+		if midLen <= pollChunk {
+			sb.WriteString(poll.Bounded, string(s[start:b.Byte]))
+		} else {
+			sb.WriteString(poller, string(s[start:b.Byte]))
 		}
-		//ekuma:bounded-chunk final chunk <= pollChunk bytes
-		sb.WriteString(string(mid))
 	}
 	if b.Low {
 		var surr [3]byte
-		sb.Write(AppendRune(surr[:0], rune(At(s, Pos{Byte: b.Byte}))))
+		sb.Write(poll.Bounded, AppendRune(surr[:0], rune(At(s, Pos{Byte: b.Byte}))))
 	}
 	res := String(sb.String())
 	checkCanonical(res)
@@ -927,9 +893,6 @@ func ToClonedValidUTF8(poller poll.Poller, s String) string {
 }
 
 func replaceSurrogates(poller poll.Poller, s String, i int) string {
-	if poller != nil && len(s) >= poll.WorkThreshold && len(s) <= poll.Interval {
-		poll.BeforeAllocBytes(poller, int64(len(s)))
-	}
 	// Both a lone surrogate and its replacement occupy three bytes.
 	poll.BeforeAllocBytes(poller, int64(len(s)))
 	var sb Builder
@@ -955,13 +918,13 @@ func replaceSurrogates(poller poll.Poller, s String, i int) string {
 
 // fromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD,
 // and reports whether any bytes were replaced.
-func fromValidUTF8Backed(s string) (BackedString, bool) {
+func fromValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
 	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
 	if IsASCII(String(s)) || utf8.ValidString(s) {
 		return OwnedBackedString(s), false
 	}
-	var b strings.Builder
-	b.Grow(min(len(s), limits.MinDetachBackingBytes))
+	var b poll.StringBuilder
+	b.Grow(poller, min(len(s), limits.MinDetachBackingBytes))
 	var invalid bool
 	start := 0
 	//ekuma:bounded-loop converts bounded or context-free Go string to WTF-8
@@ -973,10 +936,9 @@ func fromValidUTF8Backed(s string) (BackedString, bool) {
 		}
 		r, size := utf8.DecodeRuneInString(s[i:])
 		if r == utf8.RuneError && size == 1 {
-			//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
-			b.WriteString(s[start:i])
+			b.WriteString(poller, s[start:i])
 			if !invalid {
-				b.WriteString("\uFFFD")
+				b.WriteString(poller, "\uFFFD")
 			}
 			invalid = true
 			i++
@@ -986,22 +948,21 @@ func fromValidUTF8Backed(s string) (BackedString, bool) {
 		i += size
 		invalid = false
 	}
-	//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
-	b.WriteString(s[start:])
-	return FromBuilder(poll.Noop{}, &b), true
+	b.WriteString(poller, s[start:])
+	return FromStringBuilder(poller, &b), true
 }
 
 const pollChunkSize = 64 * 1024
 
 func repairValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
 	if _, isNoop := poller.(poll.Noop); poller == nil || poller == poll.Bounded || isNoop {
-		return fromValidUTF8Backed(s)
+		return fromValidUTF8Backed(poll.Noop{}, s)
 	}
 	if len(s) <= pollChunkSize {
 		if len(s) >= poll.WorkThreshold {
 			poll.Work(poller, len(s))
 		}
-		return fromValidUTF8Backed(s)
+		return fromValidUTF8Backed(poller, s)
 	}
 	i := 0
 	for i < len(s) {
@@ -1025,11 +986,9 @@ func repairValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
 		return OwnedBackedString(s), false
 	}
 
-	var b strings.Builder
-	b.Grow(min(len(s), pollChunkSize))
-	for start, end := range poll.Ranges(poller, i, pollChunkSize) {
-		b.WriteString(s[start:end])
-	}
+	var b poll.StringBuilder
+	b.Grow(poller, min(len(s), pollChunkSize))
+	b.WriteString(poller, s[:i])
 	var pace poll.Pacer
 	var invalid bool
 	for i < len(s) {
@@ -1045,10 +1004,9 @@ func repairValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
 			}
 			r, size := utf8.DecodeRuneInString(s[i:])
 			if r == utf8.RuneError && size == 1 {
-				//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
-				b.WriteString(s[start:i])
+				b.WriteString(poller, s[start:i])
 				if !invalid {
-					b.WriteString("\uFFFD")
+					b.WriteString(poller, "\uFFFD")
 				}
 				invalid = true
 				i++
@@ -1058,12 +1016,11 @@ func repairValidUTF8Backed(poller poll.Poller, s string) (BackedString, bool) {
 			i += size
 			invalid = false
 		}
-		//ekuma:bounded-stdlib converts bounded or context-free Go string to WTF-8
-		b.WriteString(s[start:i])
+		b.WriteString(poller, s[start:i])
 		pace.Steps(poller, i-chunkStart)
 	}
 	pace.Flush(poller)
-	return FromBuilder(poller, &b), true
+	return FromStringBuilder(poller, &b), true
 }
 
 // FromValidUTF8Backed returns s as a valid UTF-8 BackedString, replacing invalid UTF-8 with U+FFFD
@@ -1258,19 +1215,9 @@ func (b *Buffer) String(poller poll.Poller) String {
 		}
 		return String(b.buf)
 	}
-	poller.Poll()
-	var sb strings.Builder
-	//ekuma:bounded-chunk copies buffer in poll.Chunk steps after polling
-	sb.Grow(len(b.buf))
-	poller.Poll()
-	for s := b.buf; len(s) > 0; {
-		end := min(len(s), poll.Chunk)
-		sb.Write(s[:end])
-		s = s[end:]
-		if len(s) > 0 {
-			poller.Poll()
-		}
-	}
+	var sb poll.StringBuilder
+	sb.Grow(poller, len(b.buf))
+	sb.Write(poller, b.buf)
 	return String(sb.String())
 }
 

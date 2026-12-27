@@ -1160,6 +1160,82 @@ func TestSlicePoll(t *testing.T) {
 	}
 }
 
+func TestStringBuilderGrowthPollCharge(t *testing.T) {
+	t.Run("WriteBackedString", func(t *testing.T) {
+		var b strings.Builder
+		var rp recordingPoller
+		chunk := wtf8.OwnedBackedString(strings.Repeat("a", 8192))
+		for range 16 {
+			wtf8.WriteBackedString(&rp, &b, chunk)
+		}
+		if rp.polls == 0 && rp.charged < b.Cap() {
+			t.Errorf("WriteBackedString polls=%d charged=%d, want polls > 0 or charged >= %d", rp.polls, rp.charged, b.Cap())
+		}
+	})
+
+	t.Run("ToLowerASCII", func(t *testing.T) {
+		in := wtf8.String(strings.Repeat("A", poll.Interval*2+17))
+		var rp recordingPoller
+		got := wtf8.ToLowerASCII(&rp, in)
+		if len(got) != len(in) || got[0] != 'a' || got[len(got)-1] != 'a' {
+			t.Fatalf("ToLowerASCII unexpected result len=%d", len(got))
+		}
+		if rp.polls < 2 {
+			t.Errorf("ToLowerASCII polls = %d, want >= 2", rp.polls)
+		}
+	})
+
+	t.Run("FromValidUTF8Backed", func(t *testing.T) {
+		// Sub-chunk invalid UTF-8 expands 1 byte -> 3 bytes and must charge growth.
+		subInvalid := strings.Repeat("\xff", 4096)
+		var subRP recordingPoller
+		subOut := wtf8.FromValidUTF8Backed(&subRP, subInvalid)
+		if len(subOut.Str) == 0 {
+			t.Fatal("FromValidUTF8Backed sub-chunk returned empty string")
+		}
+		if subRP.charged < 4096 {
+			t.Errorf("FromValidUTF8Backed sub-chunk charged = %d, want >= 4096", subRP.charged)
+		}
+
+		// Multi-chunk invalid UTF-8 must poll while growing the builder.
+		bigInvalid := strings.Repeat("a\xff", poll.Interval)
+		var bigRP recordingPoller
+		bigOut := wtf8.FromValidUTF8Backed(&bigRP, bigInvalid)
+		if len(bigOut.Str) == 0 {
+			t.Fatal("FromValidUTF8Backed large returned empty string")
+		}
+		if bigRP.polls < 2 {
+			t.Errorf("FromValidUTF8Backed large polls = %d, want >= 2", bigRP.polls)
+		}
+	})
+
+	t.Run("BufferString", func(t *testing.T) {
+		var buf wtf8.Buffer
+		buf.WriteString(poll.Bounded, wtf8.String(strings.Repeat("x", poll.Chunk+1024)))
+		var rp recordingPoller
+		got := buf.String(&rp)
+		if len(got) != poll.Chunk+1024 {
+			t.Fatalf("Buffer.String len = %d, want %d", len(got), poll.Chunk+1024)
+		}
+		// Grow polls once for > poll.Interval, and Write chunks at poll.Interval.
+		if rp.polls < 2 {
+			t.Errorf("Buffer.String polls = %d, want >= 2", rp.polls)
+		}
+	})
+
+	t.Run("CloneLarge", func(t *testing.T) {
+		in := wtf8.String(strings.Repeat("z", poll.Chunk+1024))
+		var rp recordingPoller
+		got := wtf8.Clone(&rp, in)
+		if len(got) != len(in) {
+			t.Fatalf("Clone len = %d, want %d", len(got), len(in))
+		}
+		if rp.polls < 2 {
+			t.Errorf("Clone large polls = %d, want >= 2", rp.polls)
+		}
+	})
+}
+
 func TestMapWellFormedResidualWork(t *testing.T) {
 	const (
 		runs  = 4000
