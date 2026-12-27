@@ -192,6 +192,10 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 				if len(w.props) == cap(w.props) || int64(len(w.props)) >= limit {
 					w.props = engine.GrowList(cx, w.props, limit)
 				}
+				poll.BeforeAllocFor[struct {
+					key rtvalue.PropKey
+					val bool
+				}](cx, 1)
 				seen[item] = true
 				w.props = append(w.props, item)
 			}

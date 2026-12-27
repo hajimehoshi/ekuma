@@ -746,35 +746,32 @@ func transliterateBacked(poller poll.Poller, digits []string, s string) wtf8.Bac
 	if digits == nil {
 		return wtf8.OwnedBackedString(s)
 	}
-	var b strings.Builder
-	b.Grow(min(len(s)*len(digits[0]), scanStep))
+	var b poll.StringBuilder
+	b.Grow(poller, min(len(s)*len(digits[0]), scanStep))
 	for i := range len(s) {
 		if poller != nil && i&(scanStep-1) == scanStep-1 {
 			poller.Poll()
 		}
 		if c := s[i]; '0' <= c && c <= '9' {
-			//ekuma:bounded-stdlib Grow capped to scanStep (64 KiB)
-			b.WriteString(digits[c-'0'])
+			b.WriteString(poller, digits[c-'0'])
 		} else {
-			b.WriteByte(c)
+			b.AppendByte(poller, c)
 		}
 	}
-	return wtf8.FromBuilder(poller, &b)
+	return wtf8.FromStringBuilder(poller, &b)
 }
 
-func (f *Formatter) writeTransliterated(b *strings.Builder, s string) {
+func (f *Formatter) writeTransliterated(poller poll.Poller, b *poll.StringBuilder, s string) {
 	if f.digits == nil {
-		//ekuma:bounded-stdlib writes a single CLDR digit group (<= 4 digits) or transliterated digit (<= 4 bytes)
-		b.WriteString(s)
+		b.WriteString(poller, s)
 		return
 	}
 	//ekuma:bounded-loop transliterates a single CLDR digit group (<= 4 digits); outer group loop polls
 	for i := range len(s) {
 		if c := s[i]; '0' <= c && c <= '9' {
-			//ekuma:bounded-stdlib writes a single CLDR digit group (<= 4 digits) or transliterated digit (<= 4 bytes)
-			b.WriteString(f.digits[c-'0'])
+			b.WriteString(poller, f.digits[c-'0'])
 		} else {
-			b.WriteByte(c)
+			b.AppendByte(poller, c)
 		}
 	}
 }
@@ -839,9 +836,9 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 			if totalIntBytes > int64(math.MaxInt) {
 				return nil, false
 			}
-			var b strings.Builder
+			var b poll.StringBuilder
 			//ekuma:bounded-narrow bounded digit/fraction counts (<= MaxStringLength)
-			b.Grow(min(int(totalIntBytes), scanStep))
+			b.Grow(poller, min(int(totalIntBytes), scanStep))
 			pos := 0
 			size := first
 			for g := range numGroups {
@@ -851,17 +848,16 @@ func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joine
 				if g == numGroups-1 {
 					size = p.primary
 				}
-				f.writeTransliterated(&b, intDigits[pos:pos+size])
+				f.writeTransliterated(poller, &b, intDigits[pos:pos+size])
 				pos += size
 				if g < numGroups-1 {
-					//ekuma:bounded-stdlib Grow capped to scanStep (64 KiB)
-					b.WriteString(f.group)
+					b.WriteString(poller, f.group)
 				}
 				size = sec
 			}
 			parts = append(parts, Part{
 				Type:  "integer",
-				Value: wtf8.FromBuilder(poller, &b),
+				Value: wtf8.FromStringBuilder(poller, &b),
 			})
 		} else {
 			needParts := 2*int64(numGroups) - 1
@@ -1149,7 +1145,7 @@ func stringLimitedBacked(poller poll.Poller, parts []Part, maxBytes int) (wtf8.B
 	if maxBytes < 0 {
 		return wtf8.BackedString{}, false
 	}
-	var b strings.Builder
+	var b poll.StringBuilder
 	for i, p := range parts {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
@@ -1157,7 +1153,7 @@ func stringLimitedBacked(poller poll.Poller, parts []Part, maxBytes int) (wtf8.B
 		if len(p.Value.Str) > maxBytes-b.Len() {
 			return wtf8.BackedString{}, false
 		}
-		writeStringChunked(poller, &b, p.Value.Str)
+		b.WriteString(poller, p.Value.Str)
 	}
-	return wtf8.FromBuilder(poller, &b), true
+	return wtf8.FromStringBuilder(poller, &b), true
 }

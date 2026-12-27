@@ -342,11 +342,11 @@ func parseDecimal(poller poll.Poller, text wtf8.BackedString, s string) (Decimal
 		if poller != nil {
 			poller.Poll()
 		}
-		var b strings.Builder
-		b.Grow(min(n, scanStep))
-		writeStringChunked(poller, &b, w)
-		writeStringChunked(poller, &b, f)
-		return decimalFromAdjusted(wtf8.FromBuilder(poller, &b), exp, -int64(len(f))), true
+		var b poll.StringBuilder
+		b.Grow(poller, min(n, scanStep))
+		b.WriteString(poller, w)
+		b.WriteString(poller, f)
+		return decimalFromAdjusted(wtf8.FromStringBuilder(poller, &b), exp, -int64(len(f))), true
 	}
 	return decimalFromAdjusted(wtf8.OwnedBackedString(w+f), exp, -int64(len(f))), true
 }
@@ -482,9 +482,9 @@ func concatZeros(poller poll.Poller, prefix wtf8.BackedString, zeros int) wtf8.B
 		return wtf8.OwnedBackedString(prefix.Str + strings.Repeat("0", zeros))
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
-	var b strings.Builder
-	b.Grow(min(len(prefix.Str)+zeros, scanStep))
-	writeStringChunked(poller, &b, prefix.Str)
+	var b poll.StringBuilder
+	b.Grow(poller, min(len(prefix.Str)+zeros, scanStep))
+	b.WriteString(poller, prefix.Str)
 	var written int
 	for zeros > 0 {
 		if written >= scanStep {
@@ -492,29 +492,23 @@ func concatZeros(poller poll.Poller, prefix wtf8.BackedString, zeros int) wtf8.B
 			poller.Poll()
 		}
 		k := min(zeros, len(zeroChunk))
-		b.WriteString(zeroChunk[:k])
+		b.WriteString(poller, zeroChunk[:k])
 		zeros -= k
 		written += k
 	}
-	return wtf8.FromBuilder(poller, &b)
-}
-
-func writeStringChunked(poller poll.Poller, b *strings.Builder, s string) {
-	for i, end := range poll.Ranges(poller, len(s), scanStep) {
-		b.WriteString(s[i:end])
-	}
+	return wtf8.FromStringBuilder(poller, &b)
 }
 
 func concatWithDot(poller poll.Poller, a, b string) wtf8.BackedString {
 	if poller == nil || len(a)+1+len(b) <= scanStep {
 		return wtf8.OwnedBackedString(a + "." + b)
 	}
-	var sb strings.Builder
-	sb.Grow(min(len(a)+1+len(b), scanStep))
-	writeStringChunked(poller, &sb, a)
-	sb.WriteByte('.')
-	writeStringChunked(poller, &sb, b)
-	return wtf8.FromBuilder(poller, &sb)
+	var sb poll.StringBuilder
+	sb.Grow(poller, min(len(a)+1+len(b), scanStep))
+	sb.WriteString(poller, a)
+	sb.AppendByte(poller, '.')
+	sb.WriteString(poller, b)
+	return wtf8.FromStringBuilder(poller, &sb)
 }
 
 func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf8.BackedString) wtf8.BackedString {
@@ -525,20 +519,20 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf
 		if poller == nil || len(prefix)+len(suffix.Str) <= scanStep {
 			return wtf8.OwnedBackedString(prefix + suffix.Str)
 		}
-		var sb strings.Builder
-		sb.Grow(min(len(prefix)+len(suffix.Str), scanStep))
-		writeStringChunked(poller, &sb, prefix)
-		writeStringChunked(poller, &sb, suffix.Str)
-		return wtf8.FromBuilder(poller, &sb)
+		var sb poll.StringBuilder
+		sb.Grow(poller, min(len(prefix)+len(suffix.Str), scanStep))
+		sb.WriteString(poller, prefix)
+		sb.WriteString(poller, suffix.Str)
+		return wtf8.FromStringBuilder(poller, &sb)
 	}
 	if poller == nil || len(prefix)+zeros+len(suffix.Str) <= scanStep {
 		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
 		return wtf8.OwnedBackedString(prefix + strings.Repeat("0", zeros) + suffix.Str)
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
-	var sb strings.Builder
-	sb.Grow(min(len(prefix)+zeros+len(suffix.Str), scanStep))
-	writeStringChunked(poller, &sb, prefix)
+	var sb poll.StringBuilder
+	sb.Grow(poller, min(len(prefix)+zeros+len(suffix.Str), scanStep))
+	sb.WriteString(poller, prefix)
 	var written int
 	for zeros > 0 {
 		if written >= scanStep {
@@ -546,12 +540,12 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf
 			poller.Poll()
 		}
 		k := min(zeros, len(zeroChunk))
-		sb.WriteString(zeroChunk[:k])
+		sb.WriteString(poller, zeroChunk[:k])
 		zeros -= k
 		written += k
 	}
-	writeStringChunked(poller, &sb, suffix.Str)
-	return wtf8.FromBuilder(poller, &sb)
+	sb.WriteString(poller, suffix.Str)
+	return wtf8.FromStringBuilder(poller, &sb)
 }
 
 // roundTo returns the non-negative finite x rounded to a multiple of inc times ten to the

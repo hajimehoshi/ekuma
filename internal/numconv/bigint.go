@@ -7,7 +7,6 @@ import (
 	"math"
 	"math/big"
 	"math/bits"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -184,14 +183,14 @@ func FormatBigIntBacked(poller poll.Poller, x *big.Int, radix int) wtf8.BackedSt
 	if bits.OnesCount(uint(radix)) == 1 {
 		return formatPow2DigitsBacked(poller, x, radix)
 	}
-	var sb strings.Builder
+	var sb poll.StringBuilder
 	size := int(float64(x.BitLen())/math.Log2(float64(radix))) + 2
 	if x.Sign() < 0 {
 		size++
 	}
-	sb.Grow(min(size, formatLeafBits))
+	sb.Grow(poller, min(size, formatLeafBits))
 	if x.Sign() < 0 {
-		sb.WriteByte('-')
+		sb.AppendByte(poller, '-')
 	}
 	// radix to the power digits has at most formatLeafBits bits, so that a remainder of a
 	// division by it is a leaf.
@@ -201,7 +200,7 @@ func FormatBigIntBacked(poller poll.Poller, x *big.Int, radix int) wtf8.BackedSt
 		poller.Poll()
 	}
 	formatBigDigits(poller, &sb, absOf(x), radix, digits, 0, &pows, &recips)
-	return wtf8.FromBuilder(poller, &sb)
+	return wtf8.FromStringBuilder(poller, &sb)
 }
 
 // formatPow2DigitsBacked formats chunks of whole words whose bit lengths are also whole radix digits.
@@ -210,14 +209,14 @@ func formatPow2DigitsBacked(poller poll.Poller, x *big.Int, radix int) wtf8.Back
 	chunkWords := formatLeafBits / bits.UintSize / shift * shift
 	width := chunkWords * bits.UintSize / shift
 	words := x.Bits()
-	var sb strings.Builder
+	var sb poll.StringBuilder
 	size := (x.BitLen() + shift - 1) / shift
 	if x.Sign() < 0 {
 		size++
 	}
-	sb.Grow(min(size, formatLeafBits))
+	sb.Grow(poller, min(size, formatLeafBits))
 	if x.Sign() < 0 {
-		sb.WriteByte('-')
+		sb.AppendByte(poller, '-')
 	}
 	var chunk big.Int
 	var digits []byte
@@ -227,16 +226,16 @@ func formatPow2DigitsBacked(poller poll.Poller, x *big.Int, radix int) wtf8.Back
 		if end < len(words) {
 			//ekuma:bounded-loop zero-pads within one fixed-size chunk of at most width <= formatLeafBits; outer loop polls
 			for range width - len(digits) {
-				sb.WriteByte('0')
+				sb.AppendByte(poller, '0')
 			}
 		}
-		sb.Write(digits)
+		sb.Write(poller, digits)
 		end = start
 		if end > 0 {
 			callPoll(poller)
 		}
 	}
-	return wtf8.FromBuilder(poller, &sb)
+	return wtf8.FromStringBuilder(poller, &sb)
 }
 
 // formatBigDigits writes the digits of the non-negative x in the radix to sb, padded with zeros
@@ -244,7 +243,7 @@ func formatPow2DigitsBacked(poller poll.Poller, x *big.Int, radix int) wtf8.Back
 // its reciprocal.
 //
 //ekuma:bounded-recursion divide-and-conquer base conversion halving digit count (O(log N) <= 32)
-func formatBigDigits(poller poll.Poller, sb *strings.Builder, x *big.Int, radix, digits, width int, pows, recips *[]*big.Int) {
+func formatBigDigits(poller poll.Poller, sb *poll.StringBuilder, x *big.Int, radix, digits, width int, pows, recips *[]*big.Int) {
 	if x.BitLen() <= formatLeafBits {
 		//ekuma:bounded-stdlib input <= formatLeafBits bits
 		s := x.Text(radix)
@@ -252,13 +251,12 @@ func formatBigDigits(poller poll.Poller, sb *strings.Builder, x *big.Int, radix,
 			s = ""
 		}
 		for i := range width - len(s) {
-			sb.WriteByte('0')
+			sb.AppendByte(poller, '0')
 			if i%formatLeafBits == formatLeafBits-1 {
 				callPoll(poller)
 			}
 		}
-		//ekuma:bounded-stdlib leaf WriteString bounded by x.BitLen() <= formatLeafBits (256 bits)
-		sb.WriteString(s)
+		sb.WriteString(poller, s)
 		return
 	}
 	// x is split at a power with a quarter to a half of its bits, so that the parts have about

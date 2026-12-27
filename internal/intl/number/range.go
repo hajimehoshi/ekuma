@@ -106,7 +106,7 @@ func (f *Formatter) FormatRangeToStringBacked(poller poll.Poller, x, y Decimal, 
 	if !ok {
 		return wtf8.BackedString{}, false
 	}
-	var b strings.Builder
+	var b poll.StringBuilder
 	for i, p := range parts {
 		if poller != nil && i > 0 && i&(pollGroups-1) == 0 {
 			poller.Poll()
@@ -114,9 +114,9 @@ func (f *Formatter) FormatRangeToStringBacked(poller poll.Poller, x, y Decimal, 
 		if len(p.Value.Str) > maxBytes-b.Len() {
 			return wtf8.BackedString{}, false
 		}
-		writeStringChunked(poller, &b, p.Value.Str)
+		b.WriteString(poller, p.Value.Str)
 	}
-	return wtf8.FromBuilder(poller, &b), true
+	return wtf8.FromStringBuilder(poller, &b), true
 }
 
 func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bool, maxBytes, maxParts int) ([]rangePart, bool) {
