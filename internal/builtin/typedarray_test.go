@@ -255,3 +255,63 @@ func TestJoinBuilderOverflowIndex(t *testing.T) {
 		t.Errorf("join overflow result = %q, want RangeError:0-1", got)
 	}
 }
+
+func TestCountingSort16AllocPoll(t *testing.T) {
+	setupSrc := `
+		const ta = new Uint16Array(4096);
+		for (let i = 0; i < ta.length; i++) ta[i] = ta.length - i;
+	`
+	sortSrc := `ta.sort(); ta[0] === 1 && ta[ta.length - 1] === ta.length;`
+
+	t.Run("Watchdog", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(setupSrc))
+		if err != nil {
+			t.Fatalf("ParseScript(setup): %v", err)
+		}
+		if _, _, err := setup.ScriptEvaluation(); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		script, err := cx.ParseScript(nil, "sort.js", wtf8.String(sortSrc))
+		if err != nil {
+			t.Fatalf("ParseScript(sort): %v", err)
+		}
+		var v value.Value
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			v, _, err = script.ScriptEvaluation()
+		})
+		if err != nil {
+			t.Errorf("sort error: %v", err)
+		}
+		if !v.IsBool() || !value.ToBoolean(v) {
+			t.Errorf("sort result = %v, want true", v)
+		}
+		if polls == 0 {
+			t.Error("polls = 0, want > 0")
+		}
+	})
+
+	t.Run("Interrupt", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(setupSrc))
+		if err != nil {
+			t.Fatalf("ParseScript(setup): %v", err)
+		}
+		if _, _, err := setup.ScriptEvaluation(); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		script, err := cx.ParseScript(nil, "sort.js", wtf8.String(sortSrc))
+		if err != nil {
+			t.Fatalf("ParseScript(sort): %v", err)
+		}
+		cause := errors.New("countingSort16 poll budget")
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			_, _, err = script.ScriptEvaluation()
+		})
+		if !errors.Is(err, cause) {
+			t.Errorf("sort error = %v (polls=%d), want %v", err, polls, cause)
+		}
+	})
+}

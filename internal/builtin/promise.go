@@ -4,6 +4,7 @@
 package builtin
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	rtvalue "github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -263,7 +264,7 @@ func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises 
 		v := cx.Get(promises, k)
 		el := e.reserve(cx)
 		if e.capability != nil {
-			e.keys = append(e.keys, k)
+			e.keys = poll.Append(cx, e.keys, k)
 		}
 		next := cx.CallValue(resolve, c, v)
 		var onFulfilled, onRejected rtvalue.Value

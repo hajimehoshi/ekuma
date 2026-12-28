@@ -3681,6 +3681,37 @@ func TestPollingCancellationGapsWatchdog(t *testing.T) {
 			`, 3*poll.Interval),
 			code: `s = s + tail;`,
 		},
+		{
+			name: "TypedArrayCountingSort16",
+			setup: `
+				var ta = new Uint16Array(4096);
+				for (var i = 0; i < ta.length; i++) ta[i] = ta.length - i;
+			`,
+			code: `ta.sort();`,
+		},
+		{
+			name:  "StringFromCharCodeASCII",
+			setup: fmt.Sprintf(`var args = new Array(%d).fill(65);`, poll.Interval+64),
+			code:  `String.fromCharCode.apply(null, args);`,
+		},
+		{
+			name:  "StringFromCharCodeNonASCII",
+			setup: fmt.Sprintf(`var args = new Array(%d).fill(65); args[10] = 0x3042;`, poll.Interval+64),
+			code:  `String.fromCharCode.apply(null, args);`,
+		},
+		{
+			name:  "StringFromCodePoint",
+			setup: fmt.Sprintf(`var args = new Array(%d).fill(0x1F600);`, poll.Interval+64),
+			code:  `String.fromCodePoint.apply(null, args);`,
+		},
+		{
+			name: "PromiseAllKeyed",
+			setup: fmt.Sprintf(`
+				var obj = {};
+				for (var i = 0; i < %d; i++) obj["k" + i] = i;
+			`, poll.AllocLimit[value.PropKey]()+1),
+			code: `Promise.allKeyed(obj);`,
+		},
 	}
 
 	for _, tc := range cases {

@@ -308,7 +308,7 @@ func sortFirst(cx *engine.ExecutionContext, t *value.TypedArray, n int) {
 // countingSort16 sorts the first n elements of a 16-bit typed array using a fixed 65,536-bucket
 // counting sort, avoiding any n-proportional temporary allocation.
 func countingSort16(cx *engine.ExecutionContext, t *value.TypedArray, n int, typ element.Type) {
-	var counts [65536]int
+	counts := poll.MakeSlice[int](cx, 65536)
 	var total int
 	var pacer poll.Pacer
 	lockedRuns(cx, t, 0, n, false, func(b []byte, i, j int) bool {

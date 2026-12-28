@@ -286,7 +286,7 @@ func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
 	for i := 0; i < len(s); {
 		start := i
 		if unit%checkpointInterval == 0 {
-			cs = append(cs, uint32(i)<<1)
+			cs = poll.Append(p, cs, uint32(i)<<1)
 		}
 		switch b := s[i]; {
 		case b < 0x80:
@@ -300,7 +300,7 @@ func checkpointsOf(s wtf8.String, p poll.Poller) []uint32 {
 			unit++
 		default:
 			if (unit+1)%checkpointInterval == 0 {
-				cs = append(cs, uint32(i)<<1|1)
+				cs = poll.Append(p, cs, uint32(i)<<1|1)
 			}
 			i += 4
 			unit += 2

@@ -230,7 +230,7 @@ func stringFromCharCode(cx *engine.ExecutionContext, this value.Value, args []va
 	var asciiBuf [256]byte
 	ascii := asciiBuf[:0]
 	if len(args) > len(asciiBuf) {
-		ascii = make([]byte, 0, min(len(args), poll.Interval))
+		ascii = poll.MakeSliceCap[byte](cx, 0, min(len(args), poll.Interval))
 	}
 	for i, a := range args {
 		cx.PollAt(int64(i))
@@ -253,20 +253,20 @@ func stringFromCharCode(cx *engine.ExecutionContext, this value.Value, args []va
 			}
 			for j := range i {
 				cx.PollAt(int64(j))
-				units = append(units, uint16(ascii[j]))
+				units = poll.Append(cx, units, uint16(ascii[j]))
 			}
 			cx.FinishPollAt(int64(i))
-			units = append(units, u)
+			units = poll.Append(cx, units, u)
 			for j, b := range args[i+1:] {
 				cx.PollAt(int64(j))
-				units = append(units, uint16(cx.ToUint32(b)))
+				units = poll.Append(cx, units, uint16(cx.ToUint32(b)))
 			}
 			cx.FinishPollAt(int64(len(args)))
 			s := cx.StringFromCodeUnits(units)
 			checkStringLength(cx, s.StringByteLength())
 			return s
 		}
-		ascii = append(ascii, byte(u))
+		ascii = poll.Append(cx, ascii, byte(u))
 	}
 	cx.FinishPollAt(int64(len(args)))
 	return cx.NewASCIIStringBytes(ascii)
@@ -284,7 +284,7 @@ func stringFromCodePoint(cx *engine.ExecutionContext, this value.Value, args []v
 		if n != math.Trunc(n) || n < 0 || n > 0x10FFFF {
 			cx.ThrowRangeError("invalid code point " + string(numconv.NumberToString(n)))
 		}
-		points = append(points, rune(n))
+		points = poll.Append(cx, points, rune(n))
 	}
 	cx.FinishPollAt(int64(len(args)))
 	s := cx.CodePointsToString(points)

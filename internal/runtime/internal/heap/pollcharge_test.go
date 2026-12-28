@@ -118,3 +118,25 @@ func TestErrorStackBuilderCharging(t *testing.T) {
 		t.Errorf("FormatStack interrupt = %v, want cause %v", sig, cause)
 	}
 }
+
+func TestCheckpointsOfAllocCharging(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	// A non-ASCII string with mostly 1-byte ASCII bytes forces checkpointsOf to grow its
+	// uint32 checkpoint slice past its initial len(s)/(3*64)+1 capacity and cross poll.Interval.
+	nCheckpoints := poll.AllocLimit[uint32]() + 64
+	raw := wtf8.String("\u00e9" + strings.Repeat("a", nCheckpoints*64))
+	v := r.NewString(raw)
+	o := heap.ValueRawObject(v)
+	targetIdx := heap.ObjectStringLength(o) / 2
+
+	cause := errors.New("checkpointsOf interrupted")
+	heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+	heap.PollerSetInterrupted(&r.Space.Poller, true)
+
+	sig := catchInterrupt(func() {
+		_ = heap.ObjectUnitAt(o, &r.Space.Poller, targetIdx)
+	})
+	if sig == nil || !errors.Is(sig.Cause, cause) {
+		t.Errorf("checkpointsOf interrupt = %v, want cause %v", sig, cause)
+	}
+}

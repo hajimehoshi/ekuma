@@ -326,3 +326,60 @@ func TestDisposableStackCap(t *testing.T) {
 		t.Errorf("AsyncDisposableStack.use past cap: got %v, want RangeError", v)
 	}
 }
+
+func TestPromiseAllKeyedAllocPoll(t *testing.T) {
+	n := poll.AllocLimit[value.PropKey]() + 1
+	setupSrc := fmt.Sprintf(`
+		const obj = {};
+		for (let i = 0; i < %d; i++) obj["k" + i] = i;
+	`, n)
+	code := `Promise.allKeyed(obj);`
+
+	t.Run("Watchdog", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(setupSrc))
+		if err != nil {
+			t.Fatalf("ParseScript(setup): %v", err)
+		}
+		if _, _, err := setup.ScriptEvaluation(); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		script, err := cx.ParseScript(nil, "allkeyed.js", wtf8.String(code))
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			_, _, err = script.ScriptEvaluation()
+		})
+		if err != nil {
+			t.Errorf("eval error: %v", err)
+		}
+		if polls == 0 {
+			t.Error("polls = 0, want > 0")
+		}
+	})
+
+	t.Run("Interrupt", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(setupSrc))
+		if err != nil {
+			t.Fatalf("ParseScript(setup): %v", err)
+		}
+		if _, _, err := setup.ScriptEvaluation(); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		script, err := cx.ParseScript(nil, "allkeyed.js", wtf8.String(code))
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		cause := errors.New("allKeyed poll budget")
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			_, _, err = script.ScriptEvaluation()
+		})
+		if !errors.Is(err, cause) {
+			t.Errorf("eval error = %v (polls=%d), want %v", err, polls, cause)
+		}
+	})
+}

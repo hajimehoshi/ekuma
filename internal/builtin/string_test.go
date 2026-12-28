@@ -4,6 +4,8 @@
 package builtin_test
 
 import (
+	"errors"
+	"fmt"
 	"runtime"
 	"strconv"
 	"strings"
@@ -731,6 +733,81 @@ func TestUint8ArraySharedBufferToBase64ToHexOverflowBeforeCopy(t *testing.T) {
 			// it would poll hundreds of times across poll.Chunk copies.
 			if polls != 0 {
 				t.Errorf("%s: polls = %d, want 0 (must reject before copying SharedArrayBuffer)", method, polls)
+			}
+		})
+	}
+}
+
+func TestStringFromCharCodeAndCodePointAllocPoll(t *testing.T) {
+	n := poll.Interval + 64
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name:  "FromCharCodeASCII",
+			setup: fmt.Sprintf(`const args = new Array(%d).fill(65);`, n),
+			code:  `String.fromCharCode.apply(null, args).length;`,
+		},
+		{
+			name:  "FromCharCodeNonASCII",
+			setup: fmt.Sprintf(`const args = new Array(%d).fill(65); args[10] = 0x3042;`, n),
+			code:  `String.fromCharCode.apply(null, args).length;`,
+		},
+		{
+			name:  "FromCodePoint",
+			setup: fmt.Sprintf(`const args = new Array(%d).fill(0x1F600);`, n),
+			code:  `String.fromCodePoint.apply(null, args).length;`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			cx, host := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
+			if err != nil {
+				t.Fatalf("ParseScript(setup): %v", err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(tc.code))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+				_, _, err = script.ScriptEvaluation()
+			})
+			if err != nil {
+				t.Errorf("eval error: %v", err)
+			}
+			if polls == 0 {
+				t.Error("polls = 0, want > 0")
+			}
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			cx, host := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
+			if err != nil {
+				t.Fatalf("ParseScript(setup): %v", err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(tc.code))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			cause := errors.New("string alloc poll budget")
+			polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+				_, _, err = script.ScriptEvaluation()
+			})
+			if !errors.Is(err, cause) {
+				t.Errorf("eval error = %v (polls=%d), want %v", err, polls, cause)
 			}
 		})
 	}
