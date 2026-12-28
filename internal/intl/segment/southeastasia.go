@@ -116,7 +116,7 @@ func appendSoutheastAsianBreaks(poller poll.Poller, out []Boundary, rs []rune, p
 			}
 		}
 		if end < len(rs) {
-			out = append(out, boundaryAt(start+end))
+			out = poll.Append(poller, out, boundaryAt(start+end))
 		}
 		i = end
 	}

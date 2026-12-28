@@ -46,9 +46,11 @@ type segmentWindow struct {
 	endByte   int
 	startUnit int
 	ascii     bool
-	bytes     []int32
-	units     []int32
-	bounds    []segment.Boundary
+	// segBytes and segUnits record the byte and UTF-16 unit offset of each boundary in bounds
+	// relative to the window start. Nil when ascii is true.
+	segBytes []int32
+	segUnits []int32
+	bounds   []segment.Boundary
 }
 
 // segmentsData holds the internal slots of a Segments object.
@@ -256,94 +258,75 @@ func (d *segmentsData) byteToUnit(cx *engine.ExecutionContext, byteOff int) int 
 	return u
 }
 
-func asciiRunes(cx *engine.ExecutionContext, s wtf8.String) []rune {
-	const smallWindow = 1 << 17
-	if len(s) <= smallWindow {
-		runes := poll.MakeSlice[rune](cx, len(s))
-		var p poll.Pacer
-		for i := range len(s) {
-			p.Step(cx)
-			runes[i] = rune(s[i])
-		}
-		p.Flush(cx)
-		return runes
-	}
-	const chunk = 1 << 14
-	runes := poll.MakeSliceCap[rune](cx, 0, smallWindow)
-	for i := 0; i < len(s); {
-		cx.Poll()
-		end := i + min(chunk, len(s)-i)
-		if len(runes)+(end-i) > cap(runes) {
-			newCap := min(len(s), max(cap(runes)+cap(runes)/2, len(runes)+(end-i)))
-			grown := poll.MakeSliceCap[rune](cx, len(runes), newCap)
-			poll.Copy(cx, grown, runes)
-			runes = grown
-		}
-		for j := i; j < end; j++ {
-			runes = append(runes, rune(s[j]))
-		}
-		i = end
-	}
-	return runes
-}
-
 func (d *segmentsData) buildWindow(cx *engine.ExecutionContext, startByte, endByte int) segmentWindow {
 	s := d.str.String()[startByte:endByte]
 	startUnit := d.byteToUnit(cx, startByte)
 	if d.ascii {
-		runes := asciiRunes(cx, s)
 		return segmentWindow{
 			startByte: startByte,
 			endByte:   endByte,
 			startUnit: startUnit,
 			ascii:     true,
-			bounds:    segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
+			bounds:    segment.BoundariesASCII(cx, cx.UnicodeVersion(), d.segmenter.kind(), string(s), d.segmenter.locale),
 		}
 	}
-	maxRunes := int64(len(s))
-	var runes []rune
-	var bytes []int32
-	var units []int32
-	var off, u int32
+	var n int
 	var p poll.Pacer
-	for int(off) < len(s) {
+	for i := 0; i < len(s); i++ {
+		p.Step(cx)
+		if s[i]&0xC0 != 0x80 {
+			n++
+		}
+	}
+	p.Flush(cx)
+	runes := poll.MakeSlice[rune](cx, n)
+	var off int
+	for i := 0; i < n; i++ {
 		p.Step(cx)
 		r, size := wtf8.DecodeRune(s[off:])
-		if len(runes) == cap(runes) {
-			runes = engine.GrowList(cx, runes, maxRunes)
+		runes[i] = r
+		off += size
+	}
+	p.Flush(cx)
+	bounds := segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale)
+	segBytes := poll.MakeSlice[int32](cx, len(bounds))
+	segUnits := poll.MakeSlice[int32](cx, len(bounds))
+	var byteOff, unitOff int32
+	var k int
+	for i, r := range runes {
+		p.Step(cx)
+		if k < len(bounds) && int(bounds[k].Index()) == i {
+			segBytes[k] = byteOff
+			segUnits[k] = unitOff
+			k++
 		}
-		if len(bytes) == cap(bytes) {
-			bytes = engine.GrowList(cx, bytes, maxRunes+1)
-		}
-		if len(units) == cap(units) {
-			units = engine.GrowList(cx, units, maxRunes+1)
-		}
-		runes = append(runes, r)
-		bytes = append(bytes, off)
-		units = append(units, u)
-		off += int32(size)
-		if r > 0xFFFF {
-			u += 2
-		} else {
-			u++
+		switch {
+		case r < 0x80:
+			byteOff++
+			unitOff++
+		case r < 0x800:
+			byteOff += 2
+			unitOff++
+		case r <= 0xFFFF:
+			byteOff += 3
+			unitOff++
+		default:
+			byteOff += 4
+			unitOff += 2
 		}
 	}
-	if len(bytes) == cap(bytes) {
-		bytes = engine.GrowList(cx, bytes, maxRunes+1)
+	if k < len(bounds) {
+		segBytes[k] = byteOff
+		segUnits[k] = unitOff
 	}
-	if len(units) == cap(units) {
-		units = engine.GrowList(cx, units, maxRunes+1)
-	}
-	bytes = append(bytes, off)
-	units = append(units, u)
 	p.Flush(cx)
 	return segmentWindow{
 		startByte: startByte,
 		endByte:   endByte,
 		startUnit: startUnit,
-		bytes:     bytes,
-		units:     units,
-		bounds:    segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale),
+		segBytes:  segBytes,
+		segUnits:  segUnits,
+		bounds:    bounds,
 	}
 }
 
@@ -396,15 +379,15 @@ func (d *segmentsData) findSafeWindowStart(cx *engine.ExecutionContext, byteOff 
 }
 
 func (d *segmentsData) segmentDataFromWindow(cx *engine.ExecutionContext, w *segmentWindow, k int) value.Value {
-	start, end := w.bounds[k].Index(), w.bounds[k+1].Index()
 	var seg wtf8.String
 	var index float64
 	if w.ascii {
+		start, end := w.bounds[k].Index(), w.bounds[k+1].Index()
 		seg = d.str.String()[w.startByte+int(start) : w.startByte+int(end)]
 		index = float64(w.startUnit + int(start))
 	} else {
-		seg = d.str.String()[w.startByte+int(w.bytes[start]) : w.startByte+int(w.bytes[end])]
-		index = float64(w.startUnit + int(w.units[start]))
+		seg = d.str.String()[w.startByte+int(w.segBytes[k]) : w.startByte+int(w.segBytes[k+1])]
+		index = float64(w.startUnit + int(w.segUnits[k]))
 	}
 	keys := [4]value.PropKey{
 		value.NamedKey(cx.Intern("segment")),
@@ -443,31 +426,28 @@ func (d *segmentsData) containingLarge(cx *engine.ExecutionContext, n int) value
 		w = &d.wins[0]
 	}
 	relUnit := n - w.startUnit
-	ri := relUnit
-	if !w.ascii {
-		var found bool
-		ri, found = slices.BinarySearch(w.units, int32(relUnit))
-		if !found {
-			ri--
-		}
+	var k int
+	if w.ascii {
+		bs := w.bounds
+		k = sort.Search(len(bs), func(i int) bool { return bs[i].Index() > int32(relUnit) }) - 1
+	} else {
+		k = sort.Search(len(w.segUnits), func(i int) bool { return w.segUnits[i] > int32(relUnit) }) - 1
 	}
-	bs := w.bounds
-	k := sort.Search(len(bs), func(i int) bool { return bs[i].Index() > int32(ri) }) - 1
 	return d.segmentDataFromWindow(cx, w, k)
 }
 
 func (d *segmentsData) boundaries(cx *engine.ExecutionContext) []segment.Boundary {
 	if d.bounds == nil {
-		runes := d.runes
 		if d.units == nil {
 			s := d.str.String()
 			if len(s) == 0 {
 				return nil
 			}
-			runes = asciiRunes(cx, s)
+			d.bounds = segment.BoundariesASCII(cx, cx.UnicodeVersion(), d.segmenter.kind(), string(s), d.segmenter.locale)
+		} else {
+			d.bounds = segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), d.runes, d.segmenter.locale)
+			d.runes = nil
 		}
-		d.bounds = segment.Boundaries(cx, cx.UnicodeVersion(), d.segmenter.kind(), runes, d.segmenter.locale)
-		d.runes = nil
 	}
 	return d.bounds
 }

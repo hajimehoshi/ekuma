@@ -234,6 +234,20 @@ func Boundaries(poller poll.Poller, ver unicodeversion.Version, g Granularity, r
 	return appendBoundaries(poller, ver, nil, g, rs, locale)
 }
 
+// BoundariesASCII returns the segment boundaries for pure-ASCII s, locale, and Unicode version ver
+// from 0 to len(s), which must be less than 2^31. Callers must ensure every byte of s is < 0x80.
+func BoundariesASCII(poller poll.Poller, ver unicodeversion.Version, g Granularity, s string, locale string) []Boundary {
+	if len(s) == 0 {
+		return nil
+	}
+	var small [32]Boundary
+	if len(s) < len(small) {
+		//ekuma:bounded-stdlib clones small stack buffer (len < 32)
+		return slices.Clone(appendBoundariesASCII(poller, ver, small[:0], g, s, locale))
+	}
+	return appendBoundariesASCII(poller, ver, nil, g, s, locale)
+}
+
 func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, g Granularity, rs []rune, locale string) []Boundary {
 	table, meta := propertiesTable(ver)
 	language, _, _ := strings.Cut(locale, "-")
@@ -266,9 +280,48 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 			if greekSentence && (r == ';' || r == '\u037E') {
 				p = props(table, meta, '!')
 			}
-			ps = append(ps, p)
+			ps = poll.AppendCap(poller, ps, p, len(rs))
 		}
 	}
+	bs = scanBoundaries(poller, ver, bs, g, rs, ps, dictionaryWords, &dp)
+	dp.Flush(poller)
+	return bs
+}
+
+func appendBoundariesASCII(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, g Granularity, s string, locale string) []Boundary {
+	table, meta := propertiesTable(ver)
+	language, _, _ := strings.Cut(locale, "-")
+	greekSentence := g == Sentence && language == "el"
+	var dp poll.Pacer
+	const smallProps = 1 << 17
+	var ps []propertyIndex
+	if len(s) <= smallProps || poller == nil {
+		ps = poll.MakeSlice[propertyIndex](poller, len(s))
+		for i := range len(s) {
+			dp.Steps(poller, pollWeight)
+			c := rune(s[i])
+			if greekSentence && c == ';' {
+				c = '!'
+			}
+			ps[i] = props(table, meta, c)
+		}
+	} else {
+		ps = poll.MakeSliceCap[propertyIndex](poller, 0, smallProps)
+		for i := range len(s) {
+			dp.Steps(poller, pollWeight)
+			c := rune(s[i])
+			if greekSentence && c == ';' {
+				c = '!'
+			}
+			ps = poll.AppendCap(poller, ps, props(table, meta, c), len(s))
+		}
+	}
+	bs = scanBoundaries(poller, ver, bs, g, nil, ps, false, &dp)
+	dp.Flush(poller)
+	return bs
+}
+
+func scanBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, g Granularity, rs []rune, ps []propertyIndex, dictionaryWords bool, dp *poll.Pacer) []Boundary {
 	var gs graphemeState
 	var ws wordState
 	var ss sentenceState
@@ -280,8 +333,9 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 	case Sentence:
 		ss.advance(ps, 0)
 	}
-	bs = append(bs, 0)
-	for i := 1; i < len(rs); i++ {
+	maxBounds := len(ps) + 1
+	bs = poll.AppendCap(poller, bs, 0, maxBounds)
+	for i := 1; i < len(ps); i++ {
 		dp.Steps(poller, pollWeight)
 		var brk bool
 		switch g {
@@ -289,27 +343,24 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 			brk = graphemeBreak(ps, i, &gs)
 			gs.advance(ver, ps[i])
 		case Word:
-			brk = wordBreak(poller, ps, i, &ws, &dp)
+			brk = wordBreak(poller, ps, i, &ws, dp)
 			ws.advance(ps[i])
 		case Sentence:
-			brk = sentenceBreak(poller, ps, i, &ss, &dp)
+			brk = sentenceBreak(poller, ps, i, &ss, dp)
 			ss.advance(ps, i)
 		}
 		if brk {
 			if g == Word {
-				bs = appendWordBoundaries(poller, ver, bs, rs, ps, i, dictionaryWords, &dp)
+				bs = appendWordBoundaries(poller, ver, bs, rs, ps, i, dictionaryWords, dp)
 			} else {
-				bs = append(bs, boundaryAt(i))
+				bs = poll.AppendCap(poller, bs, boundaryAt(i), maxBounds)
 			}
 		}
 	}
 	if g == Word {
-		bs = appendWordBoundaries(poller, ver, bs, rs, ps, len(rs), dictionaryWords, &dp)
-		dp.Flush(poller)
-		return bs
+		return appendWordBoundaries(poller, ver, bs, rs, ps, len(ps), dictionaryWords, dp)
 	}
-	dp.Flush(poller)
-	return append(bs, boundaryAt(len(rs)))
+	return poll.AppendCap(poller, bs, boundaryAt(len(ps)), maxBounds)
 }
 
 func appendWordBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, rs []rune, ps []propertyIndex, end int, dictionary bool, dp *poll.Pacer) []Boundary {
@@ -327,7 +378,7 @@ func appendWordBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []B
 			bs[i] |= wordLikeFlag
 		}
 	}
-	return append(bs, b)
+	return poll.AppendCap(poller, bs, b, len(ps)+1)
 }
 
 // Indic conjunct states of graphemeState.

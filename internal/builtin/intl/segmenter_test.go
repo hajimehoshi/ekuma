@@ -183,3 +183,74 @@ func TestSegmentIteratorReleasesInputOnCompletion(t *testing.T) {
 	}
 	runtime.KeepAlive(iter)
 }
+
+func TestBuildWindowNoSafeBreak(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	ns := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+	initSegmenter(cx, ns)
+
+	t.Run("ASCII single word", func(t *testing.T) {
+		text := wtf8.String(strings.Repeat("a", segmentLargeThreshold+1024))
+		str := cx.NewString(text)
+		sd := &segmenterData{
+			locale:      "en",
+			granularity: "word",
+		}
+		d := newSegmentsData(cx, sd, str, str.String())
+		res := d.containingLarge(cx, len(text)/2)
+		gotSeg := cx.Get(res.Object(), value.NamedKey(cx.Intern("segment"))).String()
+		if gotSeg != text {
+			t.Errorf("segment len = %d, want %d", len(gotSeg), len(text))
+		}
+		if d.wins[0].segBytes != nil || d.wins[0].segUnits != nil {
+			t.Error("expected nil segBytes/segUnits for ASCII window")
+		}
+	})
+
+	t.Run("non-ASCII combining mark run", func(t *testing.T) {
+		// U+0301 is 2 bytes in UTF-8; > segmentLargeThreshold bytes with zero SafeBreak points.
+		const marks = segmentLargeThreshold/2 + 512
+		text := wtf8.String("a" + strings.Repeat("\u0301", marks))
+		str := cx.NewString(text)
+		sd := &segmenterData{
+			locale:      "en",
+			granularity: "grapheme",
+		}
+		d := newSegmentsData(cx, sd, str, str.String())
+		res := d.containingLarge(cx, marks/2)
+		gotSeg := cx.Get(res.Object(), value.NamedKey(cx.Intern("segment"))).String()
+		if gotSeg != text {
+			t.Errorf("segment len = %d, want %d", len(gotSeg), len(text))
+		}
+		if got := len(d.wins[0].segBytes); got != 2 {
+			t.Errorf("len(segBytes) = %d, want 2", got)
+		}
+		if got := len(d.wins[0].segUnits); got != 2 {
+			t.Errorf("len(segUnits) = %d, want 2", got)
+		}
+	})
+
+	t.Run("non-ASCII surrogate pair clusters", func(t *testing.T) {
+		// Each cluster is 4 + 2 = 6 UTF-8 bytes and 2 + 1 = 3 UTF-16 code units.
+		const clusters = segmentLargeThreshold/6 + 256
+		unit := "😀\u0301"
+		text := wtf8.String(strings.Repeat(unit, clusters))
+		str := cx.NewString(text)
+		sd := &segmenterData{
+			locale:      "en",
+			granularity: "grapheme",
+		}
+		d := newSegmentsData(cx, sd, str, str.String())
+		// Query high surrogate, low surrogate, and combining mark within a middle cluster.
+		clusterIdx := clusters / 2
+		wantIndex := float64(clusterIdx * 3)
+		for delta := range 3 {
+			res := d.containingLarge(cx, clusterIdx*3+delta)
+			gotSeg := cx.Get(res.Object(), value.NamedKey(cx.Intern("segment"))).String()
+			gotIdx := cx.Get(res.Object(), value.NamedKey(cx.Intern("index"))).Number()
+			if gotSeg != wtf8.String(unit) || gotIdx != wantIndex {
+				t.Errorf("delta=%d: got (%q, %v), want (%q, %v)", delta, gotSeg, gotIdx, unit, wantIndex)
+			}
+		}
+	})
+}

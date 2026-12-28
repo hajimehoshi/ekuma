@@ -340,7 +340,7 @@ func TestBoundariesResidualWorkPolls(t *testing.T) {
 	})
 
 	t.Run("Grapheme", func(t *testing.T) {
-		rs := []rune(strings.Repeat("a", 4096))
+		rs := []rune(strings.Repeat("a", 1024))
 		var p residualPoller
 		segment.Boundaries(&p, unicodeversion.Default(), segment.Grapheme, rs, "en")
 		if p.polls != 0 {
@@ -349,7 +349,7 @@ func TestBoundariesResidualWorkPolls(t *testing.T) {
 		if p.debt == 0 {
 			t.Error("single sub-interval Grapheme Boundaries charged no residual work")
 		}
-		for range poll.Interval/4096 + 1 {
+		for range poll.Interval/1024 + 1 {
 			segment.Boundaries(&p, unicodeversion.Default(), segment.Grapheme, rs, "en")
 			if p.polls > 0 {
 				break
@@ -359,4 +359,123 @@ func TestBoundariesResidualWorkPolls(t *testing.T) {
 			t.Error("repeated sub-interval Grapheme Boundaries calls did not accumulate residual work to trigger Poll")
 		}
 	})
+}
+
+func TestBoundariesSliceAllocPolling(t *testing.T) {
+	t.Parallel()
+
+	nBounds := poll.AllocLimit[segment.Boundary]() + 2
+
+	cases := []struct {
+		name   string
+		g      segment.Granularity
+		locale string
+		run    func(p poll.Poller) []segment.Boundary
+	}{
+		{
+			name:   "psGrowth",
+			g:      segment.Word,
+			locale: "en",
+			run: func(p poll.Poller) []segment.Boundary {
+				return segment.Boundaries(p, unicodeversion.Default(), segment.Word, []rune(strings.Repeat("a", (1<<17)+1)), "en")
+			},
+		},
+		{
+			name:   "bsGrowth",
+			g:      segment.Grapheme,
+			locale: "en",
+			run: func(p poll.Poller) []segment.Boundary {
+				return segment.Boundaries(p, unicodeversion.Default(), segment.Grapheme, []rune(strings.Repeat("a", nBounds)), "en")
+			},
+		},
+		{
+			name:   "southeastAsianOutGrowth",
+			g:      segment.Word,
+			locale: "th",
+			run: func(p poll.Poller) []segment.Boundary {
+				return segment.Boundaries(p, unicodeversion.Default(), segment.Word, []rune(strings.Repeat("กิน", nBounds)), "th")
+			},
+		},
+		{
+			name:   "asciiLarge",
+			g:      segment.Word,
+			locale: "en",
+			run: func(p poll.Poller) []segment.Boundary {
+				return segment.BoundariesASCII(p, unicodeversion.Default(), segment.Word, strings.Repeat("a", (1<<17)+1), "en")
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Charged", func(t *testing.T) {
+			var p cjAllocPoller
+			bs := tc.run(&p)
+			if len(bs) < 2 {
+				t.Fatalf("len(bs) = %d, want >= 2", len(bs))
+			}
+			if p.polls == 0 {
+				t.Errorf("polls = 0, want > 0 (charged=%d)", p.charged)
+			}
+			if p.charged == 0 {
+				t.Error("charged = 0, want > 0")
+			}
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			type stop struct{}
+			var stopped bool
+			func() {
+				defer func() {
+					if _, ok := recover().(stop); ok {
+						stopped = true
+					}
+				}()
+				p := cjAllocPoller{
+					onPoll: func() {
+						panic(stop{})
+					},
+				}
+				tc.run(&p)
+			}()
+			if !stopped {
+				t.Errorf("%s did not interrupt under a 1-poll budget", tc.name)
+			}
+		})
+	}
+}
+
+func TestBoundariesASCIIParity(t *testing.T) {
+	t.Parallel()
+	ver := unicodeversion.Default()
+	for _, tc := range []struct {
+		name   string
+		g      segment.Granularity
+		locale string
+		in     string
+	}{
+		{
+			name:   "grapheme CRLF",
+			g:      segment.Grapheme,
+			locale: "en",
+			in:     "ab\r\ncd",
+		},
+		{
+			name:   "word punctuation",
+			g:      segment.Word,
+			locale: "en",
+			in:     "can't stop 3.14, e.g. " + strings.Repeat("foo ", 20),
+		},
+		{
+			name:   "greek sentence semicolon",
+			g:      segment.Sentence,
+			locale: "el",
+			in:     "Hello; World! Ok.",
+		},
+	} {
+		want := segment.Boundaries(nil, ver, tc.g, []rune(tc.in), tc.locale)
+		got := segment.BoundariesASCII(nil, ver, tc.g, tc.in, tc.locale)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: BoundariesASCII = %v, want %v", tc.name, got, want)
+		}
+	}
 }

@@ -9,24 +9,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/unorm"
 )
 
-func appendCharged[T any](poller poll.Poller, s []T, v T) []T {
-	if len(s) == cap(s) {
-		var newCap int
-		switch {
-		case cap(s) == 0:
-			newCap = 1
-		case cap(s) < 8:
-			newCap = cap(s) * 2
-		default:
-			newCap = cap(s) + cap(s)/2
-		}
-		grown := poll.MakeSliceCap[T](poller, len(s), newCap)
-		poll.Copy(poller, grown, s)
-		s = grown
-	}
-	return append(s, v)
-}
-
 // normalizeCJ maps normalized rune indices back to the start of each source
 // normalization segment. A nil map denotes the identity.
 func normalizeCJ(poller poll.Poller, ver unicodeversion.Version, rs []rune, p *poll.Pacer) ([]rune, []int32) {
@@ -45,8 +27,8 @@ func normalizeCJ(poller poll.Poller, ver unicodeversion.Version, rs []rune, p *p
 		poll.BeforeAllocFor[rune](poller, j-i)
 		for _, r := range unorm.String(poller, ver, unorm.NFKC, string(rs[i:j])) {
 			p.Steps(poller, pollWeight)
-			normalized = appendCharged(poller, normalized, r)
-			source = appendCharged(poller, source, int32(i))
+			normalized = poll.Append(poller, normalized, r)
+			source = poll.Append(poller, source, int32(i))
 		}
 		i = j
 	}
@@ -116,7 +98,7 @@ func appendCJBreaks(poller poll.Poller, ver unicodeversion.Version, out []Bounda
 		}
 		b := boundaryAt(start + int(pos))
 		if pos > 0 && (len(out) == base || out[len(out)-1] != b) {
-			out = appendCharged(poller, out, b)
+			out = poll.Append(poller, out, b)
 		}
 	}
 	for i, j := base, len(out)-1; i < j; i, j = i+1, j-1 {
