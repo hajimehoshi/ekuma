@@ -228,13 +228,13 @@ func (p *contextPoller) Poll() {
 	if h := parsePollHook.Load(); h != nil {
 		(*h)()
 	}
+	if p.vm != nil {
+		p.vm.pollInterrupt()
+		return
+	}
 	if runtime.GOARCH == "wasm" {
 		// The goroutine that makes ctx done runs only when this one yields.
 		runtime.Gosched()
-	}
-	if p.vm != nil {
-		p.vm.checkInterrupt()
-		return
 	}
 	select {
 	case <-p.done:
@@ -276,12 +276,6 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 			n := len(vm.ctxs) - 1
 			vm.ctxs[n] = nil
 			vm.ctxs = vm.ctxs[:n]
-			if finished {
-				if stop := vm.resume(); stop != nil {
-					var zero T
-					result, err = zero, stop
-				}
-			}
 		}()
 	}
 	done := ctx.Done()
@@ -310,6 +304,10 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 	finished = true
 	if vm == nil {
 		return result, publicErrorIn(nil, nil, err)
+	}
+	if !isFatalEngineError(err) {
+		vm.e.CheckInterruption()
+		vm.checkInterrupt()
 	}
 	return result, vm.operationError(nil, err)
 }

@@ -1429,4 +1429,56 @@ func TestContextCancellationBoundaries(t *testing.T) {
 			})
 		})
 	}
+
+	t.Run("ParseScript observes pending InterruptVM during poll", func(t *testing.T) {
+		var vm ekuma.VM
+		sentinel := errors.New("interrupt during parse poll")
+		restore := ekuma.SetParsePollHook(func() {
+			ekuma.InterruptVM(&vm, sentinel)
+		})
+		defer restore()
+
+		// Use a source name larger than poll.Interval so parsing triggers a poll.
+		_, err := vm.ParseScript(t.Context(), strings.Repeat("a", 64<<10), `1`)
+		if !errors.Is(err, sentinel) {
+			t.Errorf("ParseScript err = %v, want %v", err, sentinel)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("ParseScript observes pending InterruptVM at exit boundary", func(t *testing.T) {
+		var vm ekuma.VM
+		sentinel := errors.New("interrupt before short parse")
+		ekuma.InterruptVM(&vm, sentinel)
+
+		_, err := vm.ParseScript(t.Context(), "short.js", `1`)
+		if !errors.Is(err, sentinel) {
+			t.Errorf("ParseScript err = %v, want %v", err, sentinel)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+
+	t.Run("ParseScript observes context cancel at exit boundary", func(t *testing.T) {
+		var vm ekuma.VM
+		sentinel := errors.New("cancel during parse")
+		ctx, cancel := context.WithCancelCause(t.Context())
+		defer cancel(nil)
+
+		var hookCalls int
+		restore := ekuma.SetParsePollHook(func() {
+			hookCalls++
+			cancel(sentinel)
+		})
+		defer restore()
+
+		// A syntax error must not mask a context cancelled before ParseScript exits.
+		_, err := vm.ParseScript(ctx, strings.Repeat("a", 64<<10), `var =`)
+		if hookCalls == 0 {
+			t.Error("expected parse poll hook to run")
+		}
+		if !errors.Is(err, sentinel) {
+			t.Errorf("ParseScript err = %v, want %v", err, sentinel)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
 }
