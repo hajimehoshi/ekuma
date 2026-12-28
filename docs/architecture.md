@@ -401,6 +401,11 @@ Additional static invariant tests outside `internal/archtest/` include:
 - `license_test.go`: Verifies `SPDX-License-Identifier` and `SPDX-FileCopyrightText` headers across
   all `.go` files and checks that every `LICENSE*`/`NOTICE*` file in the repository is linked from
   `docs/distribution.md`.
+- `scaling_test.go`: Guards against unintended quadratic scaling in parsing, compilation, and core
+  runtime operations (`TestDeterministicScaling`) by checking deterministic poll-count ratios from
+  `n` to `4*n` across sparse and dense array operations, direct `eval` compilation, `RegExp`
+  compilation and matching, object property churn, `JSON.stringify`, and super-linear BigInt
+  decimal formatting.
 
 ### Where to add regression tests
 

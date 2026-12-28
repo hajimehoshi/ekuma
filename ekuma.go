@@ -35,6 +35,11 @@
 // Calling back into the VM from the clock or random source set by [VM.SetClock]
 // or [VM.SetRandomSource] panics and makes the VM unusable.
 //
+// Ekuma does not guarantee worst-case time complexity for parsing, execution or
+// RegExp matching. Unlike Go's linear-time [regexp] package, Ekuma's RegExp uses
+// a backtracking engine with a fixed state limit. Pass a [context.Context] with
+// a deadline to bound parsing and execution time.
+//
 // The ekumavalidate build tag enables internal checks on the bytecode the compiler emits
 // and on its execution by the VM.
 package ekuma

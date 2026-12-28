@@ -175,6 +175,11 @@ operations a deadline when working with values or inputs from unreliable scripts
 (`Func`, `VM.SetUnhandledRejection`, `VM.SetModuleLoader`, and `VM.SetImportMeta`) receive the
 active context, and reentrant calls made inside them also inherit the outer call's context.
 
+Ekuma does not guarantee worst-case time complexity for parsing, JavaScript execution, or
+`RegExp` matching. Unlike Go's linear-time `regexp` package, Ekuma's `RegExp` uses a backtracking
+engine with a fixed state limit, so callers should rely on `context.Context` deadlines to bound
+runtime.
+
 Each VM runs in the host process. For untrusted scripts, run Ekuma in a separate process
 with operating-system resource limits. See [Missing](#missing) for the current gaps in
 per-VM resource controls.
