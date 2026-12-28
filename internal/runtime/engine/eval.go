@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 	"weak"
@@ -176,6 +177,7 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 	}
 	var pacer poll.Pacer
 	defer pacer.Flush(poller)
+	var seenBindings map[*bytecode.EvalBindings]struct{}
 	work := []*bytecode.Func{bc}
 	for len(work) > 0 {
 		pacer.Step(poller)
@@ -223,6 +225,49 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 		for _, re := range f.RegExps {
 			pacer.Step(poller)
 			total += int64(len(re.Pattern)) + int64(len(re.Flags))
+			if total > maxCodeCacheGenBytes {
+				return maxCodeCacheGenBytes + 1
+			}
+		}
+		for i := range f.EvalScopes {
+			pacer.Step(poller)
+			es := &f.EvalScopes[i]
+			total += int64(len(es.Vars)) * 48
+			if total > maxCodeCacheGenBytes {
+				return maxCodeCacheGenBytes + 1
+			}
+			for j := range es.Vars {
+				pacer.Step(poller)
+				total += int64(len(es.Vars[j].Name))
+				if total > maxCodeCacheGenBytes {
+					return maxCodeCacheGenBytes + 1
+				}
+			}
+			for node := es.Bindings; node != nil; node = node.Parent {
+				pacer.Step(poller)
+				if _, ok := seenBindings[node]; ok {
+					break
+				}
+				if seenBindings == nil {
+					seenBindings = make(map[*bytecode.EvalBindings]struct{})
+				}
+				seenBindings[node] = struct{}{}
+				total += 48 + int64(len(node.Vars))*48
+				if total > maxCodeCacheGenBytes {
+					return maxCodeCacheGenBytes + 1
+				}
+				for j := range node.Vars {
+					pacer.Step(poller)
+					total += int64(len(node.Vars[j].Name))
+					if total > maxCodeCacheGenBytes {
+						return maxCodeCacheGenBytes + 1
+					}
+				}
+			}
+		}
+		for i := range f.EvalEnvs {
+			pacer.Step(poller)
+			total += int64(len(f.EvalEnvs[i].Regs)) * 4
 			if total > maxCodeCacheGenBytes {
 				return maxCodeCacheGenBytes + 1
 			}
@@ -370,6 +415,11 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 		}
 
 		upvals = poll.MakeSlice[*heap.Upvalue](cx, n)
+		var captures []localCapture
+		var base int
+		if fr.gen == nil {
+			base = fr.base
+		}
 		for j, d := range p.Upvals {
 			cx.PollAt(int64(j))
 			switch {
@@ -389,12 +439,25 @@ func (cx *ExecutionContext) directEval(x heap.Value, site int) heap.Value {
 				}
 				upvals[j] = env.upvals[d.Index]
 			case d.Local:
-				upvals[j] = cx.captureRegister(fr, int(d.Index))
+				if n <= evalCaptureBatchThreshold {
+					upvals[j] = cx.captureRegister(fr, int(d.Index))
+				} else {
+					if captures == nil {
+						captures = poll.MakeSliceCap[localCapture](cx, 0, n-j)
+					}
+					captures = append(captures, localCapture{
+						index: base + int(d.Index),
+						slot:  j,
+					})
+				}
 			default:
 				upvals[j] = heap.ObjectFn(fr.cl).Upvals()[d.Index]
 			}
 		}
 		cx.FinishPollAt(int64(n))
+		if len(captures) > 0 {
+			cx.captureLocalBatch(cx, fr, cx.frameRegs(fr), captures, upvals)
+		}
 	}
 	return cx.Call(heap.NewScriptFunction(heap.RealmFunctionShape(&cx.realm.realmPart), p, upvals, cx.openScopes(fr.cl)), heap.Undefined)
 }
@@ -565,6 +628,101 @@ type evalEnv struct {
 	upvals []*heap.Upvalue
 }
 
+const evalCaptureBatchThreshold = 8
+
+// captureLocalBatch sorts captures by open-upvalue index and merges them into fr's openUpvals
+// slice in a single linear pass, populating dst[c.slot] for each capture.
+func (ag *agent) captureLocalBatch(poller poll.Poller, fr *frame, regs []heap.Value, captures []localCapture, dst []*heap.Upvalue) {
+	if len(captures) == 0 {
+		return
+	}
+	var base int
+	var openPtr *[]*heap.Upvalue
+	if fr.gen != nil {
+		openPtr = &fr.gen.openUpvals
+	} else {
+		base = fr.base
+		openPtr = &ag.openUpvals
+	}
+	poll.SortFunc(poller, captures, poll.Interval, func(a, b localCapture) int {
+		return cmp.Compare(a.index, b.index)
+	})
+	var pacer poll.Pacer
+	open := *openPtr
+	if len(open) == 0 || captures[0].index > open[len(open)-1].Index() {
+		need := len(open) + len(captures)
+		if need > cap(open) {
+			next := poll.MakeSliceCap[*heap.Upvalue](poller, len(open), max(need, len(open)+len(open)/4))
+			poll.Copy(poller, next, open)
+			open = next
+		}
+		lastIdx := -1
+		var lastU *heap.Upvalue
+		for _, c := range captures {
+			pacer.Step(poller)
+			if c.index == lastIdx {
+				dst[c.slot] = lastU
+				continue
+			}
+			u := heap.NewOpenUpvalue(&regs[c.index-base], c.index)
+			open = append(open, u)
+			dst[c.slot] = u
+			lastIdx = c.index
+			lastU = u
+		}
+		*openPtr = open
+		pacer.Flush(poller)
+		return
+	}
+	merged := poll.MakeSliceCap[*heap.Upvalue](poller, 0, len(open)+len(captures))
+	var oi, ci int
+	for oi < len(open) && ci < len(captures) {
+		pacer.Step(poller)
+		ou := open[oi]
+		oIdx := ou.Index()
+		cIdx := captures[ci].index
+		switch {
+		case oIdx < cIdx:
+			merged = append(merged, ou)
+			oi++
+		case oIdx == cIdx:
+			merged = append(merged, ou)
+			for ci < len(captures) && captures[ci].index == oIdx {
+				pacer.Step(poller)
+				dst[captures[ci].slot] = ou
+				ci++
+			}
+			oi++
+		default:
+			u := heap.NewOpenUpvalue(&regs[cIdx-base], cIdx)
+			merged = append(merged, u)
+			for ci < len(captures) && captures[ci].index == cIdx {
+				pacer.Step(poller)
+				dst[captures[ci].slot] = u
+				ci++
+			}
+		}
+	}
+	if oi < len(open) {
+		start := len(merged)
+		merged = merged[:start+len(open)-oi]
+		poll.Copy(poller, merged[start:], open[oi:])
+	}
+	for ci < len(captures) {
+		pacer.Step(poller)
+		cIdx := captures[ci].index
+		u := heap.NewOpenUpvalue(&regs[cIdx-base], cIdx)
+		merged = append(merged, u)
+		for ci < len(captures) && captures[ci].index == cIdx {
+			pacer.Step(poller)
+			dst[captures[ci].slot] = u
+			ci++
+		}
+	}
+	*openPtr = merged
+	pacer.Flush(poller)
+}
+
 // execEvalEnv ensures regs[i.A] holds a shared captured evalEnv for fp.EvalEnvs[i.B]
 // linked to the optional parent evalEnv in regs[i.C].
 func (ag *agent) execEvalEnv(cx *ExecutionContext, fp *heap.FuncProto, i *bytecode.Instr, regs []heap.Value) {
@@ -585,11 +743,28 @@ func (ag *agent) execEvalEnv(cx *ExecutionContext, fp *heap.FuncProto, i *byteco
 	}
 	curFr := ag.frames.top()
 	upvals := poll.MakeSlice[*heap.Upvalue](cx, len(desc.Regs))
-	for j, reg := range desc.Regs {
-		cx.PollAt(int64(j))
-		upvals[j] = ag.captureRegister(curFr, int(reg))
+	if len(desc.Regs) <= evalCaptureBatchThreshold {
+		for j, reg := range desc.Regs {
+			cx.PollAt(int64(j))
+			upvals[j] = ag.captureRegister(curFr, int(reg))
+		}
+		cx.FinishPollAt(int64(len(desc.Regs)))
+	} else {
+		var base int
+		if curFr.gen == nil {
+			base = curFr.base
+		}
+		captures := poll.MakeSlice[localCapture](cx, len(desc.Regs))
+		for j, reg := range desc.Regs {
+			cx.PollAt(int64(j))
+			captures[j] = localCapture{
+				index: base + int(reg),
+				slot:  j,
+			}
+		}
+		cx.FinishPollAt(int64(len(desc.Regs)))
+		ag.captureLocalBatch(cx, curFr, regs, captures, upvals)
 	}
-	cx.FinishPollAt(int64(len(desc.Regs)))
 	env := &evalEnv{
 		fp:      weak.Make(fp),
 		descIdx: descIdx,
@@ -615,17 +790,48 @@ func (cx *ExecutionContext) buildCallerEvalEnv(fr *frame, es *bytecode.EvalScope
 		}
 	}
 	cur := evalEnvHead
+	var base int
+	var regs []heap.Value
+	if fr.gen == nil {
+		base = fr.base
+	}
 	for _, node := range slices.Backward(locals) {
 		cx.PollAt(steps)
 		steps++
 		upvals := poll.MakeSlice[*heap.Upvalue](cx, len(node.Vars))
-		for j, v := range node.Vars {
-			cx.PollAt(steps)
-			steps++
-			if v.Local {
-				upvals[j] = cx.captureRegister(fr, int(v.Index))
-			} else {
-				upvals[j] = heap.ObjectFn(fr.cl).Upvals()[v.Index]
+		if len(node.Vars) <= evalCaptureBatchThreshold {
+			for j, v := range node.Vars {
+				cx.PollAt(steps)
+				steps++
+				if v.Local {
+					upvals[j] = cx.captureRegister(fr, int(v.Index))
+				} else {
+					upvals[j] = heap.ObjectFn(fr.cl).Upvals()[v.Index]
+				}
+			}
+		} else {
+			var captures []localCapture
+			parentUpvals := heap.ObjectFn(fr.cl).Upvals()
+			for j, v := range node.Vars {
+				cx.PollAt(steps)
+				steps++
+				if v.Local {
+					if captures == nil {
+						captures = poll.MakeSliceCap[localCapture](cx, 0, len(node.Vars)-j)
+					}
+					captures = append(captures, localCapture{
+						index: base + int(v.Index),
+						slot:  j,
+					})
+				} else {
+					upvals[j] = parentUpvals[v.Index]
+				}
+			}
+			if len(captures) > 0 {
+				if regs == nil {
+					regs = cx.frameRegs(fr)
+				}
+				cx.captureLocalBatch(cx, fr, regs, captures, upvals)
 			}
 		}
 		cur = &evalEnv{

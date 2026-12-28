@@ -5,8 +5,11 @@ package engine_test
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"testing"
 	"unsafe"
 	"weak"
@@ -1031,4 +1034,233 @@ func TestClosureWithoutDynamicScopeDoesNotPinWithObject(t *testing.T) {
 		}
 	}
 	runtime.KeepAlive(cx)
+}
+
+func TestConcurrentEvalOnSharedUnboundScriptAndModule(t *testing.T) {
+	t.Run("UnboundScript", func(t *testing.T) {
+		u, err := engine.ParseUnboundScript(nil, unicodeversion.Default(), "shared.js", `
+			function outer(x) {
+				let y = x + 1;
+				function inner() {
+					let z = y + 1;
+					return eval("(() => { let w = z + 1; return eval('x + y + z + w'); })()");
+				}
+				return inner();
+			}
+			outer(10);
+		`)
+		if err != nil {
+			t.Fatalf("ParseUnboundScript: %v", err)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				for range 4 {
+					cx := newTestContext(t)
+					v, _, err := cx.BindScript(u).ScriptEvaluation()
+					if err != nil {
+						t.Errorf("ScriptEvaluation: %v", err)
+						return
+					}
+					if got := v.Number(); got != 46 {
+						t.Errorf("got %v, want 46", got)
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+	})
+
+	t.Run("UnboundModule", func(t *testing.T) {
+		u, err := engine.ParseUnboundModule(nil, unicodeversion.Default(), "shared.mjs", `
+			const base = 10;
+			function inner() {
+				let step = base + 5;
+				return eval("(() => { let extra = step + 1; return eval('base + step + extra'); })()");
+			}
+			globalThis.__modResult = inner();
+		`)
+		if err != nil {
+			t.Fatalf("ParseUnboundModule: %v", err)
+		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() {
+				for range 4 {
+					cx := newTestContext(t)
+					m := cx.BindModule(u, nil)
+					if _, err := m.Evaluate(); err != nil {
+						t.Errorf("Module.Evaluate: %v", err)
+						return
+					}
+					var got float64
+					cx.Run(func() {
+						got = cx.Get(cx.GlobalObject().Object(), heap.NamedKey(cx.Intern("__modResult"))).Number()
+					})
+					if got != 41 {
+						t.Errorf("__modResult = %v, want 41", got)
+						return
+					}
+				}
+			})
+		}
+		wg.Wait()
+	})
+}
+
+func TestClassFieldKeyEvalValidationAndGC(t *testing.T) {
+	cx := newTestContext(t)
+
+	var wp weak.Pointer[heap.Object]
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		if len(args) > 0 && args[0].IsObject() {
+			wp = weak.Make(args[0].Object())
+		}
+		return heap.Undefined
+	}), heap.FlagsData)
+
+	v := evalHelperTestScript(t, cx, "class-fieldkey-eval.js", `
+		function polluteStack() {
+			let a = { payload: 1 }, b = a, c = a, d = a, e = a, f = a;
+			track(a);
+			return a.payload + b.payload + c.payload + d.payload + e.payload + f.payload;
+		}
+		polluteStack();
+
+		let dynKey = "myField";
+		let escapedEval;
+		class C {
+			[eval("'earlyMethod'")]() {
+				return eval("dynKey");
+			}
+			constructor() {
+				escapedEval = () => eval("dynKey");
+			}
+			[dynKey] = () => 123;
+		}
+		const inst = new C();
+		globalThis.keepEscaped = escapedEval;
+		[inst.earlyMethod(), escapedEval(), inst.myField.name, inst.myField()].join(",");
+	`)
+	if got, want := string(v.String()), "myField,myField,myField,123"; got != want {
+		t.Errorf("result = %q, want %q", got, want)
+	}
+
+	if wp == (weak.Pointer[heap.Object]{}) {
+		t.Fatal("track was not called")
+	}
+	evalHelperTestScript(t, cx, "clobber.js", `((a, b, c, d, e, f, g, h) => {})(0, 0, 0, 0, 0, 0, 0, 0)`)
+	for range 10 {
+		runtime.GC()
+		if wp.Value() == nil {
+			break
+		}
+	}
+	if wp.Value() != nil {
+		t.Error("escaped eval closure inside class with computed field key retained stale stack object")
+	}
+	runtime.KeepAlive(cx)
+}
+
+func TestAgentCodeCacheEvalScopeBudget(t *testing.T) {
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "seed.js", `
+		globalThis.keepEval = (0, eval)("() => 'eval'");
+		globalThis.keepFunc = new Function("return 'func'");
+	`)
+	wantLen := engine.CodeCacheLen(cx)
+	wantBytes := engine.CodeCacheBytes(cx)
+	if wantLen != 2 || wantBytes == 0 {
+		t.Fatalf("initial cache state: len=%d bytes=%d, want len=2 bytes>0", wantLen, wantBytes)
+	}
+
+	// Build a <40 KB source declaring ~3500 variables in a scope captured by a nested direct eval.
+	// Its EvalBindings + EvalEnvs exceed maxCodeCacheGenBytes (160 KiB) so it must not be cached
+	// or evict seeded entries.
+	var sb strings.Builder
+	sb.WriteString("let ")
+	for i := range 3500 {
+		if i > 0 {
+			sb.WriteByte(',')
+		}
+		fmt.Fprintf(&sb, "v%d=%d", i, i)
+	}
+	sb.WriteString("; (() => { if (false) eval(''); return v0 + v3499; })();")
+	src := sb.String()
+	if len(src) > 128<<10 {
+		t.Fatalf("test source too large: %d bytes", len(src))
+	}
+	g := cx.GlobalObject().Object()
+	cx.Define(g, cx.Intern("bigEvalScopeSrc"), cx.NewString(wtf8.String(src)), heap.FlagsData)
+
+	v := evalHelperTestScript(t, cx, "eval-scope-budget.js", `(0, eval)(bigEvalScopeSrc)`)
+	if got := v.Number(); got != 3499 {
+		t.Errorf("eval result = %v, want 3499", got)
+	}
+	if gotLen, gotBytes := engine.CodeCacheLen(cx), engine.CodeCacheBytes(cx); gotLen != wantLen || gotBytes != wantBytes {
+		t.Errorf("large EvalScope entry altered cache: len=%d bytes=%d, want len=%d bytes=%d", gotLen, gotBytes, wantLen, wantBytes)
+	}
+}
+
+func TestEvalEnvBatchCaptureOrder(t *testing.T) {
+	cx := newTestContext(t)
+
+	// Declare 40 variables in reverse-alphabetical order so sortedBinds() register indices are
+	// strictly descending, exercising batch-sorted open-upvalue insertion in execEvalEnv,
+	// buildCallerEvalEnv, and directEval for both normal functions and generators.
+	var decls strings.Builder
+	var sumExpr strings.Builder
+	var mutExpr strings.Builder
+	const nVars = 40
+	for i := nVars - 1; i >= 0; i-- {
+		fmt.Fprintf(&decls, "let v%02d = %d;\n", i, i+1)
+		if sumExpr.Len() > 0 {
+			sumExpr.WriteByte('+')
+		}
+		fmt.Fprintf(&sumExpr, "v%02d", i)
+		fmt.Fprintf(&mutExpr, "v%02d += 1;", i)
+	}
+	wantSum := nVars * (nVars + 1) / 2
+	wantAfterMut := wantSum + nVars
+
+	src := fmt.Sprintf(`
+		function runNormal() {
+			%s
+			// Pre-capture a couple of interleaved registers so batch merge hits the merge path.
+			let pre = () => v05 + v25;
+			function nested() {
+				return eval("(() => { %s return eval('%s'); })()");
+			}
+			const res = nested();
+			return [res, pre(), v00, v39];
+		}
+		function* runGen() {
+			%s
+			let pre = () => v05 + v25;
+			yield pre();
+			function nested() {
+				return eval("(() => { %s return eval('%s'); })()");
+			}
+			yield nested();
+			return [pre(), v00, v39];
+		}
+		const nRes = runNormal();
+		const g = runGen();
+		const g1 = g.next().value;
+		const g2 = g.next().value;
+		const g3 = g.next().value;
+		[nRes.join(","), g1, g2, g3.join(",")].join("|");
+	`, decls.String(), mutExpr.String(), sumExpr.String(), decls.String(), mutExpr.String(), sumExpr.String())
+
+	v := evalHelperTestScript(t, cx, "batch-capture.js", src)
+	// pre() = v05 + v25: initially 6 + 26 = 32; after +1 each = 34; v00 = 2, v39 = 41.
+	want := fmt.Sprintf("%d,34,2,41|32|%d|34,2,41", wantAfterMut, wantAfterMut)
+	if got := string(v.String()); got != want {
+		t.Errorf("batch capture result = %q, want %q", got, want)
+	}
 }
