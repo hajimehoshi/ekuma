@@ -88,15 +88,14 @@ func (t *Table) initCodePoints(poller poll.Poller) {
 	}
 	cp := poll.MakeSlice[int32](poller, len(t.src)/codePointBlock+1)
 	u16 := poll.MakeSlice[int32](poller, len(cp))
-	const pollBlocks = pollBytes / codePointBlock
+	var pacer poll.Pacer
 	for i := 1; i < len(cp); i++ {
-		if poller != nil && i%pollBlocks == 0 {
-			poller.Poll()
-		}
+		pacer.Steps(poller, codePointBlock)
 		blk := t.src[(i-1)*codePointBlock : i*codePointBlock]
 		cp[i] = cp[i-1] + int32(wtf8.CountCodePoints(blk))
 		u16[i] = u16[i-1] + int32(wtf8.Len(poller, blk))
 	}
+	pacer.Flush(poller)
 	t.codePoints = cp
 	t.utf16Units = u16
 	t.codePointsDone.Store(true)
@@ -314,17 +313,25 @@ func Position(poller poll.Poller, src wtf8.String, offset int) (line, column int
 			lineStart = i + 1
 		}
 	}
+	if rem := offset - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
+	}
 	return line, countCodePoints(poller, src[lineStart:offset]) + 1
 }
 
 func countCodePoints(poller poll.Poller, s wtf8.String) int {
 	if poller == nil || len(s) <= pollBytes {
+		if poller != nil && len(s) >= poll.WorkThreshold {
+			poll.Work(poller, len(s))
+		}
 		return wtf8.CountCodePoints(s)
 	}
 	var n int
+	var lastPoll int
 	for i := 0; i < len(s); {
 		if i > 0 {
 			poller.Poll()
+			lastPoll = i
 		}
 		end := i + min(pollBytes, len(s)-i)
 		if end < len(s) {
@@ -335,33 +342,52 @@ func countCodePoints(poller poll.Poller, s wtf8.String) int {
 		n += wtf8.CountCodePoints(s[i:end])
 		i = end
 	}
+	if rem := len(s) - lastPoll; rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
+	}
 	return n
 }
 
 func isASCII(poller poll.Poller, src wtf8.String) bool {
+	var lastPoll int
 	for i := 0; i < len(src); {
 		if poller != nil && i > 0 {
 			poller.Poll()
+			lastPoll = i
 		}
 		end := i + min(pollBytes, len(src)-i)
 		if !wtf8.IsASCII(src[i:end]) {
+			if rem := end - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+				poll.Work(poller, rem)
+			}
 			return false
 		}
 		i = end
+	}
+	if rem := len(src) - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
 	}
 	return true
 }
 
 func hasByte(poller poll.Poller, s wtf8.String, b byte) bool {
+	var lastPoll int
 	for i := 0; i < len(s); {
 		if poller != nil && i > 0 {
 			poller.Poll()
+			lastPoll = i
 		}
 		end := i + min(pollBytes, len(s)-i)
 		if strings.IndexByte(string(s[i:end]), b) >= 0 {
+			if rem := end - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+				poll.Work(poller, rem)
+			}
 			return true
 		}
 		i = end
+	}
+	if rem := len(s) - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
 	}
 	return false
 }
@@ -372,9 +398,11 @@ func lineStarts(poller poll.Poller, src wtf8.String, ascii bool) []int32 {
 	if !hasByte(poller, src, '\r') && (ascii || !hasLineSeparator(poller, src)) {
 		// Every line ends with LF.
 		starts := []int32{0}
+		var lastPoll int
 		for base := 0; base < len(src); {
 			if poller != nil && base > 0 {
 				poller.Poll()
+				lastPoll = base
 			}
 			end := base + min(pollBytes, len(src)-base)
 			chunk := src[base:end]
@@ -388,6 +416,9 @@ func lineStarts(poller poll.Poller, src wtf8.String, ascii bool) []int32 {
 				starts = poll.Append(poller, starts, int32(base+i))
 			}
 			base = end
+		}
+		if rem := len(src) - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+			poll.Work(poller, rem)
 		}
 		return starts
 	}
@@ -411,15 +442,20 @@ func lineStarts(poller poll.Poller, src wtf8.String, ascii bool) []int32 {
 			starts = poll.Append(poller, starts, int32(i+1))
 		}
 	}
+	if rem := len(src) - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
+	}
 	return starts
 }
 
 // hasLineSeparator reports whether s contains U+2028 or U+2029.
 func hasLineSeparator(poller poll.Poller, s wtf8.String) bool {
 	var pacer poll.Pacer
+	var lastPoll int
 	for base := 0; base < len(s); {
 		if poller != nil && base > 0 {
 			poller.Poll()
+			lastPoll = base
 		}
 		end := base + min(pollBytes, len(s)-base)
 		chunk := s[base:end]
@@ -432,6 +468,9 @@ func hasLineSeparator(poller poll.Poller, s wtf8.String) bool {
 			pos := base + i + j
 			if len(s)-pos > 2 && s[pos+1] == 0x80 && (s[pos+2] == 0xa8 || s[pos+2] == 0xa9) {
 				pacer.Flush(poller)
+				if rem := pos - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+					poll.Work(poller, rem)
+				}
 				return true
 			}
 			i += j + 1
@@ -439,5 +478,8 @@ func hasLineSeparator(poller poll.Poller, s wtf8.String) bool {
 		base = end
 	}
 	pacer.Flush(poller)
+	if rem := len(s) - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
+	}
 	return false
 }

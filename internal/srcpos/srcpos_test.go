@@ -554,3 +554,80 @@ func TestLineStartsAllocPolling(t *testing.T) {
 		})
 	}
 }
+
+func TestSubChunkCumulativePolling(t *testing.T) {
+	t.Parallel()
+
+	const size = poll.Interval / 2
+	asciiSrc := wtf8.String(strings.Repeat("a", size-1) + "\n")
+	crlfSrc := wtf8.String("\r\n" + strings.Repeat("a", size-2))
+	nonASCIISrc := wtf8.String(strings.Repeat("é", size/2))
+
+	t.Run("Position/ASCII", func(t *testing.T) {
+		var p srcposAllocPoller
+		for range 3 {
+			line, col := srcpos.Position(&p, asciiSrc, len(asciiSrc))
+			if line != 2 || col != 1 {
+				t.Errorf("Position = (%d, %d), want (2, 1)", line, col)
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after 3 sub-chunk Position calls, want > 0 (charged=%d)", p.charged)
+		}
+	})
+
+	t.Run("Position/NonASCII", func(t *testing.T) {
+		var p srcposAllocPoller
+		for range 3 {
+			line, col := srcpos.Position(&p, nonASCIISrc, len(nonASCIISrc))
+			if line != 1 || col != size/2+1 {
+				t.Errorf("Position = (%d, %d), want (1, %d)", line, col, size/2+1)
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after 3 sub-chunk non-ASCII Position calls, want > 0 (charged=%d)", p.charged)
+		}
+	})
+
+	t.Run("Table/ASCII", func(t *testing.T) {
+		var p srcposAllocPoller
+		for range 3 {
+			tbl := srcpos.NewTable(asciiSrc)
+			line, col := tbl.Position(&p, int32(len(asciiSrc)))
+			if line != 2 || col != 1 {
+				t.Errorf("Table.Position = (%d, %d), want (2, 1)", line, col)
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after 3 sub-chunk Table.Position calls, want > 0 (charged=%d)", p.charged)
+		}
+	})
+
+	t.Run("Table/CRLF", func(t *testing.T) {
+		var p srcposAllocPoller
+		for range 3 {
+			tbl := srcpos.NewTable(crlfSrc)
+			line, col := tbl.Position(&p, int32(len(crlfSrc)))
+			if line != 2 || col != size-1 {
+				t.Errorf("Table.Position = (%d, %d), want (2, %d)", line, col, size-1)
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after 3 sub-chunk CRLF Table.Position calls, want > 0 (charged=%d)", p.charged)
+		}
+	})
+
+	t.Run("Table/NonASCIIInitCodePoints", func(t *testing.T) {
+		var p srcposAllocPoller
+		for range 3 {
+			tbl := srcpos.NewTable(nonASCIISrc)
+			line, col := tbl.Position(&p, int32(len(nonASCIISrc)))
+			if line != 1 || col != size/2+1 {
+				t.Errorf("Table.Position = (%d, %d), want (1, %d)", line, col, size/2+1)
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after 3 sub-chunk non-ASCII Table.Position calls, want > 0 (charged=%d)", p.charged)
+		}
+	})
+}
