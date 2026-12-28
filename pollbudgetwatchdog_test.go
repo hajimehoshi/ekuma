@@ -3600,3 +3600,127 @@ func TestAllocationPollingDebt(t *testing.T) {
 		})
 	})
 }
+
+func TestPollingCancellationGapsWatchdog(t *testing.T) {
+	ctx := context.Background()
+	const maxAllocGapBudget = 16 << 20
+
+	t.Run("ParserShortComments", func(t *testing.T) {
+		src := strings.Repeat("//\n", (4*poll.Interval)/3) + strings.Repeat("/**/", (4*poll.Interval)/4) + "1;"
+		t.Run("Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			var err error
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = vm.ParseScript(ctx, "comments.js", src)
+			})
+			if err != nil {
+				t.Errorf("ParseScript: %v", err)
+			}
+			if polls < 4 {
+				t.Errorf("polls = %d, want >= 4", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+		t.Run("Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			var err error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, err = vm.ParseScript(ctx, "comments.js", src)
+			})
+			if !errors.Is(err, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", err, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	})
+
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name: "StringToLowerCaseNonSurrogateED",
+			setup: fmt.Sprintf(`var s = (%q + "\uD000").repeat(6);`,
+				strings.Repeat("A", poll.Interval-4)),
+			code: `s.toLowerCase();`,
+		},
+		{
+			name: "StraightLineLargeStringEqualMismatch",
+			setup: fmt.Sprintf(`
+				var tail = "a".repeat(%d);
+				var a = "x" + tail;
+				var b = "y" + tail;
+			`, poll.Interval+16),
+			code: `var eq = (a === b) || (a === b) || (a === b) || (a === b);`,
+		},
+		{
+			name: "JSONParseNearChunkStrings",
+			setup: fmt.Sprintf(`
+				var item = '"' + "a".repeat(%d) + '"';
+				var txt = "[" + item + "," + item + "," + item + "," + item + "]";
+			`, poll.Interval-2),
+			code: `JSON.parse(txt);`,
+		},
+		{
+			name: "JSONRawJSONMultiRunNumber",
+			setup: fmt.Sprintf(`
+				var z = "0".repeat(%d);
+				var num = "1" + z + ".1" + z + "e1" + z;
+			`, poll.Interval-16),
+			code: `JSON.rawJSON(num);`,
+		},
+		{
+			name: "StringConcatJoinedPairLargeTail",
+			setup: fmt.Sprintf(`
+				var tail = "\uDE00" + "a".repeat(%d);
+				var s = "p".repeat(32);
+				s = s + "a";
+				s = s + "b";
+				s = s + "c";
+				s = s + "\uD83D";
+			`, 3*poll.Interval),
+			code: `s = s + tail;`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Watchdog", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			polls, maxGap := ekuma.MeasureVMPoll(&vm, 0, func() {
+				_, err = script.Evaluate(ctx)
+			})
+			if err != nil {
+				t.Errorf("Evaluate: %v", err)
+			}
+			if polls < 1 {
+				t.Errorf("polls = %d, want >= 1", polls)
+			}
+			checkAllocGap(t, maxGap, maxAllocGapBudget)
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			var vm ekuma.VM
+			if _, err := runScript(ctx, &vm, "setup.js", tc.setup); err != nil {
+				t.Fatalf("setup failed: %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+				t.Errorf("error = %v (polls=%d), want %v", evalErr, polls, ekuma.ErrPollBudgetExceeded)
+			}
+		})
+	}
+}
