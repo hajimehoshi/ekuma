@@ -245,7 +245,7 @@ const (
 	OpIterNextPair                      // step b, b+1 when it yields a pair, writing its elements to a, x.a and jumping to c when destructuring is plain; otherwise write the pair as the value of the following OpIterNext, a write that [operands.Writes] leaves out, and skip it, or leave it to step the iterator; b becomes undefined when the iterator is done
 	OpUsing                             // add the resource b with the Dispose hint c to the dispose capability a, which is created when a is undefined
 	OpDisposeBegin                      // start disposing the capability a for the completion b, which is a throw when c holds the integer 1
-	OpDisposeStep                       // a = the next value to await in disposing the capability b; jump to c when there is none
+	OpDisposeStep                       // a = the next value to await in disposing the capability b; jump to c when there is none, clearing a
 	OpDisposeError                      // record that disposing a resource of the capability a threw b
 	OpDisposeEnd                        // end disposing the capability a and throw its completion when it is a throw; a becomes undefined
 	OpWith                              // push the object a as a with scope
@@ -519,7 +519,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regPairA,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaUnconditionalDefA | metaInExecQuiet | metaUnconditionalWritesAll,
 	},
 	OpGetLength: {
 		name:     "OpGetLength",
@@ -760,7 +760,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAB,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaUnconditionalDefA | metaInExecQuiet | metaUnconditionalWritesAll,
 	},
 	OpPostDec: {
 		name: "OpPostDec",
@@ -771,7 +771,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAB,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaUnconditionalDefA | metaInExecQuiet | metaUnconditionalWritesAll,
 	},
 	OpIncGetIndex: {
 		name: "OpIncGetIndex",
@@ -783,7 +783,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAC,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,
 	},
 	OpPostIncGetIndex: {
 		name: "OpPostIncGetIndex",
@@ -795,7 +795,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAC,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,
 	},
 	OpIncGetIndexAdd: {
 		name: "OpIncGetIndexAdd",
@@ -807,7 +807,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAC,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,
 	},
 	OpAppend: {
 		name: "OpAppend",
@@ -1167,7 +1167,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regPairA,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,
 	},
 	OpForInNext: {
 		name: "OpForInNext",
@@ -1191,7 +1191,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regPairA,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaUnconditionalDefA | metaInExecQuiet | metaUnconditionalWritesAll,
 	},
 	OpIterNext: {
 		name: "OpIterNext",
@@ -1835,6 +1835,7 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpGenResumeMode",
 		operands: loadOperands,
 		flow:     flowNext,
+		meta:     metaUnconditionalDefA,
 	},
 	OpGenFinally: {
 		name: "OpGenFinally",
@@ -1845,6 +1846,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regPairA,
 		},
 		flow: flowNext,
+		meta: metaUnconditionalDefA,
 	},
 	OpNewObject: {
 		name: "OpNewObject",
@@ -1962,7 +1964,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regA,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaUnconditionalDefA | metaInExecQuiet | metaSkipRegExpArgA,
 	},
 	OpRegExpMethod: {
 		name: "OpRegExpMethod",
@@ -1973,7 +1975,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regPairA,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaUnconditionalDefA | metaInExecQuiet | metaUnconditionalWritesAll,
 	},
 	OpDefineField: {
 		name:     "OpDefineField",
@@ -2055,7 +2057,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: []Regs{{At: FieldA, Len: 3}},
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,
 	},
 	OpDecorateBegin: {
 		name:     "OpDecorateBegin",
@@ -2105,7 +2107,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}},
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA | metaInExecQuiet,
+		meta: metaUnconditionalDefA | metaInExecQuiet | metaUnconditionalWritesAll,
 	},
 	OpIterCall: {
 		name: "OpIterCall",
@@ -2117,7 +2119,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regPairA,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,
 	},
 	OpIterReturn: {
 		name: "OpIterReturn",
@@ -2128,7 +2130,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: []Regs{{At: FieldA, Len: 2}, {At: FieldB, Len: 1}},
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,
 	},
 	OpIterCheckResult: {
 		name:     "OpIterCheckResult",
@@ -2174,6 +2176,7 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpDisposeStep",
 		operands: valueOrJumpOperands,
 		flow:     flowNext,
+		meta:     metaUnconditionalDefA,
 	},
 	OpDisposeError: {
 		name:     "OpDisposeError",

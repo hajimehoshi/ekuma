@@ -256,8 +256,12 @@ func (f *fn) exit(kind exitKind, target *ctl, value int32) {
 		case ctlFinally:
 			// Continue the jump after the finally block.
 			id := int32(c.addPendingExit(kind, target)) + firstPendingExit
-			if kind == exitReturn && value != c.valueReg {
-				f.emit(bytecode.OpMove, c.valueReg, value, 0)
+			if kind == exitReturn {
+				if value != c.valueReg {
+					f.emit(bytecode.OpMove, c.valueReg, value, 0)
+				}
+			} else {
+				f.emit(bytecode.OpLoadUndef, c.valueReg, 0, 0)
 			}
 			f.emit(bytecode.OpLoadInt, c.kindReg, id, 0)
 			c.toFinal = append(c.toFinal, f.jump())
@@ -437,6 +441,7 @@ func (f *fn) enterFinally(fin *ctl, start int32, done []int) {
 	covered := f.pc()
 	f.patchAll(done)
 	f.emit(bytecode.OpLoadInt, fin.kindReg, 0, 0)
+	f.emit(bytecode.OpLoadUndef, fin.valueReg, 0, 0)
 	normal := f.jump()
 
 	// An exception from the region: remember it and run the finally block. Unwinding to the

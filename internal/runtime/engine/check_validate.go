@@ -221,9 +221,6 @@ func (ag *agent) checkUninitRegs(fp *heap.FuncProto, fr *frame, pc int, regs []h
 }
 
 func mayReadAt(code []bytecode.Instr, pc int, in bytecode.Instr, regs []heap.Value, r int) bool {
-	if in.Op == bytecode.OpRegExpArg && in.A == in.C+2 && r == int(in.A) {
-		return false
-	}
 	if in.Op == bytecode.OpDisposeBegin && r == int(in.B) && !(regs[in.C].IsNumber() && regs[in.C].Number() == 1) {
 		return false
 	}

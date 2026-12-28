@@ -13,25 +13,27 @@ import (
 
 // Spec describes one bytecode opcode in the single-source-of-truth table.
 type Spec struct {
-	Name               string
-	Doc                string
-	Operands           string
-	Flow               string
-	Strict             bool
-	LoopBack           bool
-	NoBigIntEscape     bool
-	UnconditionalDefA  bool
-	CoupledHead        bool
-	InExecFast         bool
-	InExecQuiet        bool
-	TailCall           bool
-	RegOperand         string
-	UnfuseTo           string
-	CheckPrefixStrings bool
-	WritesNextIterA    bool
-	SkipSuperSpreadArg bool
-	DynamicScope       bool
-	UsesForwardedArgs  bool
+	Name                   string
+	Doc                    string
+	Operands               string
+	Flow                   string
+	Strict                 bool
+	LoopBack               bool
+	NoBigIntEscape         bool
+	UnconditionalDefA      bool
+	CoupledHead            bool
+	InExecFast             bool
+	InExecQuiet            bool
+	TailCall               bool
+	RegOperand             string
+	UnfuseTo               string
+	CheckPrefixStrings     bool
+	WritesNextIterA        bool
+	SkipSuperSpreadArg     bool
+	DynamicScope           bool
+	UsesForwardedArgs      bool
+	UnconditionalWritesAll bool
+	SkipRegExpArgA         bool
 }
 
 // Generate returns the formatted Go source for internal/bytecode/zopcodes.go.
@@ -179,6 +181,12 @@ func formatMeta(s Spec) string {
 	}
 	if s.UsesForwardedArgs {
 		flags = append(flags, "metaUsesForwardedArgs")
+	}
+	if s.UnconditionalWritesAll {
+		flags = append(flags, "metaUnconditionalWritesAll")
+	}
+	if s.SkipRegExpArgA {
+		flags = append(flags, "metaSkipRegExpArgA")
 	}
 	return strings.Join(flags, " | ")
 }

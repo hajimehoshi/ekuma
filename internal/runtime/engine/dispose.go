@@ -118,6 +118,9 @@ func asyncDisposeFunction(cx *ExecutionContext, this heap.Value, args []heap.Val
 // beginDispose starts DisposeResources on dc for the completion v, which is a throw
 // completion when thrown is set.
 func (dc *DisposeCapability) beginDispose(v heap.Value, thrown bool) {
+	if !thrown {
+		v = heap.Undefined
+	}
 	dc.completion = v
 	dc.thrown = thrown
 	dc.needsAwait = false

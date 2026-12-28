@@ -629,3 +629,100 @@ func TestMarkReadsAdditive(t *testing.T) {
 		t.Errorf("MarkReads from empty bitset: got %#b, want %#b", empty[0], wantEmpty)
 	}
 }
+
+func TestClearUnconditionalWrites(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code []bytecode.Instr
+		want uint64
+	}{
+		{
+			name: "OpGetMethod clears A and A+1",
+			code: []bytecode.Instr{{Op: bytecode.OpGetMethod, A: 2, B: 0, C: 0}},
+			want: ^uint64((1<<2)|(1<<3)) & 0xff,
+		},
+		{
+			name: "OpForIn clears A and A+1",
+			code: []bytecode.Instr{{Op: bytecode.OpForIn, A: 1, B: 0}},
+			want: ^uint64((1<<1)|(1<<2)) & 0xff,
+		},
+		{
+			name: "OpGetIterator clears A and A+1",
+			code: []bytecode.Instr{{Op: bytecode.OpGetIterator, A: 4, B: 0, C: bytecode.IterSync}},
+			want: ^uint64((1<<4)|(1<<5)) & 0xff,
+		},
+		{
+			name: "OpAutoAccessor clears A, A+1, A+2",
+			code: []bytecode.Instr{{Op: bytecode.OpAutoAccessor, A: 3, B: 0}},
+			want: ^uint64((1<<3)|(1<<4)|(1<<5)) & 0xff,
+		},
+		{
+			name: "OpRegExpMethod clears A and A+1",
+			code: []bytecode.Instr{{Op: bytecode.OpRegExpMethod, A: 2, B: 0, C: 0}},
+			want: ^uint64((1<<2)|(1<<3)) & 0xff,
+		},
+		{
+			name: "OpIterCall clears A and A+1",
+			code: []bytecode.Instr{{Op: bytecode.OpIterCall, A: 1, B: 5, C: 0}},
+			want: ^uint64((1<<1)|(1<<2)) & 0xff,
+		},
+		{
+			name: "OpIterReturn clears A, A+1, and B",
+			code: []bytecode.Instr{{Op: bytecode.OpIterReturn, A: 1, B: 5}},
+			want: ^uint64((1<<1)|(1<<2)|(1<<5)) & 0xff,
+		},
+		{
+			name: "OpGenFinally clears only A",
+			code: []bytecode.Instr{{Op: bytecode.OpGenFinally, A: 2, B: 3}},
+			want: ^uint64(1<<2) & 0xff,
+		},
+		{
+			name: "OpDisposeStep clears A",
+			code: []bytecode.Instr{{Op: bytecode.OpDisposeStep, A: 4, B: 1, C: 0}},
+			want: ^uint64(1<<4) & 0xff,
+		},
+		{
+			name: "OpGetSuper clears only A, not conditional C",
+			code: []bytecode.Instr{
+				{Op: bytecode.OpGetSuper, A: 1, B: 2, C: 3},
+				{Op: bytecode.OpExtra, A: 4, B: 0},
+			},
+			want: ^uint64(1<<1) & 0xff,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := []uint64{0xff}
+			bytecode.ClearUnconditionalWrites(tc.code, 0, dst, 8)
+			if dst[0] != tc.want {
+				t.Errorf("got %#08b, want %#08b", dst[0], tc.want)
+			}
+		})
+	}
+}
+
+func TestOpRegExpArgReads(t *testing.T) {
+	// When A == C+2 (first argument), A is not read.
+	argCode := []bytecode.Instr{{Op: bytecode.OpRegExpArg, A: 4, B: 0, C: 2}}
+	if bytecode.MayRead(argCode, 0, 4) {
+		t.Error("MayRead(OpRegExpArg A=C+2, A) = true, want false")
+	}
+	if !bytecode.MayRead(argCode, 0, 2) {
+		t.Error("MayRead(OpRegExpArg A=C+2, C) = false, want true")
+	}
+	dst := []uint64{0}
+	bytecode.MarkReads(argCode, 0, dst, 8)
+	if dst[0] != 1<<2 {
+		t.Errorf("MarkReads(OpRegExpArg A=C+2) = %#b, want %#b", dst[0], uint64(1<<2))
+	}
+
+	// When A == C+1 (this value), both A and C are read.
+	thisCode := []bytecode.Instr{{Op: bytecode.OpRegExpArg, A: 3, B: 0, C: 2}}
+	if !bytecode.MayRead(thisCode, 0, 3) {
+		t.Error("MayRead(OpRegExpArg A=C+1, A) = false, want true")
+	}
+	dst[0] = 0
+	bytecode.MarkReads(thisCode, 0, dst, 8)
+	if dst[0] != (1<<2)|(1<<3) {
+		t.Errorf("MarkReads(OpRegExpArg A=C+1) = %#b, want %#b", dst[0], uint64((1<<2)|(1<<3)))
+	}
+}

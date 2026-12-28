@@ -136,7 +136,8 @@ type operands struct {
 	// behind an arguments object and the variables that closures capture. Reads also leaves out
 	// the strings before a that [OpToString] and [OpToAddString] check, and Writes the register a
 	// of the [OpIterNext] that [OpIterNextPair] skips. Reads names the register b+2 of an
-	// [OpSuperSpread] whose c is 1, which does not read it. They must not be modified.
+	// [OpSuperSpread] whose c is 1 and the register a of an [OpRegExpArg] whose a is c+2,
+	// neither of which is read. They must not be modified.
 	Reads, Writes []Regs
 }
 
@@ -534,6 +535,13 @@ const (
 
 	// metaUsesForwardedArgs says the opcode reads the running function's forwarded arguments.
 	metaUsesForwardedArgs
+
+	// metaUnconditionalWritesAll says the opcode unconditionally overwrites every register in
+	// its operands.Writes slice on normal completion.
+	metaUnconditionalWritesAll
+
+	// metaSkipRegExpArgA says the opcode does not read register a when a == c+2.
+	metaSkipRegExpArgA
 )
 
 // SupportsStrict reports whether op accepts [FlagStrict].

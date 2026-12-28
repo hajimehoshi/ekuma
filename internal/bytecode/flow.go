@@ -56,6 +56,9 @@ func MayRead(code []Instr, pc, r int) bool {
 	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 && r == int(in.B)+2 {
 		return false
 	}
+	if meta&metaSkipRegExpArgA != 0 && in.A == in.C+2 && r == int(in.A) {
+		return false
+	}
 	if ops.covers(in, x, ops.Reads, r) {
 		return true
 	}
@@ -583,20 +586,24 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	return nclear
 }
 
-// clearedDef returns the mask of the register below limit that the instruction at pc always
-// overwrites, or 0.
+// clearedDef returns the mask of registers below limit that the instruction at pc always
+// overwrites on normal completion, or 0.
 func clearedDef(code []Instr, pc, limit int) uint64 {
-	in := code[pc]
-	if WritesAUnconditionally(code, pc) && in.A >= 0 && int(in.A) < limit {
+	in, x, ops := instrAt(code, pc)
+	meta := opcodes[in.Op].meta
+	if meta&metaUnconditionalWritesAll != 0 {
+		return ops.regMask(in, x, ops.Writes, limit)
+	}
+	if meta&metaUnconditionalDefA != 0 && in.A >= 0 && int(in.A) < limit {
 		return 1 << uint(in.A)
 	}
 	return 0
 }
 
-func (ops *operands) readMask(in, x Instr, limit int) uint64 {
+func (ops *operands) regMask(in, x Instr, rs []Regs, limit int) uint64 {
 	var mask uint64
 	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
-	for _, r := range ops.Reads {
+	for _, r := range rs {
 		start := operand(in, x, r.At)
 		if start < 0 {
 			continue
@@ -622,9 +629,19 @@ func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 			mask |= 1 << uint(reg)
 		}
 	}
+	return mask
+}
+
+func (ops *operands) readMask(in, x Instr, limit int) uint64 {
+	mask := ops.regMask(in, x, ops.Reads, limit)
 	meta := opcodes[in.Op].meta
 	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 {
 		if reg := int(in.B) + 2; reg >= 0 && reg < limit {
+			mask &^= 1 << uint(reg)
+		}
+	}
+	if meta&metaSkipRegExpArgA != 0 && in.A == in.C+2 {
+		if reg := int(in.A); reg >= 0 && reg < limit {
 			mask &^= 1 << uint(reg)
 		}
 	}
@@ -645,6 +662,8 @@ func MarkReads(code []Instr, pc int, dst []uint64, limit int) {
 	skipReg := -1
 	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 {
 		skipReg = int(in.B) + 2
+	} else if meta&metaSkipRegExpArgA != 0 && in.A == in.C+2 {
+		skipReg = int(in.A)
 	}
 	ops.markRegs(in, x, ops.Reads, dst, limit, skipReg)
 	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
@@ -663,6 +682,51 @@ func MarkWrites(code []Instr, pc int, dst []uint64, limit int) {
 	if opcodes[in.Op].meta&metaWritesNextIterA != 0 && pc+2 < len(code) {
 		if reg := int(code[pc+2].A); reg >= 0 && reg < limit {
 			dst[reg/64] |= 1 << uint(reg%64)
+		}
+	}
+}
+
+// ClearUnconditionalWrites clears the bit in dst for every register below limit that code[pc]
+// unconditionally overwrites on normal completion.
+// dst must have length at least (limit+63)/64.
+func ClearUnconditionalWrites(code []Instr, pc int, dst []uint64, limit int) {
+	in, x, ops := instrAt(code, pc)
+	meta := opcodes[in.Op].meta
+	if meta&metaUnconditionalWritesAll != 0 {
+		ops.clearRegs(in, x, ops.Writes, dst, limit)
+		return
+	}
+	if meta&metaUnconditionalDefA != 0 && in.A >= 0 && int(in.A) < limit {
+		dst[in.A/64] &^= 1 << uint(in.A%64)
+	}
+}
+
+func (ops *operands) clearRegs(in, x Instr, rs []Regs, dst []uint64, limit int) {
+	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
+	for _, r := range rs {
+		start := operand(in, x, r.At)
+		if start < 0 {
+			continue
+		}
+		first := int64(start) + int64(r.Offset)
+		if first >= int64(limit) {
+			continue
+		}
+		var end int
+		if r.Len == RegsToEnd {
+			end = limit
+		} else {
+			n := int64(r.Len)
+			if r.Counted {
+				n += int64(ops.count(in, x))
+			}
+			//ekuma:bounded-narrow register index bounded by bytecode register count (<= 65535)
+			end = int(min(max(first+n, 0), int64(limit)))
+		}
+		//ekuma:bounded-loop operand-flow analysis over register range bounded by NumRegs (<= 65535)
+		//ekuma:bounded-narrow register index bounded by bytecode register count (<= 65535)
+		for reg := int(max(first, 0)); reg < end; reg++ {
+			dst[reg/64] &^= 1 << uint(reg%64)
 		}
 	}
 }

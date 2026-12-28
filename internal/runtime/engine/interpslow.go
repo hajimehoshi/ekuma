@@ -227,7 +227,9 @@ func (ag *agent) execDisposeOp(cx *ExecutionContext, fp *heap.FuncProto, i *byte
 	case bytecode.OpDisposeBegin:
 		beginDisposeOp(regs[i.A], regs[i.B], regs[i.C])
 	case bytecode.OpDisposeStep:
-		v, await := cx.disposeStepOp(regs[i.B])
+		d := regs[i.B]
+		regs[i.A] = heap.Undefined
+		v, await := cx.disposeStepOp(d)
 		regs = ag.reload(regs, ag.frameBase(), fp)
 		if !await {
 			return int(i.C), regs, false

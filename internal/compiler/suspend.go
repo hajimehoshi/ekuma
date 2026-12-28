@@ -4,6 +4,7 @@
 package compiler
 
 import (
+	"cmp"
 	"math/bits"
 	"slices"
 
@@ -70,17 +71,34 @@ func (f *fn) clearDeadAtSuspensions() {
 	words := (numRegs + 63) / 64
 
 	pinned := poll.MakeSlice[uint64](f.c.poll, words)
+	if mappedArgs {
+		setRangeBits(f.c, pinned, min(b.NumParams, numRegs))
+	}
+	hasByRefCapture := false
 	for _, p := range b.Protos {
 		f.c.step()
 		for _, u := range p.Upvals {
 			f.c.step()
-			if u.Local && int(u.Index) < numRegs {
-				pinned[u.Index/64] |= 1 << uint(u.Index%64)
+			if u.Local && !u.ByValue && int(u.Index) < numRegs {
+				hasByRefCapture = true
 			}
 		}
 	}
-	if mappedArgs {
-		setRangeBits(f.c, pinned, min(b.NumParams, numRegs))
+	var openAt []uint64
+	if hasByRefCapture {
+		var ok bool
+		openAt, ok = f.computeOpenUpvals(pcs, numRegs, words)
+		if !ok {
+			for _, p := range b.Protos {
+				f.c.step()
+				for _, u := range p.Upvals {
+					f.c.step()
+					if u.Local && !u.ByValue && int(u.Index) < numRegs {
+						pinned[u.Index/64] |= 1 << uint(u.Index%64)
+					}
+				}
+			}
+		}
 	}
 
 	everWritten := poll.MakeSlice[uint64](f.c.poll, words)
@@ -155,6 +173,7 @@ func (f *fn) clearDeadAtSuspensions() {
 	activeMask := poll.MakeSlice[uint64](f.c.poll, words)
 	activeExtraCount := 0
 	outBuf := poll.MakeSlice[uint64](f.c.poll, words)
+	skipBuf := poll.MakeSlice[uint64](f.c.poll, words)
 
 	advanceHandlers := func(evPC *int, targetPC int) {
 		for ; *evPC >= targetPC; *evPC-- {
@@ -235,19 +254,9 @@ func (f *fn) clearDeadAtSuspensions() {
 					}
 					if flow == bytecode.FlowNextOrSkip {
 						if skip := bytecode.NextPC(code, next); skip < len(code) {
-							skipSlice := live[skip*words : (skip+1)*words]
-							defNext := -1
-							if bytecode.WritesAUnconditionally(code, next) && code[next].A >= 0 && int(code[next].A) < numRegs {
-								defNext = int(code[next].A)
-							}
-							for w := range words {
-								f.c.step()
-								v := skipSlice[w]
-								if defNext >= 0 && defNext/64 == w {
-									v &^= 1 << uint(defNext%64)
-								}
-								outBuf[w] |= v
-							}
+							poll.Copy(f.c.poll, skipBuf, live[skip*words:(skip+1)*words])
+							bytecode.ClearUnconditionalWrites(code, next, skipBuf, numRegs)
+							orBits(f.c, outBuf, skipBuf)
 							if b.NeedsExtra && extraLive[skip] {
 								extraOut = true
 							}
@@ -277,7 +286,8 @@ func (f *fn) clearDeadAtSuspensions() {
 					}
 				}
 			}
-			if (bytecode.WritesAUnconditionally(code, pc) || in.Op == bytecode.OpYield || in.Op == bytecode.OpAwait) &&
+			bytecode.ClearUnconditionalWrites(code, pc, outBuf, numRegs)
+			if (in.Op == bytecode.OpYield || in.Op == bytecode.OpAwait) &&
 				in.A >= 0 && int(in.A) < numRegs {
 				outBuf[in.A/64] &^= 1 << uint(in.A%64)
 			}
@@ -287,7 +297,14 @@ func (f *fn) clearDeadAtSuspensions() {
 					extraOut = true
 				}
 			}
-			if in.Op != bytecode.OpCloseUpvals {
+			if in.Op == bytecode.OpClosure {
+				for _, u := range b.Protos[in.B].Upvals {
+					f.c.step()
+					if u.Local && int(u.Index) < numRegs {
+						outBuf[u.Index/64] |= 1 << uint(u.Index%64)
+					}
+				}
+			} else if in.Op != bytecode.OpCloseUpvals {
 				bytecode.MarkReads(code, pc, outBuf, numRegs)
 			}
 			if readsParamRegs(in) {
@@ -355,6 +372,9 @@ func (f *fn) clearDeadAtSuspensions() {
 				}
 			}
 			poll.Copy(f.c.poll, outBuf, pinned)
+			if openAt != nil {
+				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
+			}
 			if next := bytecode.NextPC(code, pc); next < len(code) {
 				orBits(f.c, outBuf, live[next*words:(next+1)*words])
 			}
@@ -403,6 +423,9 @@ func (f *fn) clearDeadAtSuspensions() {
 				orBits(f.c, outBuf, activeMask)
 			}
 			orBits(f.c, outBuf, pinned)
+			if openAt != nil {
+				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
+			}
 
 			newC := min(highestBitPlusOne(f.c, outBuf, numRegs), int(in.C))
 			code[pc].C = int32(newC)
@@ -543,4 +566,189 @@ func highestBitPlusOne(c *compiler, src []uint64, limit int) int {
 		}
 	}
 	return 0
+}
+
+func clearRangeBitsFrom(c *compiler, dst []uint64, from, limit int) {
+	if from <= 0 {
+		poll.Clear(c.poll, dst)
+		return
+	}
+	if from >= limit {
+		return
+	}
+	w := from / 64
+	if w < len(dst) {
+		dst[w] &= (uint64(1) << uint(from%64)) - 1
+		if w+1 < len(dst) {
+			poll.Clear(c.poll, dst[w+1:])
+		}
+	}
+}
+
+func orBitsChanged(c *compiler, dst, src []uint64) bool {
+	changed := false
+	for w := range dst {
+		c.step()
+		v := dst[w] | src[w]
+		if v != dst[w] {
+			dst[w] = v
+			changed = true
+		}
+	}
+	return changed
+}
+
+// computeOpenUpvals runs a forward may-analysis to determine, for each instruction pc, which
+// registers may have an open by-reference upvalue upon entering pc.
+func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int) ([]uint64, bool) {
+	b := f.f
+	code := b.Code
+	var hOrder []int32
+	if len(b.Handlers) > 0 {
+		hOrder = poll.MakeSliceCap[int32](f.c.poll, 0, len(b.Handlers))
+		for i, h := range b.Handlers {
+			f.c.step()
+			start := max(int(h.Start), 0)
+			end := min(int(h.End), len(code))
+			if start < end && h.Target >= 0 && int(h.Target) < len(code) {
+				hOrder = append(hOrder, int32(i))
+			}
+		}
+		poll.SortFunc(f.c.poll, hOrder, poll.Interval, func(a, c int32) int {
+			ha, hc := b.Handlers[a], b.Handlers[c]
+			if d := cmp.Compare(ha.Start, hc.Start); d != 0 {
+				return d
+			}
+			if d := cmp.Compare(hc.End, ha.End); d != 0 {
+				return d
+			}
+			return cmp.Compare(c, a)
+		})
+		// Verify that handlers are properly nested so a single stack tracks active handlers.
+		var checkStack []int32
+		for _, hi := range hOrder {
+			f.c.step()
+			h := b.Handlers[hi]
+			for len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End <= h.Start {
+				f.c.step()
+				checkStack = checkStack[:len(checkStack)-1]
+			}
+			if len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End < h.End {
+				return nil, false
+			}
+			checkStack = append(checkStack, hi)
+		}
+	}
+
+	openAt := poll.MakeSlice[uint64](f.c.poll, len(code)*words)
+	afterBuf := poll.MakeSlice[uint64](f.c.poll, words)
+	var hOpen []uint64
+	var active []int32
+	if len(hOrder) > 0 {
+		hOpen = poll.MakeSlice[uint64](f.c.poll, len(b.Handlers)*words)
+		active = poll.MakeSliceCap[int32](f.c.poll, 0, len(hOrder))
+	}
+
+	const maxOpenIters = 32
+	for range maxOpenIters {
+		changed := false
+		active = active[:0]
+		nextH := 0
+		popHandler := func() {
+			hi := active[len(active)-1]
+			active = active[:len(active)-1]
+			h := b.Handlers[hi]
+			src := hOpen[int(hi)*words : (int(hi)+1)*words]
+			if len(active) > 0 {
+				parent := active[len(active)-1]
+				orBits(f.c, hOpen[int(parent)*words:(int(parent)+1)*words], src)
+			}
+			poll.Copy(f.c.poll, afterBuf, src)
+			clearRangeBitsFrom(f.c, afterBuf, int(h.Reg), numRegs)
+			if orBitsChanged(f.c, openAt[int(h.Target)*words:(int(h.Target)+1)*words], afterBuf) {
+				changed = true
+			}
+		}
+
+		for _, pc := range pcs {
+			f.c.step()
+			for len(active) > 0 && int(b.Handlers[active[len(active)-1]].End) <= pc {
+				f.c.step()
+				popHandler()
+			}
+			for nextH < len(hOrder) && int(b.Handlers[hOrder[nextH]].Start) <= pc {
+				f.c.step()
+				hi := hOrder[nextH]
+				nextH++
+				if int(b.Handlers[hi].End) > pc {
+					poll.Clear(f.c.poll, hOpen[int(hi)*words:(int(hi)+1)*words])
+					active = append(active, hi)
+				}
+			}
+
+			cur := openAt[pc*words : (pc+1)*words]
+			if len(active) > 0 {
+				top := active[len(active)-1]
+				orBits(f.c, hOpen[int(top)*words:(int(top)+1)*words], cur)
+			}
+
+			poll.Copy(f.c.poll, afterBuf, cur)
+			in := code[pc]
+			switch in.Op {
+			case bytecode.OpClosure:
+				for _, u := range b.Protos[in.B].Upvals {
+					f.c.step()
+					if u.Local && !u.ByValue && int(u.Index) < numRegs {
+						afterBuf[u.Index/64] |= 1 << uint(u.Index%64)
+					}
+				}
+			case bytecode.OpCloseUpvals:
+				clearRangeBitsFrom(f.c, afterBuf, int(in.A), numRegs)
+			}
+
+			if flow := in.Op.Flow(); flow != bytecode.FlowEnd {
+				if next := bytecode.NextPC(code, pc); next < len(code) {
+					if orBitsChanged(f.c, openAt[next*words:(next+1)*words], afterBuf) {
+						changed = true
+					}
+					if flow == bytecode.FlowNextOrSkip {
+						if skip := bytecode.NextPC(code, next); skip < len(code) {
+							if orBitsChanged(f.c, openAt[skip*words:(skip+1)*words], afterBuf) {
+								changed = true
+							}
+						}
+					}
+				}
+			}
+			for mask := in.Op.Operands().TargetMask(); mask != 0; mask &= mask - 1 {
+				f.c.step()
+				var t int
+				switch flowFields[bits.TrailingZeros8(mask)] {
+				case bytecode.FieldA:
+					t = int(in.A)
+				case bytecode.FieldB:
+					t = int(in.B)
+				case bytecode.FieldC:
+					t = int(in.C)
+				case bytecode.FieldXA:
+					t = int(code[pc+1].A)
+				case bytecode.FieldXB:
+					t = int(code[pc+1].B)
+				}
+				if t >= 0 && t < len(code) {
+					if orBitsChanged(f.c, openAt[t*words:(t+1)*words], afterBuf) {
+						changed = true
+					}
+				}
+			}
+		}
+		for len(active) > 0 {
+			f.c.step()
+			popHandler()
+		}
+		if !changed {
+			return openAt, true
+		}
+	}
+	return nil, false
 }
