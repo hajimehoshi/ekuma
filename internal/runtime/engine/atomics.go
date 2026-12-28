@@ -311,6 +311,14 @@ func addAsyncTimeout(now time.Time, timeout float64) time.Time {
 	return time.Unix(now.Unix()+ms/1000, int64(now.Nanosecond())+addNsec).UTC()
 }
 
+// blockWaiterState holds a SharedDataBlock's waiter lists and serializes Atomics.notify
+// across batches so concurrent notifications do not interleave.
+// Lock order: notifyMu before blk.Lock() before agent.mailbox.mu.
+type blockWaiterState struct {
+	waiterlist.Lists[waiterData]
+	notifyMu sync.Mutex
+}
+
 // compareAndAdd reports whether the element of the type t at byteIndex of blk has the encoding v,
 // and then adds w to the waiter list of byteIndex on a match.
 func compareAndAdd(blk *heap.SharedDataBlock, w *waiter, byteIndex int, t element.Type, v uint64) bool {
@@ -319,21 +327,27 @@ func compareAndAdd(blk *heap.SharedDataBlock, w *waiter, byteIndex int, t elemen
 	if !element.Equal(t, element.Load(b[byteIndex:], t), v) {
 		return false
 	}
-	lists := waiterListsOf(blk)
-	if lists == nil {
-		lists = &waiterlist.Lists[waiterData]{}
-		blk.SetWaiterLists(lists)
+	state := waiterListsOf(blk)
+	if state == nil {
+		state = &blockWaiterState{}
+		blk.SetWaiterLists(state)
 	}
-	lists.Add(byteIndex, w)
+	state.Add(byteIndex, w)
 	return true
 }
 
-// waiterListsOf returns the waiter lists of blk by byte index, or nil when no
-// waiter was added. A waiter is held by its agent: by the suspended call of a synchronous wait, and
-// by the agent of an asynchronous one.
-func waiterListsOf(blk *heap.SharedDataBlock) *waiterlist.Lists[waiterData] {
-	lists, _ := blk.WaiterLists().(*waiterlist.Lists[waiterData])
-	return lists
+// waiterListsOf returns the waiter lists state of blk, or nil when no waiter was added.
+// A waiter is held by its agent: by the suspended call of a synchronous wait, and by the agent of
+// an asynchronous one.
+func waiterListsOf(blk *heap.SharedDataBlock) *blockWaiterState {
+	state, _ := blk.WaiterLists().(*blockWaiterState)
+	return state
+}
+
+func waiterListsLocked(blk *heap.SharedDataBlock) *blockWaiterState {
+	blk.Lock()
+	defer blk.Unlock()
+	return waiterListsOf(blk)
 }
 
 // unlist removes w, which was added to a waiter list, from it and reports whether it was there.
@@ -417,6 +431,21 @@ func (cx *ExecutionContext) NotifyWaiters(b *heap.ArrayBuffer, byteIndex int, co
 }
 
 func (cx *ExecutionContext) notifyWaiters(blk *heap.SharedDataBlock, byteIndex int, count float64) int {
+	state := waiterListsOf(blk)
+	if state == nil {
+		state = waiterListsLocked(blk)
+		if state == nil {
+			return 0
+		}
+	}
+	delivered := cx.notifyWaitersLocked(blk, state, byteIndex, count)
+	cx.receiveNotifications()
+	return delivered
+}
+
+func (cx *ExecutionContext) notifyWaitersLocked(blk *heap.SharedDataBlock, state *blockWaiterState, byteIndex int, count float64) int {
+	state.notifyMu.Lock()
+	defer state.notifyMu.Unlock()
 	var delivered int
 	var sequence uint64
 	const stackBatchSize = 64
@@ -425,7 +454,7 @@ func (cx *ExecutionContext) notifyWaiters(blk *heap.SharedDataBlock, byteIndex i
 	buf := stackBuf[:0]
 	for count > 0 {
 		batch := min(count, float64(cap(buf)))
-		accepted, removed := cx.deliverWaiterBatchLocked(blk, byteIndex, batch, &sequence, buf[:0])
+		accepted, removed := cx.deliverWaiterBatchLocked(blk, &state.Lists, byteIndex, batch, &sequence, buf[:0])
 		delivered += accepted
 		count -= float64(accepted)
 		if removed < int(batch) || count <= 0 {
@@ -436,19 +465,15 @@ func (cx *ExecutionContext) notifyWaiters(blk *heap.SharedDataBlock, byteIndex i
 			buf = poll.MakeSliceCap[*waiter](cx, 0, heapBatchSize)
 		}
 	}
-	cx.receiveNotifications()
 	return delivered
 }
 
 // A batch commits notifications in list order. The first batch fixes the
-// last eligible waiter so callers can release the lock between batches.
-func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, byteIndex int, count float64, sequence *uint64, buf []*waiter) (accepted, removed int) {
+// last eligible waiter so callers can release the block lock between batches
+// while notifyMu serializes concurrent Atomics.notify calls.
+func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, lists *waiterlist.Lists[waiterData], byteIndex int, count float64, sequence *uint64, buf []*waiter) (accepted, removed int) {
 	blk.Lock()
 	defer blk.Unlock()
-	lists := waiterListsOf(blk)
-	if lists == nil {
-		return 0, 0
-	}
 	if *sequence == 0 {
 		*sequence = lists.Sequence()
 	}
@@ -772,16 +797,16 @@ func sweepAgentBlocks(state *asyncWaiterBlocks) {
 }
 
 func (s *asyncWaiterBlocks) sweepBlock(blk *heap.SharedDataBlock) {
-	lists := waiterListsOf(blk)
-	if lists == nil {
+	state := waiterListsOf(blk)
+	if state == nil {
 		return
 	}
 	if !blk.TryLock() {
-		lists.MarkNeedsSweep()
+		state.MarkNeedsSweep()
 		return
 	}
 	defer blk.Unlock()
-	lists.Sweep()
+	state.Sweep()
 }
 
 const (

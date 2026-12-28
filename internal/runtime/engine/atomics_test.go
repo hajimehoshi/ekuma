@@ -499,3 +499,71 @@ func TestNotifyWaitersBatchAllocAndInterrupt(t *testing.T) {
 		}
 	})
 }
+
+func TestNotifyWaitersConcurrentAtomicity(t *testing.T) {
+	// More than stackBatchSize (64) waiters per notifier so each NotifyWaiters spans multiple
+	// batches; concurrent calls must serialize and preserve strict FIFO notification order.
+	const (
+		perNotifier = 100
+		total       = 2 * perNotifier
+		rounds      = 8
+	)
+
+	for round := range rounds {
+		waiterCx := newTestContext(t)
+		n1 := newTestContext(t)
+		n2 := newTestContext(t)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
+
+		wb := waiterCx.NewSharedArrayBufferObject(nil, block)
+		wta := heap.ObjectExtState(waiterCx.NewTypedArrayObject(nil, element.Int32, wb, 0, 1)).(*heap.TypedArray)
+		b1 := heap.ObjectExtState(n1.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+		b2 := heap.ObjectExtState(n2.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+
+		order := make([]int, 0, total)
+		thenKey := waiterCx.Key(heap.KeyThen)
+		for i := range total {
+			p, ok := waiterCx.Wait(wta, 0, 0, math.Inf(1), true)
+			if !ok {
+				t.Fatalf("round %d: waitAsync %d did not register", round, i)
+			}
+			idx := i
+			onFulfilled := waiterCx.NewFunction("record", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+				order = append(order, idx)
+				return heap.Undefined
+			})
+			thenFn := waiterCx.GetV(p, thenKey)
+			waiterCx.CallValue(thenFn, p, onFulfilled)
+		}
+
+		start := make(chan struct{})
+		var got1, got2 int
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			<-start
+			got1 = n1.NotifyWaiters(b1, 0, perNotifier)
+		})
+		wg.Go(func() {
+			<-start
+			got2 = n2.NotifyWaiters(b2, 0, perNotifier)
+		})
+		close(start)
+		wg.Wait()
+
+		if got1 != perNotifier || got2 != perNotifier {
+			t.Errorf("round %d: notified = (%d, %d), want (%d, %d)", round, got1, got2, perNotifier, perNotifier)
+		}
+		if _, err := waiterCx.RunJobs(); err != nil {
+			t.Fatalf("round %d: RunJobs: %v", round, err)
+		}
+		if len(order) != total {
+			t.Fatalf("round %d: resolved count = %d, want %d", round, len(order), total)
+		}
+		for i, got := range order {
+			if got != i {
+				t.Errorf("round %d: non-FIFO notification at position %d: got waiter %d, want %d", round, i, got, i)
+				break
+			}
+		}
+	}
+}
