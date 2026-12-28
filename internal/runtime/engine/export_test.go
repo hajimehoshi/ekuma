@@ -1368,3 +1368,23 @@ func FinalizationRegistryConsistent(r *FinalizationRegistry) error {
 	}
 	return nil
 }
+
+// OpenUpvalsHead returns a pointer to the first element of cx's open upvalue slice, or nil if empty.
+func OpenUpvalsHead(cx *ExecutionContext) **heap.Upvalue {
+	if len(cx.openUpvals) == 0 {
+		return nil
+	}
+	return &cx.openUpvals[0]
+}
+
+// AsyncGenQueueBackingCap returns the backing slice capacity of an async generator's request queue.
+func AsyncGenQueueBackingCap(v heap.Value) int {
+	if !v.IsObject() {
+		return -1
+	}
+	g, ok := heap.ObjectExtState(heap.ValueRawObject(v)).(*generator)
+	if !ok || g.async == nil {
+		return -1
+	}
+	return g.async.queue.BackingCap()
+}

@@ -5,7 +5,9 @@ package engine_test
 
 import (
 	"errors"
+	"fmt"
 	"runtime"
+	"strings"
 	"testing"
 	"weak"
 
@@ -478,5 +480,466 @@ func TestSuspendedGeneratorReleasesExtraArgs(t *testing.T) {
 	waitForAllWeakNil(t, tracked, "extra args after materialized forwardedArguments")
 	evalHelperTestScript(t, cx, "extra-fwdmat2.js", `
 		if (g3.next().value !== 3) throw new Error("unexpected materialized OpApplyFwd return");
+	`)
+}
+
+func TestForInDeletedKeysNotRetainedAcrossProto(t *testing.T) {
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "forin-retention.js", `
+		var proto = { protoKey1: 1, protoKey2: 2 };
+		function* walk() {
+			let obj = Object.create(proto);
+			obj[0] = "idx0";
+			obj[1] = "idx1";
+			let names = [];
+			for (let i = 0; i < 400; i++) {
+				let k = "forin_ephemeral_key_" + i + "_suffix";
+				obj[k] = i;
+				names.push(k);
+			}
+			for (let k in obj) {
+				if (k === "0") {
+					// Delete index 1 (so n > 0 in forInVisitReceiver) and all 400 string keys.
+					delete obj[1];
+					for (let j = 0; j < names.length; j++) {
+						delete obj[names[j]];
+					}
+					names = null;
+					obj = null;
+				}
+				if (k === "protoKey1") {
+					yield k;
+				}
+			}
+		}
+		var g = walk();
+		var first = g.next();
+		if (first.value !== "protoKey1" || first.done) throw new Error("unexpected yield: " + first.value);
+	`)
+
+	before := engine.InternedCount(cx)
+	var after int
+	for round := range 20 {
+		runtime.GC()
+		// Trigger the interned-string weak table sweep with one temporary key per round.
+		evalHelperTestScript(t, cx, "forin-sweep.js", fmt.Sprintf(`(function() { var o = {}; o["forin_sweep_%d_" + "x".repeat(64 * 1024)] = 1; })();`, round))
+		after = engine.InternedCount(cx)
+		if after <= before-300 {
+			break
+		}
+	}
+	// After deleting all 400 dynamic keys on the receiver and advancing to proto,
+	// neither it.missing[n:] nor it.visited should retain those deleted PropKeys.
+	if after > before-300 {
+		t.Errorf("InternedCount(cx) = %d after GC (was %d); deleted for-in keys are still retained", after, before)
+	}
+
+	evalHelperTestScript(t, cx, "forin-retention2.js", `
+		var end = g.next();
+		if (!end.done) throw new Error("expected for-in generator to finish");
+	`)
+}
+
+func TestMultiRegUnconditionalWritesClearedAtSuspension(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "multireg-def.js", `
+		const target = { m() { return 7; } };
+		function* gen() {
+			let keep = 1;
+			{
+				let a = track({ x: 1 });
+				let b = track({ x: 2 });
+				let c = track({ x: 3 });
+				keep += a.x + b.x + c.x;
+			}
+			yield keep;
+			// OpGetMethod writes r, r+1; OpGetIterator writes r, r+1; OpAutoAccessor writes r, r+1, r+2.
+			keep += target.m();
+			for (const v of [10]) {
+				keep += v;
+			}
+			class C { accessor p = 1; }
+			return keep + new C().p;
+		}
+		var g = gen();
+		var first = g.next();
+		if (first.value !== 7 || first.done) throw new Error("unexpected first yield: " + first.value);
+	`)
+
+	waitForAllWeakNil(t, tracked, "dead registers overwritten by multi-register ops after yield")
+
+	evalHelperTestScript(t, cx, "multireg-def2.js", `
+		var second = g.next();
+		if (second.value !== 25 || !second.done) throw new Error("unexpected return: " + second.value);
+	`)
+}
+
+func TestFinallyAndDisposeReleasePreviousValuesAcrossSuspension(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "finally-dispose.js", `
+		function* genFinally() {
+			let sum = 0;
+			for (let i = 0; i < 2; i++) {
+				try {
+					let payload = track({ n: i + 1 });
+					sum += payload.n;
+					if (i === 0) {
+						throw payload;
+					}
+				} catch (e) {
+					sum += e.n;
+				} finally {
+					if (i === 1) {
+						yield sum;
+					}
+				}
+			}
+			return sum;
+		}
+		var gf = genFinally();
+		var r1 = gf.next();
+		if (r1.value !== 4 || r1.done) throw new Error("unexpected finally yield: " + r1.value);
+	`)
+
+	waitForAllWeakNil(t, tracked, "previous iteration exception/value in try/finally across yield")
+
+	evalHelperTestScript(t, cx, "finally-dispose2.js", `
+		var r2 = gf.next();
+		if (r2.value !== 4 || !r2.done) throw new Error("unexpected finally return: " + r2.value);
+	`)
+
+	tracked = nil
+	evalHelperTestScript(t, cx, "await-using-loop.js", `
+		var resolveStep;
+		async function runLoop() {
+			let sum = 0;
+			for (let i = 0; i < 2; i++) {
+				await using res = track({
+					n: i + 1,
+					[Symbol.asyncDispose]() {
+						if (i === 0) {
+							return Promise.resolve(track({ disposed: 1 }));
+						}
+						return new Promise(r => { resolveStep = r; });
+					}
+				});
+				sum += res.n;
+			}
+			return sum;
+		}
+		var out = runLoop();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+
+	waitForAllWeakNil(t, tracked, "previous iteration await-using resource and dispose value")
+
+	evalHelperTestScript(t, cx, "await-using-loop2.js", `
+		var result = 0;
+		out.then(v => { result = v; });
+		resolveStep();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "await-using-loop3.js", `
+		if (result !== 3) throw new Error("unexpected await-using loop result: " + result);
+	`)
+}
+
+func TestOpRegExpArgDoesNotPinDeadRegisterAcrossAwait(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "regexp-arg.js", `
+		var resolveP;
+		var pending = new Promise(r => { resolveP = r; });
+		async function run() {
+			let s;
+			{
+				let dead1 = track({ s: "a" });
+				let dead2 = track({ s: "b" });
+				let dead3 = track({ s: "c" });
+				s = dead1.s + dead2.s + dead3.s;
+			}
+			return s.replace(/a/, await pending);
+		}
+		var out = run();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+
+	waitForAllWeakNil(t, tracked, "dead prior-block register across await before OpRegExpArg")
+
+	evalHelperTestScript(t, cx, "regexp-arg2.js", `
+		var result = "";
+		out.then(v => { result = v; });
+		resolveP("X");
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "regexp-arg3.js", `
+		if (result !== "Xbc") throw new Error("unexpected replace result: " + result);
+	`)
+}
+
+func TestByValueAndClosedUpvalsReleasedAtSuspension(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "upval-liveness.js", `
+		function* gen() {
+			let keep = 1;
+			// ByValue capture: dead after closure creation and use.
+			{
+				const bv = track({ n: 10 });
+				let fn = () => bv.n;
+				keep += fn();
+				fn = null;
+			}
+			// By-reference capture closed by OpCloseUpvals before yield.
+			{
+				let br = track({ n: 20 });
+				let fn = () => {
+					let n = br.n;
+					br = null;
+					return n;
+				};
+				keep += fn();
+				fn = null;
+			}
+			// By-reference capture still open across yield must remain live and functional.
+			let live = { n: 5 };
+			let reader = () => ++live.n;
+			yield [keep, reader];
+			return live.n + reader();
+		}
+		var g = gen();
+		var first = g.next();
+		if (first.value[0] !== 31 || first.done) throw new Error("unexpected yield: " + first.value[0]);
+		var reader = first.value[1];
+		first = null;
+		if (reader() !== 6) throw new Error("open upvalue corrupted during suspension");
+	`)
+
+	waitForAllWeakNil(t, tracked, "by-value and closed by-ref captured locals across yield")
+
+	evalHelperTestScript(t, cx, "upval-liveness2.js", `
+		var second = g.next();
+		if (second.value !== 13 || !second.done) throw new Error("unexpected return: " + second.value);
+	`)
+}
+
+func TestGeneratorCloseValueClearedOnCaughtIteratorCloseThrow(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	// Sync generator: IteratorClose throws and is caught.
+	evalHelperTestScript(t, cx, "closeval-sync.js", `
+		function* gen() {
+			try {
+				for (const x of {
+					[Symbol.iterator]() {
+						return {
+							next() { return { value: 1, done: false }; },
+							return() { throw new Error("close boom"); }
+						};
+					}
+				}) {
+					yield x;
+				}
+			} catch (e) {
+				yield "caught:" + e.message;
+			}
+		}
+		var g = gen();
+		if (g.next().value !== 1) throw new Error("expected 1");
+		var r = g.return(track({ secret: 1 }));
+		if (r.value !== "caught:close boom" || r.done) throw new Error("unexpected caught yield: " + r.value);
+		r = null;
+	`)
+
+	waitForAllWeakNil(t, tracked, "sync generator closeValue after caught IteratorClose throw")
+
+	evalHelperTestScript(t, cx, "closeval-sync2.js", `
+		if (!g.next().done) throw new Error("expected generator completion");
+	`)
+
+	// Async generator: AsyncIteratorClose throws and is caught.
+	tracked = nil
+	evalHelperTestScript(t, cx, "closeval-async.js", `
+		async function* agen() {
+			try {
+				for await (const x of {
+					[Symbol.asyncIterator]() {
+						return {
+							next() { return Promise.resolve({ value: 2, done: false }); },
+							return() { return Promise.reject(new Error("async close boom")); }
+						};
+					}
+				}) {
+					yield x;
+				}
+			} catch (e) {
+				yield "caught:" + e.message;
+			}
+		}
+		var ag = agen();
+		var p1 = ag.next();
+		var got1 = 0;
+		p1.then(v => { got1 = v.value; });
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "closeval-async2.js", `
+		if (got1 !== 2) throw new Error("expected 2, got " + got1);
+		var got2 = "";
+		ag.return(track({ secret: 2 })).then(v => { got2 = v.value; });
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "closeval-async3.js", `
+		if (got2 !== "caught:async close boom") throw new Error("unexpected async caught yield: " + got2);
+	`)
+
+	waitForAllWeakNil(t, tracked, "async generator closeValue after caught AsyncIteratorClose throw")
+
+	evalHelperTestScript(t, cx, "closeval-async4.js", `
+		var done = false;
+		ag.next().then(v => { done = v.done; });
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "closeval-async5.js", `
+		if (!done) throw new Error("expected async generator completion");
+	`)
+	if got := engine.AsyncGenQueueBackingCap(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("ag"))); got != 0 {
+		t.Errorf("completed async generator queue backing cap = %d, want 0", got)
+	}
+}
+
+func TestIterNextAndIterCloseReleaseNextMethodRegister(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "iter-next-release.js", `
+		function makeCustom(limit) {
+			let i = 0;
+			let heavy = track({ payload: limit });
+			let nextFn = function() {
+				if (i++ < limit) return { value: heavy.payload, done: false };
+				return { value: undefined, done: true };
+			};
+			return {
+				[Symbol.iterator]() {
+					return { next: nextFn };
+				}
+			};
+		}
+		function* gen() {
+			let sum = 0;
+			// 1. Generic OpIterNext finishing via iterDone.
+			for (const x of makeCustom(1)) {
+				sum += x;
+			}
+			// 2. Generic OpIterClose via early break.
+			for (const x of makeCustom(5)) {
+				sum += x;
+				break;
+			}
+			// 3. OpIterNextPair finishing via PairDone.
+			let arr = [track({ pair: 1 })];
+			for (const [k, v] of arr.entries()) {
+				sum += k + v.pair;
+			}
+			arr = null;
+			yield sum;
+			return sum + 1;
+		}
+		var g = gen();
+		var first = g.next();
+		if (first.value !== 7 || first.done) throw new Error("unexpected yield: " + first.value);
+	`)
+
+	waitForAllWeakNil(t, tracked, "iterator next method closures and pair array after completion/close")
+
+	evalHelperTestScript(t, cx, "iter-next-release2.js", `
+		var second = g.next();
+		if (second.value !== 8 || !second.done) throw new Error("unexpected return: " + second.value);
+	`)
+}
+
+func TestFillClosureUpvalsReusesExistingWithoutReallocatingOpenSlice(t *testing.T) {
+	cx := newTestContext(t)
+	var headBefore, headAfter **heap.Upvalue
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("snapBefore"), cx.NewFunction("snapBefore", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		headBefore = engine.OpenUpvalsHead(cx)
+		return heap.Undefined
+	}), heap.FlagsData)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("snapAfter"), cx.NewFunction("snapAfter", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		headAfter = engine.OpenUpvalsHead(cx)
+		return heap.Undefined
+	}), heap.FlagsData)
+
+	// Build a function with 20 captured mutable locals (> small-closure threshold) plus
+	// higher-index open upvalues in the same frame so fillClosureUpvals hits the existing-upvalue
+	// lookup path (d.Local == true and captures[0].index <= open[len(open)-1].Index()).
+	var sb strings.Builder
+	sb.WriteString("function run() {\n")
+	for i := range 20 {
+		fmt.Fprintf(&sb, "let v%d = %d;\n", i, i)
+	}
+	sb.WriteString("let high = 100;\n")
+	sb.WriteString("let holdHigh = () => ++high;\n")
+	// Populate openUpvals with v0..v19 and high.
+	sb.WriteString("let first = () => ")
+	for i := range 20 {
+		if i > 0 {
+			sb.WriteString(" + ")
+		}
+		fmt.Fprintf(&sb, "(++v%d)", i)
+	}
+	sb.WriteString(";\n")
+	sb.WriteString("snapBefore();\n")
+	sb.WriteString("let last;\n")
+	sb.WriteString("for (let k = 0; k < 50; k++) {\n\tlast = () => ")
+	for i := range 20 {
+		if i > 0 {
+			sb.WriteString(" + ")
+		}
+		fmt.Fprintf(&sb, "(++v%d)", i)
+	}
+	sb.WriteString(";\n}\n")
+	sb.WriteString("snapAfter();\n")
+	sb.WriteString("return first() + last() + holdHigh();\n")
+	sb.WriteString("}\n")
+	sb.WriteString("var out = run();\n")
+
+	evalHelperTestScript(t, cx, "fill-upvals-reuse.js", sb.String())
+	if headBefore == nil || headAfter == nil {
+		t.Fatalf("expected non-empty openUpvals slice (before=%v, after=%v)", headBefore, headAfter)
+	}
+	if headBefore != headAfter {
+		t.Errorf("openUpvals backing array was reallocated during existing-upvalue reuse (before=%p, after=%p)", headBefore, headAfter)
+	}
+	// first(): sum(1..20) = 210; last(): sum(2..21) = 230; holdHigh(): 101 => 541.
+	evalHelperTestScript(t, cx, "fill-upvals-reuse2.js", `
+		if (out !== 541) throw new Error("unexpected result: " + out);
 	`)
 }

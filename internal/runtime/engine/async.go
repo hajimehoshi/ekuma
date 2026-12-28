@@ -279,6 +279,7 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 	}
 	pacer.Flush(stepRealm)
 	a.draining = false
+	a.queue.Reset()
 }
 
 // awaitAsyncReturn implements AsyncGeneratorAwaitReturn and reports whether

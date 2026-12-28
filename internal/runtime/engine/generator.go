@@ -79,6 +79,9 @@ func (g *generator) complete() heap.Value {
 	if len(g.openUpvals) > 0 {
 		g.closeUpvals(0)
 	}
+	if g.async != nil && g.async != asyncFunction && g.async.isEmpty() {
+		g.async.queue.Reset()
+	}
 	v := g.closeValue
 	*g = generator{
 		state: genCompleted,

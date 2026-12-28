@@ -710,8 +710,60 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 		pacer.Flush(poller)
 		return
 	}
-	merged := poll.MakeSliceCap[*heap.Upvalue](poller, 0, len(open)+len(captures))
-	var oi, ci int
+	oi := sort.Search(len(open), func(j int) bool {
+		return open[j].Index() >= captures[0].index
+	})
+	var ci int
+	for ci < len(captures) {
+		pacer.Step(poller)
+		cIdx := captures[ci].index
+		if oi < len(open) && open[oi].Index() < cIdx {
+			oi++
+			if oi < len(open) && open[oi].Index() < cIdx {
+				oi += sort.Search(len(open)-oi, func(j int) bool {
+					return open[oi+j].Index() >= cIdx
+				})
+			}
+		}
+		if oi >= len(open) || open[oi].Index() != cIdx {
+			break
+		}
+		ou := open[oi]
+		for ci < len(captures) && captures[ci].index == cIdx {
+			pacer.Step(poller)
+			fnUpvals[captures[ci].slot] = ou
+			ci++
+		}
+		oi++
+	}
+	if ci == len(captures) {
+		pacer.Flush(poller)
+		return
+	}
+	if oi == len(open) {
+		need := len(open) + len(captures) - ci
+		if need > cap(open) {
+			next := poll.MakeSliceCap[*heap.Upvalue](poller, len(open), max(need, len(open)+len(open)/4))
+			poll.Copy(poller, next, open)
+			open = next
+		}
+		for ci < len(captures) {
+			pacer.Step(poller)
+			cIdx := captures[ci].index
+			u := heap.NewOpenUpvalue(&regs[cIdx-base], cIdx)
+			open = append(open, u)
+			for ci < len(captures) && captures[ci].index == cIdx {
+				pacer.Step(poller)
+				fnUpvals[captures[ci].slot] = u
+				ci++
+			}
+		}
+		*openPtr = open
+		pacer.Flush(poller)
+		return
+	}
+	merged := poll.MakeSliceCap[*heap.Upvalue](poller, oi, len(open)+len(captures)-ci)
+	poll.Copy(poller, merged, open[:oi])
 	for oi < len(open) && ci < len(captures) {
 		pacer.Step(poller)
 		ou := open[oi]
@@ -791,6 +843,9 @@ func (ag *agent) unwind(stop int) (heap.Value, execStatus) {
 				ag.recordDetached(n, int(h.Reg))
 			}
 			ag.closeFrameUpvals(fr, int(h.Reg))
+			if fr.gen != nil && !closing {
+				fr.gen.closeValue = heap.Undefined
+			}
 			regs := ag.frameRegs(fr)
 			regs[h.Reg] = ag.thrown
 			if h.Finally && !closing && ag.captureThrowSites {

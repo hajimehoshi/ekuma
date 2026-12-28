@@ -944,7 +944,26 @@ func (ag *agent) forInVisitReceiver(it *forIn) {
 		delete(it.visited, k)
 	}
 	ag.FinishPollAt(int64(len(it.missing) - n))
-	it.missing = slices.Clip(it.missing[:n])
+	if n == 0 {
+		it.missing = nil
+	} else {
+		poll.Clear(&ag.Poller, it.missing[n:])
+		it.missing = slices.Clip(it.missing[:n])
+	}
+	if len(it.visited) == 0 && len(it.keys) > 0 {
+		it.visited = make(map[heap.PropKey]struct{})
+	} else if len(it.keys) > 64 && len(it.visited)*4 <= len(it.keys) {
+		shrunk := poll.MakeMap[heap.PropKey, struct{}](&ag.Poller, len(it.visited))
+		var i int64
+		for k := range it.visited {
+			ag.PollAt(i)
+			i++
+			shrunk[k] = struct{}{}
+		}
+		ag.FinishPollAt(i)
+		it.visited = shrunk
+	}
+	it.keys = nil
 }
 
 // hasVisited reports whether the for-in iterator it visited the key k. It must have moved on to a

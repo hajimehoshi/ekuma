@@ -1757,6 +1757,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpRethrow:
 			v := regs[i.A]
 			if i.B >= 0 && heap.ValueRawObject(v) == closeSignal {
+				if curFr.gen != nil {
+					curFr.gen.closeValue = heap.Undefined
+				}
 				v = regs[i.B]
 			}
 			ag.restoreException(v)
@@ -2060,13 +2063,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 			{
 				// An iterator whose step throws counts as finished, so that it is not closed.
-				it := regs[i.B]
+				it, next := regs[i.B], regs[i.B+1]
 				regs[i.B] = heap.Undefined
-				v, st := ag.active.iterNext(it, regs[i.B+1])
+				regs[i.B+1] = heap.Undefined
+				v, st := ag.active.iterNext(it, next)
 				regs = ag.reload(regs, curFr.base, fp)
 				switch st {
 				case iterValue:
 					regs[i.B] = it
+					regs[i.B+1] = next
 					regs[i.A] = v
 				case iterDone:
 					if int(i.C) == pc {
@@ -2180,9 +2185,13 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if heap.ValueRawObject(next) == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicArrayIteratorPrototypeNext) {
 				// Reading an array entry can run JavaScript. A throwing step finishes the iterator.
 				regs[i.B] = heap.Undefined
+				regs[i.B+1] = heap.Undefined
 				x, y, st = ag.active.arrayIteratorPairStep(it, next)
 				regs = ag.reload(regs, curFr.base, fp)
-				regs[i.B] = it
+				if st != quiet.PairDone {
+					regs[i.B] = it
+					regs[i.B+1] = next
+				}
 			} else {
 				continue
 			}
@@ -2200,6 +2209,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				pc = int(i.C)
 			case quiet.PairDone:
 				regs[i.B] = heap.Undefined
+				regs[i.B+1] = heap.Undefined
 			}
 			// A finished iterator is left for the step after this instruction.
 		case bytecode.OpIterClose:
@@ -2208,11 +2218,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				continue
 			}
 			regs[i.A] = heap.Undefined
+			next := regs[i.A+1]
+			regs[i.A+1] = heap.Undefined
 			pending := i.B >= 0 && heap.ValueRawObject(regs[i.B]) != closeSignal
 			if it.IsNumber() {
-				o := heap.ValueRawObject(regs[i.A+1])
-				regs[i.A+1] = heap.Undefined
-				ag.active.closePlainArrayIterator(o, uint32(it.Number()), pending)
+				ag.active.closePlainArrayIterator(heap.ValueRawObject(next), uint32(it.Number()), pending)
 			} else {
 				ag.active.iteratorClose(it, pending)
 			}
