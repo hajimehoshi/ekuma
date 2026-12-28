@@ -434,3 +434,68 @@ func TestExpireWaitersPollsAndReusesTimedOutString(t *testing.T) {
 		}
 	}
 }
+
+func TestNotifyWaitersBatchAllocAndInterrupt(t *testing.T) {
+	// Exceed both stackBatchSize (64) and heapBatchSize (1024) so NotifyWaiters allocates
+	// its reusable batch slice and polls across batches.
+	const total = 1200
+
+	t.Run("InterruptKeepsLockValid", func(t *testing.T) {
+		notify := newTestContext(t)
+		filler := newTestContext(t)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
+		fillerBuf := filler.NewSharedArrayBufferObject(nil, block)
+		fillerTA := heap.ObjectExtState(filler.NewTypedArrayObject(nil, element.Int32, fillerBuf, 0, 1)).(*heap.TypedArray)
+		for range total {
+			if _, ok := filler.Wait(fillerTA, 0, 0, math.Inf(1), true); !ok {
+				t.Fatal("waitAsync did not register a waiter")
+			}
+		}
+
+		nb := heap.ObjectExtState(notify.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+		cause := errors.New("notify batch interrupt")
+		notify.Interrupt(cause)
+		var gotErr error
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					gotErr = notify.RecoverInterrupt(r)
+				}
+			}()
+			notify.NotifyWaiters(nb, 0, math.Inf(1))
+		}()
+		if !errors.Is(gotErr, cause) {
+			t.Errorf("NotifyWaiters interrupt error = %v, want %v", gotErr, cause)
+		}
+
+		// The lock must be released and remaining waiters intact.
+		rem := filler.NotifyWaiters(nb, 0, math.Inf(1))
+		if rem <= 0 || rem >= total {
+			t.Errorf("remaining waiters = %d, want in (0, %d)", rem, total)
+		}
+	})
+
+	t.Run("WatchdogPolls", func(t *testing.T) {
+		notifier, host := engine.NewExecutionContext(nil)
+		filler := newTestContext(t)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
+		fillerBuf := filler.NewSharedArrayBufferObject(nil, block)
+		fillerTA := heap.ObjectExtState(filler.NewTypedArrayObject(nil, element.Int32, fillerBuf, 0, 1)).(*heap.TypedArray)
+		for range total {
+			if _, ok := filler.Wait(fillerTA, 0, 0, math.Inf(1), true); !ok {
+				t.Fatal("waitAsync did not register a waiter")
+			}
+		}
+		nb := heap.ObjectExtState(notifier.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+		var delivered int
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			delivered = notifier.NotifyWaiters(nb, 0, math.Inf(1))
+		})
+		if delivered != total {
+			t.Errorf("delivered = %d, want %d", delivered, total)
+		}
+		if polls == 0 {
+			t.Error("polls = 0, want > 0")
+		}
+	})
+}

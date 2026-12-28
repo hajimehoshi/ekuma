@@ -168,22 +168,28 @@ func (s *Lists[T]) Sequence() uint64 { return s.sequence }
 
 // RemoveThrough is like RemoveFirst but excludes waiters added after sequence.
 func (s *Lists[T]) RemoveThrough(index int, count float64, sequence uint64) []*Waiter[T] {
+	return s.RemoveThroughInto(nil, index, count, sequence)
+}
+
+// RemoveThroughInto is like [Lists.RemoveThrough] but appends the removed waiters into dst.
+func (s *Lists[T]) RemoveThroughInto(dst []*Waiter[T], index int, count float64, sequence uint64) []*Waiter[T] {
 	s.sweepIfNeeded()
 	if s.lists.At(index) == nil {
-		return nil
+		return dst
 	}
-	return s.removeFirst(index, count, sequence)
+	return s.removeFirst(dst, index, count, sequence)
 }
 
 // removeFirst implements RemoveFirst for an index that has a list. The collected waiters do not
 // count.
-func (s *Lists[T]) removeFirst(index int, count float64, sequence uint64) []*Waiter[T] {
+func (s *Lists[T]) removeFirst(dst []*Waiter[T], index int, count float64, sequence uint64) []*Waiter[T] {
 	l := s.lists.At(index)
-	var ws []*Waiter[T]
+	baseLen := len(dst)
+	ws := dst
 	n := 0
 	removed := 0
 	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
-	for ; n < len(l.entries) && float64(len(ws)) < count; n++ {
+	for ; n < len(l.entries) && float64(len(ws)-baseLen) < count; n++ {
 		e := l.entries[n]
 		if e == (weak.Pointer[Waiter[T]]{}) {
 			continue

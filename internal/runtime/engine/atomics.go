@@ -419,16 +419,22 @@ func (cx *ExecutionContext) NotifyWaiters(b *heap.ArrayBuffer, byteIndex int, co
 func (cx *ExecutionContext) notifyWaiters(blk *heap.SharedDataBlock, byteIndex int, count float64) int {
 	var delivered int
 	var sequence uint64
-	const batchSize = poll.Interval - 1
+	const stackBatchSize = 64
+	const heapBatchSize = 1024
+	var stackBuf [stackBatchSize]*waiter
+	buf := stackBuf[:0]
 	for count > 0 {
-		batch := min(count, float64(batchSize))
-		accepted, removed := cx.deliverWaiterBatchLocked(blk, byteIndex, batch, &sequence)
+		batch := min(count, float64(cap(buf)))
+		accepted, removed := cx.deliverWaiterBatchLocked(blk, byteIndex, batch, &sequence, buf[:0])
 		delivered += accepted
 		count -= float64(accepted)
 		if removed < int(batch) || count <= 0 {
 			break
 		}
 		cx.Poll()
+		if cap(buf) < heapBatchSize {
+			buf = poll.MakeSliceCap[*waiter](cx, 0, heapBatchSize)
+		}
 	}
 	cx.receiveNotifications()
 	return delivered
@@ -436,7 +442,7 @@ func (cx *ExecutionContext) notifyWaiters(blk *heap.SharedDataBlock, byteIndex i
 
 // A batch commits notifications in list order. The first batch fixes the
 // last eligible waiter so callers can release the lock between batches.
-func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, byteIndex int, count float64, sequence *uint64) (accepted, removed int) {
+func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, byteIndex int, count float64, sequence *uint64, buf []*waiter) (accepted, removed int) {
 	blk.Lock()
 	defer blk.Unlock()
 	lists := waiterListsOf(blk)
@@ -446,8 +452,8 @@ func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, 
 	if *sequence == 0 {
 		*sequence = lists.Sequence()
 	}
-	ws := lists.RemoveThrough(byteIndex, count, *sequence)
-	//ekuma:bounded-chunk bounded by batchSize (poll.Interval - 1) under SharedDataBlock lock
+	ws := lists.RemoveThroughInto(buf, byteIndex, count, *sequence)
+	//ekuma:bounded-chunk bounded by heapBatchSize (1024) under SharedDataBlock lock
 	for _, w := range ws {
 		w.Data.claimed.Store(true)
 		if w.Data.done != nil {
@@ -457,6 +463,8 @@ func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, 
 			accepted++
 		}
 	}
+	//ekuma:bounded-bulk bounded by heapBatchSize (1024) under SharedDataBlock lock
+	clear(ws)
 	return accepted, len(ws)
 }
 

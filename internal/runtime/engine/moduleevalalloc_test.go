@@ -11,9 +11,11 @@ import (
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestModuleEvalAllocPolling(t *testing.T) {
@@ -175,5 +177,52 @@ func TestModuleEvalAllocPolling(t *testing.T) {
 				t.Errorf("Evaluate/AwaitJobs error = %v (polls=%d), want %v", evalErr, polls, cause)
 			}
 		})
+	})
+}
+
+func TestRequestKeyAllocPolling(t *testing.T) {
+	val := wtf8.String(strings.Repeat("v", 512))
+	attrCount := max(16, (poll.AllocLimit[byte]()+1)/len(val)+4)
+	attrs := make([]bytecode.ImportAttribute, attrCount)
+	for i := range attrs {
+		attrs[i] = bytecode.ImportAttribute{
+			Key:   wtf8.String(fmt.Sprintf("k%04d", i)),
+			Value: val,
+		}
+	}
+	req := engine.ModuleRequest{
+		Specifier:  wtf8.String(strings.Repeat("s", poll.AllocLimit[byte]()+1)),
+		Attributes: attrs,
+	}
+
+	t.Run("Watchdog", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		var key string
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			key = engine.RequestKeyForTest(engine.PollerOf(cx), req)
+		})
+		if key == "" {
+			t.Error("requestKey returned empty string")
+		}
+		if polls == 0 {
+			t.Error("polls = 0, want > 0")
+		}
+	})
+
+	t.Run("Interrupt", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		cause := errors.New("requestKey poll budget")
+		var gotErr error
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			defer func() {
+				if r := recover(); r != nil {
+					gotErr = cx.RecoverInterrupt(r)
+				}
+			}()
+			_ = engine.RequestKeyForTest(engine.PollerOf(cx), req)
+		})
+		if !errors.Is(gotErr, cause) {
+			t.Errorf("requestKey interrupt error = %v (polls=%d), want %v", gotErr, polls, cause)
+		}
 	})
 }

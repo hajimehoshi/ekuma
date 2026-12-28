@@ -46,17 +46,13 @@ type ModuleRequest struct {
 
 // requestKey returns the key of r in [[LoadedModules]]: requests are equal when their keys are.
 func requestKey(p poll.Poller, r ModuleRequest) string {
-	var b strings.Builder
+	var b poll.StringBuilder
 	var pacer poll.Pacer
 	var lenBuf [24]byte
 	add := func(s wtf8.String) {
-		b.Write(strconv.AppendInt(lenBuf[:0], int64(len(s)), 10))
-		b.WriteByte(':')
-		for start, end := range poll.Ranges(p, len(s), poll.Interval) {
-			pacer.Steps(p, end-start)
-			//ekuma:bounded-chunk chunks WriteString via poll.Ranges (<= poll.Interval) with pacer polling
-			b.WriteString(string(s[start:end]))
-		}
+		b.Write(p, strconv.AppendInt(lenBuf[:0], int64(len(s)), 10))
+		b.AppendByte(p, ':')
+		b.WriteString(p, string(s))
 	}
 	add(r.Specifier)
 	for _, a := range r.Attributes {
