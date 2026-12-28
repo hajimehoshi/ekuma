@@ -388,6 +388,10 @@ func RealmLookup(r *RealmPart, o *Object, key *Object) NamedLookup {
 // third distinct shape.
 func RealmReadNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCache) (val Value, getter *Object, displaced bool) {
 	if c != nil && !r.canCacheReadSlot(start, holder, p) {
+		r.prunePropCache(c)
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		c = nil
 	}
 	if ValidateExec && c != nil && holder != start && !ObjectIsProto(holder) {
@@ -405,6 +409,12 @@ func RealmReadNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCach
 		}
 		g := ObjectAccessorAt(holder, p.slot).getter
 		if g == nil {
+			if c != nil && holder != start {
+				r.prunePropCache(c)
+				if ValidateExec {
+					r.CheckPropCache(c)
+				}
+			}
 			return Undefined, nil, displaced
 		}
 		if c != nil && holder != start {
@@ -425,7 +435,15 @@ func RealmReadNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCach
 // RealmRefillNamedSlot reads p from holder and caches the result in c's primary entry.
 // When rotate is true, the displaced entry is rotated through the second and polymorphic entries.
 func RealmRefillNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCache, rotate bool) (val Value, getter *Object) {
-	if c == nil || !r.canCacheReadSlot(start, holder, p) {
+	if c == nil {
+		val, getter, _ = RealmReadNamedSlot(r, start, holder, p, nil)
+		return val, getter
+	}
+	if !r.canCacheReadSlot(start, holder, p) {
+		r.prunePropCache(c)
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		val, getter, _ = RealmReadNamedSlot(r, start, holder, p, nil)
 		return val, getter
 	}
@@ -446,6 +464,12 @@ func RealmRefillNamedSlot(r *RealmPart, start, holder *Object, p Prop, c *PropCa
 		}
 		g := ObjectAccessorAt(holder, p.slot).getter
 		if g == nil {
+			if holder != start {
+				r.prunePropCache(c)
+				if ValidateExec {
+					r.CheckPropCache(c)
+				}
+			}
 			return Undefined, nil
 		}
 		if holder != start {
@@ -1429,18 +1453,33 @@ func (sc *simpleCtor) cache(r *RealmPart, root, out *Shape, proto *Object, epoch
 	sc.cachedEpoch = epoch
 }
 
-func (fc *forwardCtor) clearStale(epoch uint64) {
-	if fc.applyEpoch == epoch {
-		return
+func clearForwardTargetSimpleCtor(target *Object) {
+	if target != nil && target.fn != nil && target.fn.code != nil && target.fn.code.simpleCtor != nil {
+		target.fn.code.simpleCtor.clearCache()
 	}
+}
+
+func (fc *forwardCtor) clearAll() {
 	fc.applyRef = nil
 	fc.applyEpoch = 0
-	clear(fc.entries[:fc.entryCount])
+	//ekuma:bounded-loop clears fixed-size forwardCtor.entries array
+	for i := range fc.entryCount {
+		clearForwardTargetSimpleCtor(fc.entries[i].target)
+		fc.entries[i] = forwardCtorEntry{}
+	}
 	fc.entryCount = 0
 	fc.nextSlot = 0
 }
 
+func (fc *forwardCtor) clearStale(epoch uint64) {
+	if fc.applyEpoch == epoch {
+		return
+	}
+	fc.clearAll()
+}
+
 func (fc *forwardCtor) removeSlot(slot int) {
+	clearForwardTargetSimpleCtor(fc.entries[slot].target)
 	last := fc.entryCount - 1
 	if slot != last {
 		fc.entries[slot] = fc.entries[last]
@@ -1516,6 +1555,9 @@ func (fc *forwardCtor) cache(r *RealmPart, slot int, root, finalShape *Shape, pr
 			slot = fc.nextSlot
 			fc.nextSlot = (fc.nextSlot + 1) % len(fc.entries)
 		}
+	}
+	if prev := fc.entries[slot].target; prev != nil && prev != m {
+		clearForwardTargetSimpleCtor(prev)
 	}
 	fc.entries[slot] = forwardCtorEntry{
 		root:   root,

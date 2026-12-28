@@ -22,6 +22,7 @@ import (
 //
 //go:noinline
 func (ag *agent) execFast(stop int, fp *heap.FuncProto, pc int, regs []heap.Value) (*heap.FuncProto, int, []heap.Value) {
+	crossRealmEpoch := heap.SpaceCrossRealmProtoEpoch(&ag.space)
 	backedgeBudget := 1
 	var backedgeTarget int
 outer:
@@ -1999,7 +2000,7 @@ outer:
 				}
 			case bytecode.OpDefineFieldK:
 				o := heap.ValueRawObject(regs[i.A])
-				if e := fp.Caches()[i.B].First(); heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && heap.ObjectKind(o) != heap.KindArray && heap.ObjectIsPlainFieldTarget(o) {
+				if e := fp.Caches()[i.B].First(); heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && heap.ObjectKind(o) != heap.KindArray && heap.ObjectIsPlainFieldTarget(o) {
 					if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectFastSlotRoom(o) {
 						if validateExec {
 							ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
@@ -2117,7 +2118,7 @@ outer:
 				}
 				if !fp.HeapRegs() && f != nil {
 					if fn := heap.ObjectFn(f); fn != nil {
-						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() {
+						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() && c.CrossRealmEpoch() == crossRealmEpoch {
 							n := ag.frames.depth
 							if uint(n) < maxFrames {
 								if leaf := c.Leaf(); leaf != nil {
@@ -2255,7 +2256,7 @@ outer:
 																	if mfn := heap.ObjectFn(m); mfn != nil {
 																		if mc := mfn.Code(); mc == nil {
 																			c.DropLeaf()
-																		} else if mc.InlineFrames() && mc.Realm() == fp.Realm() {
+																		} else if mc.InlineFrames() && mc.Realm() == fp.Realm() && mc.CrossRealmEpoch() == crossRealmEpoch {
 																			if ml := mc.Leaf(); ml != nil && ml.Kind() >= heap.LeafThisProp && ml.Kind() != heap.LeafThisPropCall {
 																				if validateExec {
 																					ag.active.checkLeafThisPropCall(c, f, tv, to, e, po, e2)
@@ -3332,7 +3333,7 @@ outer:
 				}
 				if !fp.HeapRegs() && f != nil {
 					if fn := heap.ObjectFn(f); fn != nil {
-						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() {
+						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() && c.CrossRealmEpoch() == crossRealmEpoch {
 							n := ag.frames.depth
 							if uint(n) < maxFrames {
 								if leaf := c.Leaf(); leaf != nil {

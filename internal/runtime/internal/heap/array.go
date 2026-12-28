@@ -524,6 +524,7 @@ func (o *Object) ElementList() ([]Value, bool) {
 type arrayCtorCache struct {
 	protoShape  *Shape
 	ctorShape   *Shape
+	epoch       uint64
 	ctorSlot    int32
 	speciesSlot int32
 }
@@ -536,11 +537,12 @@ func RealmArrayCtorPlain(r *RealmPart, o *Object) bool {
 	}
 	proto := RealmIntrinsic(r, IntrinsicArrayPrototype)
 	ctor := RealmIntrinsic(r, IntrinsicArray)
-	if c := &r.arrayCtor; c.protoShape == proto.shape && c.ctorShape == ctor.shape {
+	if c := &r.arrayCtor; c.epoch == r.protoEpoch && c.protoShape == proto.shape && c.ctorShape == ctor.shape {
 		// Values can change without changing either shape.
 		return proto.slotAt(int(c.ctorSlot)).o == ctor &&
 			ValueAccessor(*ctor.slotAt(int(c.speciesSlot))).getter == RealmIntrinsic(r, IntrinsicArraySpeciesGetter)
 	}
+	r.arrayCtor = arrayCtorCache{}
 	c := RealmLookupDataSlot(r, proto, r.Key(KeyConstructor))
 	if c.holder == nil || c.Value().o != ctor {
 		return false
@@ -549,10 +551,11 @@ func RealmArrayCtorPlain(r *RealmPart, o *Object) bool {
 	if !found || p.flags&FlagAccessor == 0 || ValueAccessor(*ctor.slotAt(int(p.slot))).getter != RealmIntrinsic(r, IntrinsicArraySpeciesGetter) {
 		return false
 	}
-	if c.holder == proto {
+	if c.holder == proto && r.canCacheShape(proto.shape) && r.canCacheShape(ctor.shape) {
 		r.arrayCtor = arrayCtorCache{
 			protoShape:  proto.shape,
 			ctorShape:   ctor.shape,
+			epoch:       r.protoEpoch,
 			ctorSlot:    c.slot,
 			speciesSlot: p.slot,
 		}

@@ -255,6 +255,7 @@ func (cx *ExecutionContext) getNamedAtSite(v heap.Value, key *heap.Object, c *he
 //ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.PropCache) (val heap.Value, getter *heap.Object) {
 	if o := heap.ValueRawObject(v); o != nil && heap.ObjectClass(o) == heap.ClassProxy {
+		heap.RealmPrunePropCache(cx.realmPart, c)
 		return cx.proxyGet(o, heap.NamedKey(key), v), nil
 	}
 	start := cx.protoStart(v, heap.NamedKey(key))
@@ -276,8 +277,10 @@ func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.Pro
 	r := heap.RealmLookup(cx.realmPart, start, key)
 	switch r.Kind() {
 	case heap.LookupDelegate:
+		heap.RealmPrunePropCache(cx.realmPart, c)
 		return cx.getProp(r.Holder(), heap.NamedKey(key), v), nil
 	case heap.LookupLength:
+		heap.RealmPrunePropCache(cx.realmPart, c)
 		return r.Length(cx, v), nil
 	case heap.LookupAbsent, heap.LookupNumericMiss:
 		// Both misses are stable for this shape and prototype epoch.
@@ -348,28 +351,25 @@ func (cx *ExecutionContext) GetVCached(v heap.Value, k heap.PropKey, c *Property
 		if heap.ObjectShape(o) != e.Shape() {
 			e = c.c.Second()
 		}
-		if heap.ObjectShape(o) == e.Shape() {
+		if heap.ObjectShape(o) == e.Shape() && e.Epoch() == heap.SpaceProtoEpoch(cx.space) {
 			if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
 				if validateExec {
 					cx.checkEntryRead(nil, 0, v, o, k.Key(), e)
 				}
 				return e.OwnValue(o)
 			}
-			if e.Epoch() == heap.SpaceProtoEpoch(cx.space) {
-				switch e.Kind() {
-				case heap.CacheProto:
-					if validateExec {
-						cx.checkEntryRead(nil, 0, v, o, k.Key(), e)
-					}
-					return *e.Ref()
-				case heap.CacheGetter:
-					if validateExec {
-						cx.checkGetterHit(nil, 0, v, k.Key(), e.Getter())
-					}
-					return cx.Call(e.Getter(), v)
+			switch e.Kind() {
+			case heap.CacheProto:
+				if validateExec {
+					cx.checkEntryRead(nil, 0, v, o, k.Key(), e)
 				}
-			}
-			if e.Kind() == heap.CacheOwnGetter {
+				return *e.Ref()
+			case heap.CacheGetter:
+				if validateExec {
+					cx.checkGetterHit(nil, 0, v, k.Key(), e.Getter())
+				}
+				return cx.Call(e.Getter(), v)
+			case heap.CacheOwnGetter:
 				if validateExec {
 					cx.checkOwnGetterHit(nil, 0, v, k.Key(), o, e.Slot())
 				}
@@ -832,6 +832,7 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 	o := heap.ValueRawObject(v)
 	start := o
 	if !v.IsObject() {
+		heap.RealmPrunePropCache(cx.realmPart, c)
 		if v.IsNullish() {
 			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.DisplayUTF8(cx.KeyString(heap.NamedKey(key))) + "')")
 		}
@@ -850,8 +851,10 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 	r := heap.RealmLookup(cx.realmPart, start, key)
 	switch r.Kind() {
 	case heap.LookupDelegate, heap.LookupNumericMiss:
+		heap.RealmPrunePropCache(cx.realmPart, c)
 		return nil, cx.setProp(r.Holder(), heap.NamedKey(key), val, v)
 	case heap.LookupLength:
+		heap.RealmPrunePropCache(cx.realmPart, c)
 		if heap.ObjectKind(r.Holder()) == heap.KindString {
 			return nil, false
 		}
@@ -871,6 +874,7 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 			return setter, setter != nil
 		}
 		if p.Flags()&heap.FlagWritable == 0 {
+			heap.RealmPrunePropCache(cx.realmPart, c)
 			return nil, false
 		}
 		if r.Holder() == o {
@@ -880,12 +884,15 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 		}
 	}
 	if !v.IsObject() || !heap.ObjectIsExtensible(o) {
+		heap.RealmPrunePropCache(cx.realmPart, c)
 		return nil, false
 	}
 	old := heap.ObjectShape(o)
 	heap.SpaceAdd(cx.space, o, key, val, heap.FlagsData)
 	if !heap.ObjectIsProto(o) {
 		heap.RealmCacheAdd(cx.realmPart, c, old, heap.ObjectShape(o))
+	} else {
+		heap.RealmPrunePropCache(cx.realmPart, c)
 	}
 	return nil, true
 }

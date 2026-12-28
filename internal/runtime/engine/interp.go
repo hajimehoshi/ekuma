@@ -58,6 +58,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	enterQuiet := false
 
 	for {
+		if fp.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
+			fp.PruneInlineCaches()
+		}
 		if enterQuiet {
 			enterQuiet = false
 			if ag.execTier != execTierSlow {
@@ -301,7 +304,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				// getNamed starts at Number.prototype for a number. Its own slot
 				// stays valid for its shape, and the method receives v as this.
 				o = heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicNumberPrototype)
-				if e := c.First(); (e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum) && e.Shape() == heap.ObjectShape(o) {
+				if e := c.First(); (e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum) && e.Shape() == heap.ObjectShape(o) && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc-1, v, o, fp.Keys()[i.C], e)
 					}
@@ -310,8 +313,8 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 			}
 			if o != nil {
-				if e := c.Entry(heap.ObjectShape(o)); e != nil {
-					if e.Kind() == heap.CacheGetter && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+				if e := c.Entry(heap.ObjectShape(o)); e != nil && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+					if e.Kind() == heap.CacheGetter {
 						if validateExec {
 							ag.active.checkGetterHit(fp, pc-1, v, fp.Keys()[i.C], e.Getter())
 						}
@@ -1528,7 +1531,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				fnCode := heap.ObjectFn(f).Code()
 				e := c.First()
 				var proto heap.Value
-				if heap.ObjectShape(f) == e.Shape() && e.Kind() == heap.CacheOwn {
+				if heap.ObjectShape(f) == e.Shape() && e.Kind() == heap.CacheOwn && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc-2, heap.RawObjectValue(f), f, ag.Key(heap.KeyPrototype), e)
 					}
@@ -1542,7 +1545,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					proto = heap.RawObjectValue(heap.RealmIntrinsic(fnCode.Realm(), heap.IntrinsicObjectPrototype))
 				}
 				var shape *heap.Shape
-				if e.Kind() == heap.CacheOwn && heap.ValueRawObject(proto) == e.InstanceProto() && e.InstanceShape() != nil && e.InstanceShape().Realm() == fnCode.Realm() {
+				if e.Kind() == heap.CacheOwn && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && heap.ValueRawObject(proto) == e.InstanceProto() && e.InstanceShape() != nil && e.InstanceShape().Realm() == fnCode.Realm() {
 					if validateExec {
 						ag.active.checkInstanceShape(fp, pc-2, heap.ValueRawObject(proto), fnCode.Realm(), e.InstanceShape())
 					}
@@ -1893,7 +1896,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpDefineFieldK:
 			o := heap.ValueRawObject(regs[i.A])
 			c := &fp.Caches()[i.B]
-			if e := c.First(); heap.ObjectIsPlainFieldTarget(o) && heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd {
+			if e := c.First(); heap.ObjectIsPlainFieldTarget(o) && heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
 				if validateExec {
 					ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
 				}
@@ -2415,7 +2418,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							e = p.Entry(s)
 						}
 					}
-					if e != nil {
+					if e != nil && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
 						if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
 							if validateExec {
 								ag.active.checkReturnedProperty(c, callThis, e)
@@ -2427,7 +2430,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							}
 							regs[ret] = v
 							continue
-						} else if e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+						} else if e.Kind() == heap.CacheProto {
 							if validateExec {
 								ag.active.checkReturnedProperty(c, callThis, e)
 							}

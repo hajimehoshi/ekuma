@@ -36,6 +36,10 @@ type Space struct {
 	// prototype object change, or the slots of a prototype object move.
 	protoEpoch uint64
 
+	// crossRealmProtoEpoch advances whenever a prototype object is linked to a prototype
+	// from a foreign realm, invalidating cached own-property shapes that may now retain it.
+	crossRealmProtoEpoch uint64
+
 	// protoElemsDirty is set if a prototype may have had a stored index or changed its own
 	// prototype.
 	protoElemsDirty bool
@@ -113,6 +117,7 @@ func SpaceInitPrimitiveShapes(sp *Space) {
 
 func SpaceMissHolder(sp *Space) *Object                 { return sp.missHolder }
 func SpaceProtoEpoch(sp *Space) uint64                  { return sp.protoEpoch }
+func SpaceCrossRealmProtoEpoch(sp *Space) uint64        { return sp.crossRealmProtoEpoch }
 func SpaceProtoElemsDirty(sp *Space) bool               { return sp.protoElemsDirty }
 func SpaceIndexStrings(sp *Space) []Value               { return sp.indexStrings }
 func SpaceSetIndexStrings(sp *Space, s []Value)         { sp.indexStrings = s }

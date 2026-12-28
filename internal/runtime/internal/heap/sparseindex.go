@@ -276,7 +276,7 @@ func (t *sparseIndexTree[K]) delete(x K) {
 	}
 }
 
-func (t *sparseIndexTree[K]) collect(p *Poller) []K {
+func (t *sparseIndexTree[K]) collect(p poll.Poller) []K {
 	if t.length == 0 {
 		return nil
 	}
@@ -393,13 +393,34 @@ func (c *sparseIndexCache) ensure(o *Object) *sparseIndexEntry {
 		PollerFinishPollAt(&s.space.Poller, int64(len(s.order)))
 	} else {
 		var steps int64
-		for t := s; t.parent != nil; t = t.parent {
+		t := s
+		for ; t.parent != nil; t = t.parent {
 			PollerPollAtIndex(&s.space.Poller, steps)
 			steps++
 			if t.key.kind != KindString {
 				continue
 			}
 			if idx, ok := StringIndex(ObjectRawString(t.key)); ok {
+				insertSparseIndex(&tree, &s.space.Poller, idx)
+			}
+		}
+		for _, e := range t.small {
+			PollerPollAtIndex(&s.space.Poller, steps)
+			steps++
+			if e.key.kind != KindString {
+				continue
+			}
+			if idx, ok := StringIndex(ObjectRawString(e.key)); ok {
+				insertSparseIndex(&tree, &s.space.Poller, idx)
+			}
+		}
+		for k := range t.table {
+			PollerPollAtIndex(&s.space.Poller, steps)
+			steps++
+			if k.kind != KindString {
+				continue
+			}
+			if idx, ok := StringIndex(ObjectRawString(k)); ok {
 				insertSparseIndex(&tree, &s.space.Poller, idx)
 			}
 		}

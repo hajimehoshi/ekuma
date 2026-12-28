@@ -526,6 +526,9 @@ func (r *RealmPart) cacheOwnGetter(c *PropCache, s *Shape, slot int32, mode cach
 func (r *RealmPart) cacheGetter(c *PropCache, s *Shape, holder, getter *Object, mode cacheWriteMode) bool {
 	if !r.canCacheObject(holder) {
 		r.prunePropCache(c)
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return false
 	}
 	return r.writeFirst(c, CacheEntry{
@@ -539,6 +542,9 @@ func (r *RealmPart) cacheGetter(c *PropCache, s *Shape, holder, getter *Object, 
 func (r *RealmPart) cacheProto(c *PropCache, s *Shape, holder *Object, ref *Value, mode cacheWriteMode) bool {
 	if !r.canCacheObject(holder) {
 		r.prunePropCache(c)
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return false
 	}
 	return r.writeFirst(c, CacheEntry{
@@ -570,11 +576,14 @@ func RealmCacheOwn(r *RealmPart, c *PropCache, s *Shape, slot int32) {
 
 // RealmCacheSetter records an inherited setter for start's shape in c.
 func RealmCacheSetter(r *RealmPart, c *PropCache, start, holder, setter *Object) {
-	if c == nil || setter == nil || holder == start || start.shape.private {
+	if c == nil {
 		return
 	}
-	if !r.canCacheObject(holder) {
+	if setter == nil || holder == start || start.shape.private || !r.canCacheObject(holder) {
 		r.prunePropCache(c)
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return
 	}
 	if ValidateExec && !ObjectIsProto(holder) {
@@ -590,7 +599,14 @@ func RealmCacheSetter(r *RealmPart, c *PropCache, start, holder, setter *Object)
 
 // RealmCacheAdd records a property addition from old to next in c.
 func RealmCacheAdd(r *RealmPart, c *PropCache, old, next *Shape) {
-	if c == nil || old.private || next.private {
+	if c == nil {
+		return
+	}
+	if old.private || next.private {
+		r.prunePropCache(c)
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return
 	}
 	r.writeFirst(c, CacheEntry{
@@ -645,6 +661,17 @@ func RealmClearPropCache(r *RealmPart, c *PropCache) {
 	r.clearPropCache(c)
 }
 
+// RealmPrunePropCache evicts stale or foreign-realm entries from c.
+func RealmPrunePropCache(r *RealmPart, c *PropCache) {
+	if c == nil {
+		return
+	}
+	r.prunePropCache(c)
+	if ValidateExec {
+		r.CheckPropCache(c)
+	}
+}
+
 // RealmClearGlobalCache clears c.
 func RealmClearGlobalCache(r *RealmPart, c *GlobalCache) {
 	r.clearGlobalCache(c)
@@ -681,6 +708,9 @@ func RealmCacheRememberRead(r *RealmPart, c *PropCache, start, holder *Object, p
 	}
 	if !r.canCacheReadSlot(start, holder, p) {
 		r.prunePropCache(c)
+		if ValidateExec {
+			r.CheckPropCache(c)
+		}
 		return
 	}
 	if ValidateExec && holder != start && !ObjectIsProto(holder) {
@@ -697,7 +727,11 @@ func RealmCacheGlobal(r *RealmPart, c *GlobalCache, global *Object, s *Shape) {
 // RealmCacheGlobalSlot records that a binding of r's global object is p of holder,
 // which is global or the global lexical bindings.
 func RealmCacheGlobalSlot(r *RealmPart, c *GlobalCache, global, holder *Object, p Prop) {
-	if c == nil || !r.canCacheObject(holder) {
+	if c == nil {
+		return
+	}
+	if !r.canCacheObject(holder) {
+		r.clearGlobalCache(c)
 		return
 	}
 	r.writeGlobal(c, global, global.shape, holder.slotAt(int(p.slot)))

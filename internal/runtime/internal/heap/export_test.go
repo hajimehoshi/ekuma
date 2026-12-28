@@ -629,3 +629,8 @@ func ArrayStorageConsistentForTest(o *Object) error {
 	}
 	return nil
 }
+
+// ObjectShareShapeForTest converts o's private shape into a flatBased shared root shape.
+func ObjectShareShapeForTest(o *Object) {
+	o.shareShape()
+}

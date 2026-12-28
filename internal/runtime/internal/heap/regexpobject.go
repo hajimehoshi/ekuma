@@ -182,6 +182,8 @@ func RealmUnmodifiedRegExpMatcher(r *RealmPart, o *Object) *regexp.Regexp {
 	rec := &r.regExpOriginals
 	if !rec.checked || rec.epoch != r.protoEpoch {
 		rec.found = true
+		//ekuma:bounded-bulk clears fixed-size RegExp intrinsic data table
+		clear(rec.data)
 		rec.data = rec.data[:0]
 		//ekuma:bounded-loop checks fixed set of RegExp intrinsic properties recorded at realm setup
 		for i := range rec.props {

@@ -834,4 +834,58 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 		}
 		a.CheckPropCache(&c)
 	})
+
+	// 3. Rejection paths in RealmCacheSetter, RealmCacheAdd, and RealmCacheGlobalSlot must
+	// prune/clear stale mutated-to-foreign entries rather than returning early and pinning them.
+	t.Run("rejectionPathsPruneStaleEntries", func(t *testing.T) {
+		p := a.NewObjectFromProperties(nil, nil)
+		o := heap.NewObject(heap.RealmShapeFor(a, p))
+		heap.SpaceAdd(sp, o, keyX, heap.Number(1), heap.FlagsData)
+
+		var c heap.PropCache
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(o), 0)
+		heap.SpaceSetProto(sp, p, foreignObj)
+
+		// RealmCacheSetter with nil setter must still prune c.
+		local := a.NewObjectFromProperties(nil, nil)
+		heap.RealmCacheSetter(a, &c, local, local, nil)
+		if c.First().Shape() != nil {
+			t.Errorf("RealmCacheSetter rejection left foreign c.first: %+v", *c.First())
+		}
+		a.CheckPropCache(&c)
+
+		// RealmCacheAdd with a private shape must still prune c.
+		p2 := a.NewObjectFromProperties(nil, nil)
+		o2 := heap.NewObject(heap.RealmShapeFor(a, p2))
+		heap.SpaceAdd(sp, o2, keyX, heap.Number(2), heap.FlagsData)
+		heap.RealmCacheOwn(a, &c, heap.ObjectShape(o2), 0)
+		heap.SpaceSetProto(sp, p2, foreignObj)
+
+		priv := a.NewObjectFromProperties(nil, nil)
+		heap.ObjectMakePrivate(priv)
+		heap.RealmCacheAdd(a, &c, heap.ObjectShape(priv), heap.ObjectShape(priv))
+		if c.First().Shape() != nil {
+			t.Errorf("RealmCacheAdd rejection left foreign c.first: %+v", *c.First())
+		}
+		a.CheckPropCache(&c)
+
+		// RealmCacheGlobalSlot with a foreign holder must clear gc.
+		var gc heap.GlobalCache
+		gp := a.NewObjectFromProperties(nil, nil)
+		gObj := heap.NewObject(heap.RealmShapeFor(a, gp))
+		heap.SpaceAdd(sp, gObj, keyX, heap.Number(3), heap.FlagsData)
+		px, _ := heap.ObjectShape(gObj).Lookup(keyX)
+		heap.RealmCacheGlobalSlot(a, &gc, gObj, gObj, px)
+		if gc.Shape() == nil {
+			t.Fatal("failed to seed GlobalCache")
+		}
+		heap.SpaceSetProto(sp, gp, foreignObj)
+		heap.SpaceAdd(sp, foreignObj, keyX, heap.Number(4), heap.FlagsData)
+		fx, _ := heap.ObjectShape(foreignObj).Lookup(keyX)
+		heap.RealmCacheGlobalSlot(a, &gc, gObj, foreignObj, fx)
+		if gc.Shape() != nil || gc.Holder() != nil {
+			t.Errorf("RealmCacheGlobalSlot rejection left foreign GlobalCache: shape=%p holder=%p", gc.Shape(), gc.Holder())
+		}
+		a.CheckGlobalCache(&gc)
+	})
 }

@@ -118,7 +118,7 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 		if ObjectIsLazyPrototype(arrayProto) {
 			sp.markPrototype(arrayProto)
 			c.iterRef = &uninitializedArrayIterNext
-		} else if iter := RealmLookupDataSlot(r, arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.holder != nil && r.intrinsics[IntrinsicArrayPrototypeValues] != nil {
+		} else if iter := RealmLookupDataSlot(r, arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.holder != nil && r.intrinsics[IntrinsicArrayPrototypeValues] != nil && r.canCacheObject(iter.holder) {
 			c.iterRef = iter.holder.slotAt(int(iter.slot))
 		}
 		if arrayIterProto == nil {
@@ -127,7 +127,7 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 			}
 			c.noReturn = SpaceNoArrayIteratorReturn(sp, r.intrinsics[IntrinsicObjectPrototype])
 		} else {
-			if next := RealmLookupDataSlot(r, arrayIterProto, sp.Key(KeyNext)); next.holder != nil && c.iterRef != nil {
+			if next := RealmLookupDataSlot(r, arrayIterProto, sp.Key(KeyNext)); next.holder != nil && c.iterRef != nil && r.canCacheObject(next.holder) {
 				c.nextRef = next.holder.slotAt(int(next.slot))
 			} else {
 				c.iterRef = nil

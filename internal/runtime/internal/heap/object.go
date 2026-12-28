@@ -1432,6 +1432,9 @@ func SpaceSetProto(sp *Space, o *Object, proto *Object) {
 		sp.rebuildShape(o, proto, o.shape.family)
 		sp.touchProto(o)
 		o.touchProtoElems()
+		if o.flags&objIsProto != 0 && proto != nil && (o.shape.realm == nil || !o.shape.realm.canCacheObject(proto)) {
+			sp.crossRealmProtoEpoch++
+		}
 	}
 }
 

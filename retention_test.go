@@ -2589,4 +2589,301 @@ func TestCrossRealmInlineCacheMutatedProtoNoRetention(t *testing.T) {
 		waitWeakCollected(t, wp, "OpNew mutated constructor prototype retained r2")
 		runtime.KeepAlive(&vm)
 	})
+
+	t.Run("CacheOwnHitAfterProtoEpochEvictsForeignSecond", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function readX(o) { return o.x; }
+			function writeX(o, v) { o.x = v; }
+			var p = {};
+			var o = Object.create(p);
+			o.x = 1;
+			var local = { y: 1, x: 2 };
+			readX(o);
+			readX(local);
+			writeX(o, 10);
+			writeX(local, 20);
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({ tag: 1 })`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				Object.setPrototypeOf(p, r2Obj);
+				r2Obj = null;
+				p = null;
+				o = null;
+				// Hitting local's CacheOwn entry after protoEpoch bump must prune the foreign second entry.
+				if (readX(local) !== 20) throw new Error("readX mismatch");
+				writeX(local, 30);
+				if (readX(local) !== 30) throw new Error("writeX mismatch");
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "CacheOwn hit after protoEpoch retained foreign second entry")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("GetAndSetNamedEarlyReturnPrunesForeignCache", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function readX(o) { return o.x; }
+			function writeX(o, v) { o.x = v; }
+			var p = {};
+			var o = Object.create(p);
+			o.x = 1;
+			readX(o);
+			writeX(o, 2);
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				Object.setPrototypeOf(p, r2Obj);
+				r2Obj = null;
+				p = null;
+				o = null;
+				// Proxy early return in getNamed and frozen-object early return in setNamed must prune.
+				readX(new Proxy({ x: 9 }, {}));
+				writeX(Object.freeze({}), 3);
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "getNamed/setNamed early return retained foreign realm")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("ForwardCtorClearReleasesInitSimpleCtor", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function F() { this.init.apply(this, arguments); }
+			function initFn(a) { this.a = a; }
+			var p = {};
+			var oldProto = Object.create(p);
+			oldProto.init = initFn;
+			F.prototype = oldProto;
+			new F(1);
+			new F(2);
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				Object.setPrototypeOf(p, r2Obj);
+				r2Obj = null;
+				p = null;
+				oldProto = null;
+				// Replace F.prototype with a non-matching prototype so forwardCtor.clearStale runs
+				// while initFn stays alive.
+				F.prototype = {};
+				try { new F(3); } catch (e) {}
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "forwardCtor clearing retained foreign realm via initFn.simpleCtor")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("OpDefineFieldKAndDefinePublicFieldEpochCheck", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			const k = "f";
+			class Base { constructor(x) { return x; } }
+			class SubStatic extends Base { f = 1; }
+			class SubComputed extends Base { [k] = 1; }
+			var p = {};
+			new SubStatic(Object.create(p));
+			new SubStatic(Object.create(p));
+			new SubComputed(Object.create(p));
+			new SubComputed(Object.create(p));
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				Object.setPrototypeOf(p, r2Obj);
+				r2Obj = null;
+				// Re-run with the same shape after protoEpoch advanced: must miss and evict.
+				new SubStatic(Object.create(p));
+				new SubComputed(Object.create(p));
+				p = null;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "OpDefineFieldK/definePublicField retained foreign realm after epoch bump")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("OpNewNonSimpleCtorEpochCheck", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			function make(C) { return new C(); }
+			function NonSimple() {
+				if (Math.random() < 0) return {};
+				this.a = 1;
+			}
+			var p = {};
+			NonSimple.prototype = Object.create(p);
+			make(NonSimple);
+			make(NonSimple);
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				Object.setPrototypeOf(p, r2Obj);
+				r2Obj = null;
+				// Re-run with NonSimple after protoEpoch advanced: must miss and prune foreign InstanceProto/InstanceShape.
+				make(NonSimple);
+				NonSimple = null;
+				p = null;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "non-simpleCtor OpNew retained foreign realm after epoch bump")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("ArrayCtorCacheAndArrayIterCacheNoForeignRetention", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(ctx, &vm, "setup.js", `
+			[1, 2].slice(0);
+			for (const x of [1, 2]) {}
+		`); err != nil {
+			t.Fatal(err)
+		}
+
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				const origIter = Array.prototype[Symbol.iterator];
+				r2Obj[Symbol.iterator] = origIter;
+				delete Array.prototype[Symbol.iterator];
+				Object.setPrototypeOf(Array.prototype, r2Obj);
+				// Exercise both RealmArrayCtorPlain and SpaceArrayIterationUnmodified with foreign proto/holder.
+				[1, 2].slice(0);
+				for (const x of [1, 2]) {}
+				// Restore Array.prototype without re-running slice/for-of; caches must not retain r2Obj.
+				Object.setPrototypeOf(Array.prototype, Object.prototype);
+				Array.prototype[Symbol.iterator] = origIter;
+				r2Obj = null;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "arrayCtorCache/arrayIterCache retained foreign realm")
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("RegExpOriginalsDataClearNoRetention", func(t *testing.T) {
+		var vm ekuma.VM
+		var wp weak.Pointer[ekuma.Realm]
+		func() {
+			r2 := vm.NewRealm()
+			wp = weak.Make(r2)
+			r2Obj, err := runScriptInRealm(ctx, r2, "r2.js", `({})`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := vm.Global().Set(ctx, "r2Obj", r2Obj); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "mutate.js", `
+				// Store r2Obj in RegExp.prototype's slots slice, then populate regExpOriginals.data.
+				RegExp.prototype.extra = r2Obj;
+				r2Obj = null;
+				if (!/a/.test("a")) throw new Error("prime failed");
+				// Invalidate regExpOriginals by deleting exec, and grow RegExp.prototype slots
+				// so the old slots slice (still holding r2Obj) is only reachable if regExpOriginals.data retains it.
+				const savedExec = RegExp.prototype.exec;
+				delete RegExp.prototype.exec;
+				for (let i = 0; i < 64; i++) {
+					RegExp.prototype["pad" + i] = i;
+				}
+				RegExp.prototype.extra = null;
+				// Re-check regExpOriginals: must clear rec.data before reslicing to :0.
+				try { /a/.test("a"); } catch (e) {}
+				RegExp.prototype.exec = savedExec;
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "regExpOriginals.data retained old RegExp.prototype slots slice")
+		runtime.KeepAlive(&vm)
+	})
 }

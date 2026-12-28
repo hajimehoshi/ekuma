@@ -797,6 +797,44 @@ func TestSpaceDeletePlainNamedFirstTimeMigratesSparseIndices(t *testing.T) {
 	}
 }
 
+func TestSparseIndexCacheFlatBasedRootShape(t *testing.T) {
+	tests := []struct {
+		name  string
+		extra int
+	}{
+		{
+			name:  "SmallFlatRoot",
+			extra: 2,
+		},
+		{
+			name:  "TableFlatRoot",
+			extra: 16,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := heap.NewTestArrayRealm()
+			a := r.NewArray(nil)
+			heap.ObjectMakePrivate(a)
+			heap.RealmAddIndex(r, a, 100000, heap.Number(1), heap.FlagsData)
+			for i := range tc.extra {
+				heap.SpaceAdd(r.Space, a, r.Intern(wtf8.FromASCII("k"+strconv.Itoa(i))), heap.Number(float64(i)), heap.FlagsData)
+			}
+			heap.ObjectShareShapeForTest(a)
+			// Add a non-index property so ensure walks a shared parent chain down to the flatBased root.
+			heap.SpaceAdd(r.Space, a, r.Intern("child"), heap.Number(9), heap.FlagsData)
+
+			got := heap.PopulateSparseIndexCacheForTest(a)
+			if len(got) != 1 || got[0] != 100000 {
+				t.Errorf("PopulateSparseIndexCacheForTest = %v, want [100000]", got)
+			}
+			if !heap.ObjectIsSparse(a) {
+				t.Error("objSparse was falsely cleared on flatBased root shape")
+			}
+		})
+	}
+}
+
 func TestRealmShiftSparseElementsChargesTableAlloc(t *testing.T) {
 	r := heap.NewTestArrayRealm()
 	n := poll.AllocLimit[struct {

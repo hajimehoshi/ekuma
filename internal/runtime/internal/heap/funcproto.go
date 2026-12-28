@@ -273,6 +273,10 @@ type FuncProto struct {
 
 	// plainFunction is the initial state of ordinary closures without upvalues.
 	plainFunction *Function
+
+	// crossRealmEpoch is the value of [SpaceCrossRealmProtoEpoch] at which p's inline caches
+	// were last known to be free of foreign-realm references.
+	crossRealmEpoch uint64
 }
 
 // NewFuncProto returns a linked function prototype initialized from f for realm.
@@ -303,6 +307,9 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 		realm:                 realm,
 		thisReg:               -1,
 		heapRegs:              f.IsGenerator || f.IsAsync,
+	}
+	if realm != nil && realm.Space != nil {
+		p.crossRealmEpoch = realm.Space.crossRealmProtoEpoch
 	}
 	if len(f.ObjectLits) > 0 {
 		p.objectLitShapes = poll.MakeSlice[*Shape](poller, len(f.ObjectLits))
@@ -372,7 +379,37 @@ func (p *FuncProto) LeafKind() LeafKind {
 	}
 	return p.leaf.kind
 }
-func (p *FuncProto) Globals() []GlobalCache { return p.globals }
+func (p *FuncProto) Globals() []GlobalCache  { return p.globals }
+func (p *FuncProto) CrossRealmEpoch() uint64 { return p.crossRealmEpoch }
+
+// PruneInlineCaches evicts stale or foreign-realm inline-cache entries in p and records the
+// current cross-realm prototype epoch.
+func (p *FuncProto) PruneInlineCaches() {
+	r := p.realm
+	if r == nil || r.Space == nil {
+		return
+	}
+	for i := range p.caches {
+		PollerPollAtIndex(&r.Poller, int64(i))
+		r.prunePropCache(&p.caches[i])
+	}
+	PollerFinishPollAt(&r.Poller, int64(len(p.caches)))
+	for i := range p.globals {
+		PollerPollAtIndex(&r.Poller, int64(i))
+		g := &p.globals[i]
+		if g.shape != nil && (!r.canCacheShape(g.shape) || !r.canCacheObject(g.holder)) {
+			r.clearGlobalCache(g)
+		}
+	}
+	PollerFinishPollAt(&r.Poller, int64(len(p.globals)))
+	if sc := p.simpleCtor; sc != nil && sc.cachedEpoch != r.protoEpoch {
+		sc.clearCache()
+	}
+	if fc := p.forwardCtor; fc != nil {
+		fc.clearStale(r.protoEpoch)
+	}
+	p.crossRealmEpoch = r.Space.crossRealmProtoEpoch
+}
 
 // ClearInlineCaches releases speculative references held by p.
 func (p *FuncProto) ClearInlineCaches(poller poll.Poller) {
@@ -383,9 +420,10 @@ func (p *FuncProto) ClearInlineCaches(poller poll.Poller) {
 		sc.cachedRoot, sc.cachedOut, sc.cachedEpoch = nil, nil, 0
 	}
 	if fc := p.forwardCtor; fc != nil {
-		fc.applyRef, fc.applyEpoch = nil, 0
-		clear(fc.entries[:])
-		fc.entryCount, fc.nextSlot = 0, 0
+		fc.clearAll()
+	}
+	if p.realm != nil && p.realm.Space != nil {
+		p.crossRealmEpoch = p.realm.Space.crossRealmProtoEpoch
 	}
 }
 

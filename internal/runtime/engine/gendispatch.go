@@ -1510,14 +1510,14 @@ if v.IsNumber() {
 	o = heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicNumberPrototype)
 }
 e := fp.Caches()[i.C].EntryPoly(heap.ObjectShape(o))
-if e == nil {
+if e == nil || e.Epoch() != heap.SpaceProtoEpoch(cx.space) {
 	goto retry
 }
 var value heap.Value
 switch {
 case e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum:
 	value = e.OwnValue(o)
-case e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(cx.space):
+case e.Kind() == heap.CacheProto:
 	value = *e.Ref()
 default:
 	goto retry
@@ -1574,8 +1574,8 @@ if i.Op == bytecode.OpGetPropAdd && !quietOp {
 		read = fp.Caches()[i.C].Entry(heap.ObjectShape(o))
 	}
 	next := &code[pc]
-	quietOp = v.IsNumber() || read == nil || (read.Kind() != heap.CacheOwn && read.Kind() != heap.CacheOwnNum) ||
-		write == nil || (write.Kind() != heap.CacheOwn && write.Kind() != heap.CacheOwnNum) || !value.IsNumber() ||
+	quietOp = v.IsNumber() || read == nil || read.Epoch() != heap.SpaceProtoEpoch(cx.space) || (read.Kind() != heap.CacheOwn && read.Kind() != heap.CacheOwnNum) ||
+		write == nil || write.Epoch() != heap.SpaceProtoEpoch(cx.space) || (write.Kind() != heap.CacheOwn && write.Kind() != heap.CacheOwnNum) || !value.IsNumber() ||
 		next.Op == bytecode.OpAdd && !regs[next.C].IsNumber()
 }
 regs[i.A] = value`,
