@@ -9,6 +9,7 @@ import (
 	"testing"
 	"unsafe"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -128,7 +129,7 @@ func TestStringBufSurrogateSeam(t *testing.T) {
 		t.Errorf("JoinPairBytes = %x, want %x", got, emoji)
 	}
 	dst := append([]byte("ab"), hi...)
-	dst = wtf8.AppendJoinedPair(dst, lo+"cd")
+	dst = wtf8.AppendJoinedPair(nil, dst, lo+"cd")
 	if got, want := wtf8.String(dst), "ab"+emoji+"cd"; got != want {
 		t.Errorf("AppendJoinedPair = %q, want %q", got, want)
 	}
@@ -213,4 +214,23 @@ func TestOversizedBuilderDetachment(t *testing.T) {
 			t.Error("16000-byte concatenated output retained 64 KiB builder buffer")
 		}
 	})
+}
+
+func TestStringBufWriteJoinedPairPolls(t *testing.T) {
+	hi := wtf8.FromUTF16([]uint16{0xD83D})
+	lo := wtf8.FromUTF16([]uint16{0xDE00})
+	tail := wtf8.String(strings.Repeat("a", 3*poll.Interval))
+
+	var sb heap.StringBuf
+	sb.Grow(nil, len(hi)+len(lo)+len(tail))
+	sb.WriteString(nil, string(hi))
+
+	var p heap.Poller
+	heap.PollerStartPollWatchdog(&p, 0, nil)
+	defer heap.PollerStopPollWatchdog(&p)
+	sb.WriteJoinedPair(&p, lo+tail)
+	polls, _ := heap.PollerStopPollWatchdog(&p)
+	if polls < 2 {
+		t.Errorf("WriteJoinedPair polls = %d, want >= 2", polls)
+	}
 }

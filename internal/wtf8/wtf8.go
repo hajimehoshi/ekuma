@@ -700,12 +700,28 @@ func JoinPairBytes(dst *[utf8.UTFMax]byte, hi, lo [3]byte) int {
 }
 
 // AppendJoinedPair replaces the trailing 3-byte high surrogate of dst with the supplementary
-// code point formed with the leading 3-byte low surrogate of lo, and appends lo[3:].
-func AppendJoinedPair(dst []byte, lo String) []byte {
+// code point formed with the leading 3-byte low surrogate of lo, and appends lo[3:],
+// polling poller periodically on large inputs.
+func AppendJoinedPair(poller poll.Poller, dst []byte, lo String) []byte {
 	hi := decodeSurrogate(dst[len(dst)-2], dst[len(dst)-1])
 	surrLo := decodeSurrogate(lo[1], lo[2])
 	dst = utf8.AppendRune(dst[:len(dst)-3], combine(hi, surrLo))
-	return append(dst, lo[3:]...)
+	rest := lo[3:]
+	if poller == nil || len(rest) <= pollChunk {
+		if poller != nil && len(lo) >= poll.WorkThreshold {
+			poll.Work(poller, len(lo))
+		}
+		return append(dst, rest...)
+	}
+	for len(rest) > 0 {
+		n := min(len(rest), pollChunk)
+		dst = append(dst, rest[:n]...)
+		rest = rest[n:]
+		if len(rest) > 0 {
+			poller.Poll()
+		}
+	}
+	return dst
 }
 
 // Concat returns the concatenation of a and b, polling periodically on large inputs.
@@ -763,11 +779,11 @@ func Equal[S ~string](poller poll.Poller, a, b S) bool {
 		return a == b
 	}
 	for len(a) > pollChunk && poller != nil {
+		poller.Poll()
 		if a[:pollChunk] != b[:pollChunk] {
 			return false
 		}
 		a, b = a[pollChunk:], b[pollChunk:]
-		poller.Poll()
 	}
 	return a == b
 }

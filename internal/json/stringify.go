@@ -525,10 +525,9 @@ func (w *writer) newline(n int) {
 	if len(w.indent) == 0 {
 		w.indent = append(w.indent, '\n')
 	}
-	//ekuma:bounded-loop indentation depth n is bounded by JSON nesting maxDepth
 	for w.indentDepth < n {
 		if w.gapJoins && w.indentDepth > 0 {
-			w.indent = wtf8.AppendJoinedPair(w.indent, w.gap)
+			w.indent = wtf8.AppendJoinedPair(poll.Bounded, w.indent, w.gap)
 		} else {
 			//ekuma:bounded-alloc at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
 			w.indent = append(w.indent, w.gap...)

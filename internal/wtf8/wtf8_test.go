@@ -1282,3 +1282,67 @@ func TestMapWellFormedResidualWork(t *testing.T) {
 		t.Errorf("MapWellFormedLimited overflow charged = %d, want >= %d", rpOverflow.charged, calls*halfRuns)
 	}
 }
+
+func TestMapWellFormedNonSurrogateEDPolls(t *testing.T) {
+	// U+D000 encodes as ED 80 80 (0xED followed by < 0xA0). Repeating it just below pollChunk
+	// must still poll every pollChunk scanned bytes.
+	seg := strings.Repeat("a", poll.Interval-4) + "\uD000"
+	in := wtf8.String(strings.Repeat(seg, 8))
+
+	var rp recordingPoller
+	got := wtf8.MapWellFormed(&rp, in, func(_ poll.Poller, s string) string { return s })
+	if len(got) != len(in) {
+		t.Fatalf("MapWellFormed len = %d, want %d", len(got), len(in))
+	}
+	if rp.polls < 7 {
+		t.Errorf("MapWellFormed polls = %d, want >= 7", rp.polls)
+	}
+}
+
+func TestEqualFirstChunkMismatchPolls(t *testing.T) {
+	base := strings.Repeat("a", poll.Interval+16)
+	mismatchStart := "b" + base[1:]
+	mismatchEnd := base[:poll.Interval-1] + "b" + base[poll.Interval:]
+
+	for _, tc := range []struct {
+		name string
+		b    string
+	}{
+		{
+			name: "first_byte",
+			b:    mismatchStart,
+		},
+		{
+			name: "last_byte_of_first_chunk",
+			b:    mismatchEnd,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var rp recordingPoller
+			if wtf8.Equal(&rp, base, tc.b) {
+				t.Errorf("Equal = true, want false")
+			}
+			if rp.polls < 1 {
+				t.Errorf("Equal polls = %d, want >= 1", rp.polls)
+			}
+		})
+	}
+}
+
+func TestAppendJoinedPairPolls(t *testing.T) {
+	hi := wtf8.FromUTF16([]uint16{0xD83D})
+	lo := wtf8.FromUTF16([]uint16{0xDE00})
+	emoji := wtf8.FromUTF16([]uint16{0xD83D, 0xDE00})
+	tail := strings.Repeat("x", 3*poll.Interval)
+	dst := make([]byte, 0, len(hi)+len(lo)+len(tail))
+	dst = append(dst, hi...)
+
+	var rp recordingPoller
+	dst = wtf8.AppendJoinedPair(&rp, dst, lo+wtf8.String(tail))
+	if got, want := wtf8.String(dst), emoji+wtf8.String(tail); got != want {
+		t.Errorf("AppendJoinedPair result mismatch: got len %d, want len %d", len(got), len(want))
+	}
+	if rp.polls < 2 {
+		t.Errorf("AppendJoinedPair polls = %d, want >= 2", rp.polls)
+	}
+}

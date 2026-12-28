@@ -86,10 +86,7 @@ func (b *StringBuf) WriteJoinedPair(p *Poller, y wtf8.String) {
 			b.Grow(p, need)
 		}
 	}
-	if len(y) >= poll.WorkThreshold {
-		p.ChargeWork(len(y))
-	}
-	b.buf = wtf8.AppendJoinedPair(b.buf, y)
+	b.buf = wtf8.AppendJoinedPair(pollerOrBounded(p), b.buf, y)
 }
 
 func (b *StringBuf) Len() int {
