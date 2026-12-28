@@ -101,6 +101,7 @@ const (
 
 // keys are the symbol property keys that the engine itself uses.
 type keys struct {
+	//ekuma:retention-policy fixed well-known symbol table owned by Space; lifetime matches Space
 	wellKnown [wellKnownSymbolCount]*Object
 }
 

@@ -135,6 +135,8 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 	o := &r.regExpOriginals
 	// hasRegExpShape compares against this shape, so it must exist from now on.
 	RealmRegExpShape(r)
+	//ekuma:bounded-bulk clears fixed-size RegExp intrinsic property table
+	clear(o.props)
 	o.props = o.props[:0]
 	record := func(holder *Object, keys []*Object) {
 		//ekuma:bounded-loop realm initialization over fixed set of RegExp intrinsic properties

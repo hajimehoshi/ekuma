@@ -159,6 +159,7 @@ func (r *RealmPart) ArrayCreate(length uint32, proto *Object) *Object {
 // so that creating one is a single allocation.
 type pairArray struct {
 	PropertyObject
+	//ekuma:retention-policy inline 2-element storage owned by pairArray object; lifetime matches object
 	pair [2]Value
 }
 

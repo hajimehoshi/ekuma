@@ -16,6 +16,7 @@ import (
 // by [ExecutionContext.memoizedConcat], so the memo keeps at most two of them alive, with what
 // they cache about their contents, none while it is skipped, and never an operand.
 type concatMemo struct {
+	//ekuma:retention-policy fixed 2-slot per-realm memo of standalone short concat strings; cleared when gate skips
 	recent [2]*heap.Object
 
 	// next picks the string to replace.

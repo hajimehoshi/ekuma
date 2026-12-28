@@ -236,6 +236,7 @@ type boundObject struct {
 	PropertyObject
 	state Function
 	bound boundFunc
+	//ekuma:retention-policy inline length/name property storage owned by boundObject; lifetime matches object
 	props [2]Value
 }
 

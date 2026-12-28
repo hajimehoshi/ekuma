@@ -164,6 +164,7 @@ type forwardCtor struct {
 	applyKey   *Object
 	applyRef   *Value
 	applyEpoch uint64
+	//ekuma:retention-policy fixed-size 8-entry forwarding constructor cache; stale entries cleared on protoEpoch advance
 	entries    [8]forwardCtorEntry
 	entryCount int
 	nextSlot   int

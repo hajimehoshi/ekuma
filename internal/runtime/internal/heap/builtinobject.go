@@ -82,6 +82,7 @@ func NewGlobalObject(s *Shape, n int) *Object {
 // so that creating one is a single allocation.
 type iterResult struct {
 	plainObject
+	//ekuma:retention-policy inline value/done property storage owned by iterResult object; lifetime matches object
 	props [2]Value
 }
 
@@ -161,6 +162,7 @@ type argumentsObjectWith[S any] struct {
 // its iterator and its callee, so that creating one is a single allocation.
 type argumentsObject struct {
 	PropertyObject
+	//ekuma:retention-policy inline property storage owned by argumentsObject; lifetime matches object
 	storage [3]Value
 }
 

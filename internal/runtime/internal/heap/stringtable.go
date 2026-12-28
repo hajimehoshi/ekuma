@@ -302,17 +302,23 @@ func largeStringSweep[P poll.Mode](t *largeStringTable, p P) {
 // sharedStringTable holds the interned strings that every agent has. They are shared by all agents
 // and belong to none of them.
 type sharedStringTable struct {
-	empty   Value
-	ascii   [128]Value
-	common  [commonKeyCount]*Object
+	empty Value
+	//ekuma:retention-policy process-global immutable realm-free shared ASCII string table
+	ascii [128]Value
+	//ekuma:retention-policy process-global immutable realm-free shared common key table
+	common [commonKeyCount]*Object
+	//ekuma:retention-policy process-global immutable realm-free shared typeof string table
 	typeofs [typeofCount]Value
 }
 
 // sharedStringObjects are the objects of the strings of a sharedStringTable.
 type sharedStringObjects struct {
-	empty  keyTextObject
-	ascii  [128]keyTextObject
+	empty keyTextObject
+	//ekuma:retention-policy process-global immutable realm-free shared ASCII string objects
+	ascii [128]keyTextObject
+	//ekuma:retention-policy process-global immutable realm-free shared common key objects
 	common [commonKeyCount]keyTextObject
+	//ekuma:retention-policy process-global immutable realm-free shared typeof string objects
 	typeof [typeofCount]keyTextObject
 }
 

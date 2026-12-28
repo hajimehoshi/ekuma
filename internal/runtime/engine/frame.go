@@ -131,9 +131,10 @@ const (
 // frameStack holds active JS call frames in fixed-size blocks so frame pointers
 // stay valid as call depth grows.
 type frameStack struct {
-	depth  int
-	limit  int
-	high   int
+	depth int
+	limit int
+	high  int
+	//ekuma:retention-policy fixed-size call-frame block table owned by agent; cleared on pop and shrunk to maxIdleFrameBlocks when idle
 	blocks [maxFrameBlocks]*[frameBlockSize]frame
 }
 

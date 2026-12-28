@@ -983,6 +983,7 @@ func RealmDateShape(r *RealmPart) *Shape {
 
 // shapeTable holds the shapes that new objects start with.
 type shapeTable struct {
+	//ekuma:retention-policy fixed per-realm null-prototype root shapes; lifetime matches RealmPart
 	nullProto            [DelegatedRoot]*Shape
 	object               *Shape
 	array                *Shape

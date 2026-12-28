@@ -12,6 +12,7 @@ const IntrinsicCount = intrinsicCount
 
 // RealmPart is the storage state of a realm, which the realm embeds.
 type RealmPart struct {
+	//ekuma:retention-policy fixed per-realm intrinsic object table; lifetime matches RealmPart
 	intrinsics [intrinsicCount]*Object
 
 	shapes shapeTable

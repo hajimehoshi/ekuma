@@ -6,7 +6,9 @@ package archtest_test
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/parser"
+	"go/printer"
 	"go/token"
 	"go/types"
 	"strings"
@@ -232,8 +234,9 @@ func containsWatchedStrongRef(typ types.Type, visited map[types.Type]bool) bool 
 	}
 }
 
-// isStrongRetainingContainer reports whether fieldType is a map or slice (not an automatically
-// exempt safe container primitive) whose keys or elements strongly retain a watched runtime type.
+// isStrongRetainingContainer reports whether fieldType is a map, slice, or non-empty fixed-size
+// array (not an automatically exempt safe container primitive) whose keys or elements strongly
+// retain a watched runtime type.
 func isStrongRetainingContainer(fieldType types.Type) bool {
 	if fieldType == nil || isSafeRetentionContainer(fieldType) {
 		return false
@@ -241,6 +244,8 @@ func isStrongRetainingContainer(fieldType types.Type) bool {
 	switch u := types.Unalias(fieldType).Underlying().(type) {
 	case *types.Slice:
 		return containsWatchedStrongRef(u.Elem(), map[types.Type]bool{})
+	case *types.Array:
+		return u.Len() > 0 && containsWatchedStrongRef(u.Elem(), map[types.Type]bool{})
 	case *types.Map:
 		return containsWatchedStrongRef(u.Key(), map[types.Type]bool{}) || containsWatchedStrongRef(u.Elem(), map[types.Type]bool{})
 	default:
@@ -593,6 +598,29 @@ type sample struct {
 		}
 	})
 
+	t.Run("fixed_size_arrays", func(t *testing.T) {
+		src := `package testpkg
+import "github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+
+type entry struct {
+	obj *heap.Object
+}
+
+type sample struct {
+	//ekuma:retention-policy fixed-size cache evicted on epoch change
+	annotated [4]entry
+	unannotated [4]*heap.Object
+	zeroLen [0]*heap.Object
+	plain [8]int
+}
+`
+		pkg := typecheck(t, src)
+		errs := checkRetentionPackages([]checkedPackage{pkg}, nil)
+		if len(errs) != 1 || !strings.Contains(errs[0], "sample.unannotated") {
+			t.Errorf("expected 1 error for sample.unannotated, got %v", errs)
+		}
+	})
+
 	t.Run("cycle_guard_terminates", func(t *testing.T) {
 		src := `package testpkg
 import "github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -619,4 +647,264 @@ type sample struct {
 			t.Errorf("expected 0 errors, got %v", errs)
 		}
 	})
+}
+
+func sameExpr(a, b ast.Expr) bool {
+	a, b = ast.Unparen(a), ast.Unparen(b)
+	switch x := a.(type) {
+	case *ast.Ident:
+		y, ok := b.(*ast.Ident)
+		return ok && x.Name == y.Name
+	case *ast.SelectorExpr:
+		y, ok := b.(*ast.SelectorExpr)
+		return ok && x.Sel.Name == y.Sel.Name && sameExpr(x.X, y.X)
+	case *ast.IndexExpr:
+		y, ok := b.(*ast.IndexExpr)
+		return ok && sameExpr(x.X, y.X) && sameExpr(x.Index, y.Index)
+	case *ast.StarExpr:
+		y, ok := b.(*ast.StarExpr)
+		return ok && sameExpr(x.X, y.X)
+	default:
+		return false
+	}
+}
+
+func isConstZeroExpr(e ast.Expr, info *types.Info) bool {
+	e = ast.Unparen(e)
+	if tv, ok := info.Types[e]; ok && tv.Value != nil {
+		if v, exact := constant.Int64Val(tv.Value); exact && v == 0 {
+			return true
+		}
+	}
+	lit, ok := e.(*ast.BasicLit)
+	return ok && lit.Kind == token.INT && lit.Value == "0"
+}
+
+func isZeroReslice(se *ast.SliceExpr, info *types.Info) bool {
+	if se == nil || se.High == nil {
+		return false
+	}
+	if se.Low != nil && !isConstZeroExpr(se.Low, info) {
+		return false
+	}
+	return isConstZeroExpr(se.High, info)
+}
+
+func stmtClearsSlice(stmt ast.Stmt, target ast.Expr, info *types.Info) bool {
+	es, ok := stmt.(*ast.ExprStmt)
+	if !ok {
+		return false
+	}
+	call, ok := ast.Unparen(es.X).(*ast.CallExpr)
+	if !ok {
+		return false
+	}
+	switch fn := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		if len(call.Args) != 1 {
+			return false
+		}
+		if b, ok := info.Uses[fn].(*types.Builtin); ok && b.Name() == "clear" {
+			return sameExpr(call.Args[0], target)
+		}
+	case *ast.SelectorExpr:
+		if len(call.Args) != 2 {
+			return false
+		}
+		if f, ok := info.Uses[fn.Sel].(*types.Func); ok && f.Pkg() != nil && f.Pkg().Path() == modulePath+"/internal/poll" && f.Name() == "Clear" {
+			return sameExpr(call.Args[1], target)
+		}
+	}
+	return false
+}
+
+func formatExpr(fset *token.FileSet, e ast.Expr) string {
+	var b strings.Builder
+	_ = printer.Fprint(&b, fset, e)
+	return b.String()
+}
+
+func checkSliceResetClearsRefs(pkgs []checkedPackage) []string {
+	var errs []string
+	const runtimePrefix = modulePath + "/internal/runtime/"
+	for _, p := range pkgs {
+		if p.path != modulePath+"/internal/runtime" && !strings.HasPrefix(p.path, runtimePrefix) {
+			continue
+		}
+		for _, file := range p.files {
+			fname := p.fset.Position(file.Pos()).Filename
+			if strings.HasSuffix(fname, "_test.go") || strings.HasSuffix(fname, "_validate.go") {
+				continue
+			}
+			checkStmts := func(stmts []ast.Stmt) {
+				for i, stmt := range stmts {
+					as, ok := stmt.(*ast.AssignStmt)
+					if !ok || as.Tok != token.ASSIGN || len(as.Lhs) != len(as.Rhs) {
+						continue
+					}
+					for k := range as.Lhs {
+						se, ok := ast.Unparen(as.Rhs[k]).(*ast.SliceExpr)
+						if !ok || !isZeroReslice(se, &p.info) {
+							continue
+						}
+						if !sameExpr(as.Lhs[k], se.X) {
+							continue
+						}
+						typ := p.info.TypeOf(se.X)
+						if typ == nil {
+							continue
+						}
+						sl, ok := types.Unalias(typ).Underlying().(*types.Slice)
+						if !ok || !containsWatchedStrongRef(sl.Elem(), map[types.Type]bool{}) {
+							continue
+						}
+						if i > 0 && stmtClearsSlice(stmts[i-1], as.Lhs[k], &p.info) {
+							continue
+						}
+						exprStr := formatExpr(p.fset, as.Lhs[k])
+						errs = append(errs, fmt.Sprintf(
+							"%v: %s = %s[:0] resets a slice holding strong references to watched runtime objects without clearing spare capacity; call clear(%s) or poll.Clear(..., %s) immediately before",
+							p.fset.Position(as.Pos()),
+							exprStr,
+							exprStr,
+							exprStr,
+							exprStr,
+						))
+					}
+				}
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.BlockStmt:
+					checkStmts(node.List)
+				case *ast.CaseClause:
+					checkStmts(node.Body)
+				case *ast.CommClause:
+					checkStmts(node.Body)
+				}
+				return true
+			})
+		}
+	}
+	return errs
+}
+
+// TestRuntimeSliceResetClearsRefs verifies that no non-test, non-validate file under
+// internal/runtime/... resets a slice holding strong references to watched runtime objects via
+// x = x[:0] (or x = x[:0:...]) without clearing x immediately prior via clear(x) or poll.Clear.
+func TestRuntimeSliceResetClearsRefs(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		for _, msg := range checkSliceResetClearsRefs(prog.pkgs) {
+			t.Error(msg)
+		}
+	})
+}
+
+// TestRuntimeSliceResetClearsRefsUnit verifies slice-reset detection for cleared, uncleared,
+// three-index, poll.Clear, and non-retaining slices.
+func TestRuntimeSliceResetClearsRefsUnit(t *testing.T) {
+	t.Parallel()
+
+	typecheck := func(t *testing.T, src string) checkedPackage {
+		t.Helper()
+		fset := token.NewFileSet()
+		stubPkgs := map[string]string{
+			modulePath + "/internal/poll": `package poll
+type Poller interface{}
+func Clear[S ~[]E, E any](p Poller, s S) {}
+`,
+			storagePath: `package heap
+type Object struct{}
+type Value struct{ o *Object }
+`,
+		}
+		checked := map[string]*types.Package{}
+		imp := retentionStubImporter(func(path string) (*types.Package, error) {
+			if p := checked[path]; p != nil {
+				return p, nil
+			}
+			code, ok := stubPkgs[path]
+			if !ok {
+				return nil, fmt.Errorf("unexpected import %q", path)
+			}
+			f, err := parser.ParseFile(fset, path+".go", code, 0)
+			if err != nil {
+				return nil, err
+			}
+			cfg := types.Config{}
+			p, err := cfg.Check(path, fset, []*ast.File{f}, nil)
+			if err != nil {
+				return nil, err
+			}
+			checked[path] = p
+			return p, nil
+		})
+		file, err := parser.ParseFile(fset, "sample.go", src, 0)
+		if err != nil {
+			t.Fatalf("parse failed: %v", err)
+		}
+		info := types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Importer: imp,
+		}
+		pkgPath := modulePath + "/internal/runtime/testpkg"
+		pkg, err := cfg.Check(pkgPath, fset, []*ast.File{file}, &info)
+		if err != nil {
+			t.Fatalf("typecheck failed: %v", err)
+		}
+		return checkedPackage{
+			path:  pkgPath,
+			pkg:   pkg,
+			fset:  fset,
+			files: []*ast.File{file},
+			info:  info,
+		}
+	}
+
+	src := `package testpkg
+import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+)
+
+type holder struct {
+	objs []*heap.Object
+	vals []heap.Value
+	ints []int
+}
+
+func f(p poll.Poller, h *holder) {
+	// Cleared with builtin clear: allowed.
+	clear(h.objs)
+	h.objs = h.objs[:0]
+
+	// Cleared with poll.Clear: allowed.
+	poll.Clear(p, h.vals)
+	h.vals = h.vals[:0]
+
+	// Non-retaining element type: allowed without clear.
+	h.ints = h.ints[:0]
+
+	// Uncleared two-index reset: flagged.
+	h.objs = h.objs[:0]
+
+	// Uncleared three-index reset: flagged.
+	h.vals = h.vals[:0:cap(h.vals)]
+}
+`
+	pkg := typecheck(t, src)
+	errs := checkSliceResetClearsRefs([]checkedPackage{pkg})
+	if len(errs) != 2 {
+		t.Fatalf("expected 2 errors for uncleared resets, got %d: %v", len(errs), errs)
+	}
+	if !strings.Contains(errs[0], "h.objs = h.objs[:0]") || !strings.Contains(errs[1], "h.vals = h.vals[:0]") {
+		t.Errorf("unexpected error messages: %v", errs)
+	}
 }
