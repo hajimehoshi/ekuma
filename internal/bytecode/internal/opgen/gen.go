@@ -30,6 +30,8 @@ type Spec struct {
 	CheckPrefixStrings bool
 	WritesNextIterA    bool
 	SkipSuperSpreadArg bool
+	DynamicScope       bool
+	UsesForwardedArgs  bool
 }
 
 // Generate returns the formatted Go source for internal/bytecode/zopcodes.go.
@@ -171,6 +173,12 @@ func formatMeta(s Spec) string {
 	}
 	if s.SkipSuperSpreadArg {
 		flags = append(flags, "metaSkipSuperSpreadArg")
+	}
+	if s.DynamicScope {
+		flags = append(flags, "metaDynamicScope")
+	}
+	if s.UsesForwardedArgs {
+		flags = append(flags, "metaUsesForwardedArgs")
 	}
 	return strings.Join(flags, " | ")
 }

@@ -45,12 +45,10 @@ func (f *fn) clearDeadAtSuspensions() {
 	for pc := 0; pc < len(code); pc = bytecode.NextPC(code, pc) {
 		f.c.step()
 		in := code[pc]
-		switch in.Op {
-		case bytecode.OpEvalScope, bytecode.OpEvalEnv, bytecode.OpWith,
-			bytecode.OpCallEval, bytecode.OpCallEvalSpread,
-			bytecode.OpTailCallEval, bytecode.OpTailCallEvalSpread,
-			bytecode.OpResolveName:
+		if in.Op.HasDynamicScope() {
 			return
+		}
+		switch in.Op {
 		case bytecode.OpInitialYield:
 			hasSuspend = true
 			initialYieldPC = pc
@@ -494,19 +492,8 @@ func (f *fn) clearDeadAtSuspensions() {
 	remapBytecode(f.c, b, out, newPCs)
 }
 
-func usesForwardedArgs(op bytecode.Opcode) bool {
-	switch op {
-	case bytecode.OpApplyFwd, bytecode.OpCallFwd,
-		bytecode.OpTailApplyFwd, bytecode.OpTailCallFwd,
-		bytecode.OpGetArgsLength, bytecode.OpGetArgsIndex, bytecode.OpGetArgsIndexInt:
-		return true
-	default:
-		return false
-	}
-}
-
 func readsParamRegs(in bytecode.Instr) bool {
-	if usesForwardedArgs(in.Op) {
+	if in.Op.UsesForwardedArgs() {
 		return true
 	}
 	switch in.Op {
@@ -523,7 +510,7 @@ func mayMapParams(in bytecode.Instr, strict bool) bool {
 	if in.Op == bytecode.OpArguments {
 		return in.B != 0
 	}
-	return !strict && usesForwardedArgs(in.Op)
+	return !strict && in.Op.UsesForwardedArgs()
 }
 
 func setRangeBits(c *compiler, dst []uint64, n int) {

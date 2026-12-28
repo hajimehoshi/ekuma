@@ -275,7 +275,37 @@ func TestTrimClear(t *testing.T) {
 			},
 		}
 		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
-			t.Fatalf("TrimClear = %d, want 2", got)
+			t.Errorf("TrimClear = %d, want 2", got)
+		}
+	})
+
+	t.Run("ResolveNameConservative", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  2,
+			NumRegs:   3,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpResolveName, A: 1, B: 0, C: 1},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
+			t.Errorf("TrimClear = %d, want 2", got)
+		}
+	})
+
+	t.Run("EvalEnvConservative", func(t *testing.T) {
+		f := &bytecode.Func{
+			NumParams: 1,
+			NumClear:  2,
+			NumRegs:   3,
+			Code: []bytecode.Instr{
+				{Op: bytecode.OpEvalEnv, A: 1, B: 0, C: -1},
+				{Op: bytecode.OpReturn, A: 1},
+			},
+		}
+		if got := bytecode.TrimClear(nil, f, 1); got != 2 {
+			t.Errorf("TrimClear = %d, want 2", got)
 		}
 	})
 

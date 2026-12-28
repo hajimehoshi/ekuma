@@ -23,7 +23,9 @@ type (
 )
 
 const (
-	OperandOptReg = operandOptReg
-	OperandReg    = operandReg
-	OperandUnused = operandUnused
+	OperandEvalEnv   = operandEvalEnv
+	OperandEvalScope = operandEvalScope
+	OperandOptReg    = operandOptReg
+	OperandReg       = operandReg
+	OperandUnused    = operandUnused
 )

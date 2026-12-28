@@ -457,9 +457,8 @@ func TrimClear(poller poll.Poller, f *Func, clearFrom int) int {
 	pcs := poll.MakeSliceCap[int](poller, 0, len(code))
 	for pc := 0; pc < len(code); pc = NextPC(code, pc) {
 		pacer.Steps(poller, trimPollWeight)
-		switch code[pc].Op {
-		case OpEvalScope, OpEvalEnv, OpWith, OpArguments, OpCallEval, OpCallEvalSpread,
-			OpTailCallEval, OpTailCallEvalSpread, OpYield, OpAwait:
+		op := code[pc].Op
+		if op.HasDynamicScope() || op == OpArguments || op == OpYield || op == OpAwait {
 			return nclear
 		}
 		pcs = append(pcs, pc)

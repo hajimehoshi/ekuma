@@ -471,7 +471,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAB,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUsesForwardedArgs,
 	},
 	OpGetArgsIndex: {
 		name: "OpGetArgsIndex",
@@ -483,7 +483,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAB,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUsesForwardedArgs,
 	},
 	OpGetArgsIndexInt: {
 		name: "OpGetArgsIndexInt",
@@ -495,7 +495,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regAB,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaUsesForwardedArgs,
 	},
 	OpGetProp: {
 		name:     "OpGetProp",
@@ -1664,13 +1664,13 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpApplyFwd",
 		operands: applyFwdOperands,
 		flow:     flowNext,
-		meta:     metaUnconditionalDefA,
+		meta:     metaUnconditionalDefA | metaUsesForwardedArgs,
 	},
 	OpCallFwd: {
 		name:     "OpCallFwd",
 		operands: callFwdOperands,
 		flow:     flowNext,
-		meta:     metaUnconditionalDefA,
+		meta:     metaUnconditionalDefA | metaUsesForwardedArgs,
 	},
 	OpCallSpread: {
 		name:     "OpCallSpread",
@@ -1682,11 +1682,13 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpCallEval",
 		operands: callEvalOperands,
 		flow:     flowNext,
+		meta:     metaDynamicScope,
 	},
 	OpCallEvalSpread: {
 		name:     "OpCallEvalSpread",
 		operands: callEvalSpreadOperands,
 		flow:     flowNext,
+		meta:     metaDynamicScope,
 	},
 	OpSpreadArgs: {
 		name:     "OpSpreadArgs",
@@ -1716,25 +1718,25 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpTailCallEval",
 		operands: callEvalOperands,
 		flow:     flowNext,
-		meta:     metaTailCall,
+		meta:     metaTailCall | metaDynamicScope,
 	},
 	OpTailCallEvalSpread: {
 		name:     "OpTailCallEvalSpread",
 		operands: callEvalSpreadOperands,
 		flow:     flowNext,
-		meta:     metaTailCall,
+		meta:     metaTailCall | metaDynamicScope,
 	},
 	OpTailApplyFwd: {
 		name:     "OpTailApplyFwd",
 		operands: applyFwdOperands,
 		flow:     flowNext,
-		meta:     metaTailCall,
+		meta:     metaTailCall | metaUsesForwardedArgs,
 	},
 	OpTailCallFwd: {
 		name:     "OpTailCallFwd",
 		operands: callFwdOperands,
 		flow:     flowNext,
-		meta:     metaTailCall,
+		meta:     metaTailCall | metaUsesForwardedArgs,
 	},
 	OpNew: {
 		name: "OpNew",
@@ -2191,10 +2193,12 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpWith",
 		operands: useOperands,
 		flow:     flowNext,
+		meta:     metaDynamicScope,
 	},
 	OpPopScope: {
 		name: "OpPopScope",
 		flow: flowNext,
+		meta: metaDynamicScope,
 	},
 	OpResolveName: {
 		name: "OpResolveName",
@@ -2205,40 +2209,42 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regA,
 		},
 		flow: flowNext,
-		meta: metaUnconditionalDefA,
+		meta: metaUnconditionalDefA | metaDynamicScope,
 	},
 	OpGetScoped: {
 		name:     "OpGetScoped",
 		operands: getScopedOperands,
 		flow:     flowNext,
-		meta:     metaStrict | metaUnconditionalDefA,
+		meta:     metaStrict | metaUnconditionalDefA | metaDynamicScope,
 	},
 	OpSetScoped: {
 		name:     "OpSetScoped",
 		operands: setScopedOperands,
 		flow:     flowNext,
-		meta:     metaStrict,
+		meta:     metaStrict | metaDynamicScope,
 	},
 	OpDeleteScoped: {
 		name:     "OpDeleteScoped",
 		operands: getScopedOperands,
 		flow:     flowNext,
-		meta:     metaUnconditionalDefA,
+		meta:     metaUnconditionalDefA | metaDynamicScope,
 	},
 	OpCaptureScopes: {
 		name:     "OpCaptureScopes",
 		operands: useOperands,
 		flow:     flowNext,
+		meta:     metaDynamicScope,
 	},
 	OpEvalScope: {
 		name: "OpEvalScope",
 		flow: flowNext,
+		meta: metaDynamicScope,
 	},
 	OpScopeThis: {
 		name:     "OpScopeThis",
 		operands: unaryOperands,
 		flow:     flowNext,
-		meta:     metaUnconditionalDefA,
+		meta:     metaUnconditionalDefA | metaDynamicScope,
 	},
 	OpDeclareEvalVar: {
 		name: "OpDeclareEvalVar",
@@ -2249,6 +2255,7 @@ var opcodes = [NumOpcodes]struct {
 			Reads: regC,
 		},
 		flow: flowNext,
+		meta: metaDynamicScope,
 	},
 	OpImport: {
 		name: "OpImport",
@@ -2278,6 +2285,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regA,
 		},
 		flow: flowNext,
+		meta: metaDynamicScope,
 	},
 	OpExtra: {
 		name: "OpExtra",

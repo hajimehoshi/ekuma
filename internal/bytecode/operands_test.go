@@ -232,3 +232,27 @@ func TestStrictConvention(t *testing.T) {
 		}
 	}
 }
+
+// TestOpcodeMetadataConsistency checks that HasDynamicScope and UsesForwardedArgs in opgen
+// stay aligned with opcode names and operand kinds.
+func TestOpcodeMetadataConsistency(t *testing.T) {
+	for i, name := range opcodeNames(t) {
+		op := bytecode.Opcode(i)
+		ops := op.Operands()
+		kinds := operandsOf(ops)
+		hasEvalOperand := slices.Contains(kinds, bytecode.OperandEvalScope) || slices.Contains(kinds, bytecode.OperandEvalEnv)
+		wantDynamicScope := hasEvalOperand ||
+			strings.Contains(name, "Eval") ||
+			strings.Contains(name, "Scope") ||
+			strings.Contains(name, "With") ||
+			name == "OpResolveName"
+		if got := op.HasDynamicScope(); got != wantDynamicScope {
+			t.Errorf("%s: HasDynamicScope() = %t, want %t", name, got, wantDynamicScope)
+		}
+
+		wantForwardedArgs := strings.Contains(name, "Fwd") || strings.Contains(name, "GetArgs")
+		if got := op.UsesForwardedArgs(); got != wantForwardedArgs {
+			t.Errorf("%s: UsesForwardedArgs() = %t, want %t", name, got, wantForwardedArgs)
+		}
+	}
+}

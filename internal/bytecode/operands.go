@@ -528,6 +528,12 @@ const (
 
 	// metaSkipSuperSpreadArg says the opcode does not read b+2 when c == 1.
 	metaSkipSuperSpreadArg
+
+	// metaDynamicScope says the opcode participates in dynamic scope or direct-eval execution.
+	metaDynamicScope
+
+	// metaUsesForwardedArgs says the opcode reads the running function's forwarded arguments.
+	metaUsesForwardedArgs
 )
 
 // SupportsStrict reports whether op accepts [FlagStrict].
@@ -564,4 +570,14 @@ func (op Opcode) InExecQuiet() bool {
 // of a callee.
 func (op Opcode) IsTailCall() bool {
 	return int(op) < len(opcodes) && opcodes[op].meta&metaTailCall != 0
+}
+
+// HasDynamicScope reports whether op participates in dynamic scope or direct-eval execution.
+func (op Opcode) HasDynamicScope() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaDynamicScope != 0
+}
+
+// UsesForwardedArgs reports whether op reads the running function's forwarded arguments.
+func (op Opcode) UsesForwardedArgs() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaUsesForwardedArgs != 0
 }
