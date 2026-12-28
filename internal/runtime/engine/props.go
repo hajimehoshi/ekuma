@@ -766,47 +766,53 @@ func (cx *ExecutionContext) setArrayLength(o *heap.Object, n uint32) bool {
 	}
 	ok := true
 	if heap.ObjectIsSparse(o) {
-		var idxs []uint32
-		var one [1]uint32
-		if n == oldLen-1 {
-			if k := heap.SpaceIndexKey(cx.space, n); k != nil {
-				if _, found := heap.ObjectShape(o).Lookup(k); found {
-					one[0] = n
-					idxs = one[:]
-				}
-			}
-		} else {
-			// Delete the stored index properties from the end, stopping at one that is not configurable.
-			keys := heap.ObjectShape(o).Keys()
-			for i, k := range keys {
-				cx.PollAt(int64(i))
-				if heap.ObjectKind(k) != heap.KindString {
+		// Delete the stored index properties from the end, stopping at one that is not configurable.
+		const maxDirectProbe = 16
+		direct := oldLen-n <= maxDirectProbe
+		var p poll.Pacer
+		for cur := oldLen - 1; heap.ObjectIsSparse(o); {
+			var idx uint32
+			var k *heap.Object
+			if direct {
+				idx = cur
+				k = heap.SpaceIndexKey(cx.space, idx)
+				if k == nil {
+					if idx == n {
+						break
+					}
+					cur = idx - 1
 					continue
 				}
-				if idx, isIdx := heap.StringIndex(heap.ObjectRawString(k)); isIdx && idx >= n {
-					if len(idxs) == cap(idxs) {
-						idxs = GrowList(cx, idxs, heap.MaxValueSliceLen())
-					}
-					idxs = append(idxs, idx)
+			} else {
+				p.Step(cx)
+				var found bool
+				idx, found = heap.SpaceSparsePrevLE(cx.space, o, cur)
+				if !found || idx < n {
+					break
 				}
+				k = heap.SpaceIndexKey(cx.space, idx)
 			}
-			cx.FinishPollAt(int64(len(keys)))
-			heap.SortUint32(&cx.Poller, idxs)
-		}
-		var p poll.Pacer
-		for _, idx := range slices.Backward(idxs) {
-			p.Step(cx)
-			k := heap.SpaceIndexKey(cx.space, idx)
-			p, found := heap.ObjectShape(o).Lookup(k)
-			if validateExec && !found {
-				panic("engine: sparse index key missing from shape")
+			prop, found := heap.ObjectShape(o).Lookup(k)
+			if !found {
+				if validateExec && !direct {
+					panic("engine: sparse index key missing from shape")
+				}
+				if idx == n {
+					break
+				}
+				cur = idx - 1
+				continue
 			}
-			if p.Flags()&heap.FlagConfigurable == 0 {
+			if prop.Flags()&heap.FlagConfigurable == 0 {
 				n = idx + 1
 				ok = false
 				break
 			}
 			heap.SpaceRemove(cx.space, o, k)
+			if idx == n {
+				break
+			}
+			cur = idx - 1
 		}
 		p.Flush(cx)
 	}

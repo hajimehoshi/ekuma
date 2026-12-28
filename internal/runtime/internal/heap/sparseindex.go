@@ -463,6 +463,11 @@ func (c *sparseIndexCache) prevLE(o *Object, target uint32) (uint32, bool) {
 	return e.tree.prevLE(target)
 }
 
+// SpaceSparsePrevLE returns the largest array index in o's shape that is <= target.
+func SpaceSparsePrevLE(sp *Space, o *Object, target uint32) (uint32, bool) {
+	return sp.sparseIndices.prevLE(o, target)
+}
+
 // list returns the array indices that o stores in its shape, in ascending order.
 func (c *sparseIndexCache) list(o *Object) []uint32 {
 	e := c.ensure(o)

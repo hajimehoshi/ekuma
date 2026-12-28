@@ -916,3 +916,54 @@ func TestArrayLiteralPastMaxLength(t *testing.T) {
 		t.Errorf("hole: got %s, want a RangeError", cx.DisplayString(thrown))
 	}
 }
+
+func TestSparseArrayTruncationLinear(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		step  int
+		count int
+	}{
+		{
+			name:  "small-delta",
+			step:  2,
+			count: 4000,
+		},
+		{
+			name:  "large-delta",
+			step:  100,
+			count: 4000,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			setup := fmt.Sprintf(`
+				var a = [];
+				for (var i = 0; i < %d; i++) {
+					a[100000 + i * %d] = i;
+				}
+			`, tc.count, tc.step)
+			if _, err := runScript(cx, "setup", setup); err != nil {
+				t.Fatal(err)
+			}
+			trunc := fmt.Sprintf(`
+				while (a.length > 100000) {
+					a.length = Math.max(100000, a.length - %d);
+				}
+				a.length;
+			`, tc.step)
+			heap.PollerStartPollWatchdog(&cx.Poller, 0, nil)
+			v, err := runScript(cx, "trunc", trunc)
+			polls, _ := heap.PollerStopPollWatchdog(&cx.Poller)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := v.Number(); got != 100000 {
+				t.Errorf("length = %v, want 100000", got)
+			}
+			// O(N^2) shape key scans over 4,000 keys would do ~8,000,000 steps (> 120 polls).
+			if polls > 30 {
+				t.Errorf("%s: polls = %d, want <= 30 (sub-quadratic sparse truncation)", tc.name, polls)
+			}
+		})
+	}
+}
