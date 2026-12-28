@@ -74,11 +74,13 @@ func skipHoles(cx *engine.ExecutionContext, o *value.Object, i, end int64, backw
 // holeSteps returns a number of consecutive indices from i, moving by dir (1 or -1) and at most
 // count, at which neither o nor its prototypes have a property.
 func holeSteps(cx *engine.ExecutionContext, o *value.Object, i, count, dir int64) int64 {
-	if _, ok := value.Element(o, i); ok || i > value.MaxArrayIndex {
+	if count <= 0 {
+		return 0
+	}
+	if _, ok := value.Element(o, i); ok {
 		return 0
 	}
 	if dir > 0 {
-		count = min(count, value.MaxArrayIndex+1-i)
 		return cx.Quiet().SkipHoles(o, i, i+count) - i
 	}
 	return i - cx.Quiet().SkipHolesBackward(o, i, i-count)

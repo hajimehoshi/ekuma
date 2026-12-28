@@ -1099,8 +1099,14 @@ func RealmAppendElementsOf(r *RealmPart, dst *Object, n int64, src *Object) Fast
 // isPlainIndexObject reports whether o's own array-index properties are stored solely in its
 // elements and shape, with no exotic index interception.
 func isPlainIndexObject(o *Object) bool {
-	return (o.flags&objExotic == 0 || ObjectIsLazyPrototype(o)) &&
-		(o.class == ClassObject || o.class == ClassArray || o.class == ClassFunction)
+	if o.flags&objExotic != 0 && !ObjectIsLazyPrototype(o) {
+		return false
+	}
+	switch o.class {
+	case ClassString, ClassTypedArray, ClassProxy, ClassModuleNamespace, ClassArguments, ClassLazy:
+		return false
+	}
+	return true
 }
 
 // nextDenseIndex returns the smallest index in [i, end) present in h's dense elements, or a

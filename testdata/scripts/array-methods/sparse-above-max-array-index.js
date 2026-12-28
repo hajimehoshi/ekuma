@@ -183,3 +183,89 @@ assert.compareArray(trapLog, [
   "has:" + (mid + 1),
   "get:" + (mid + 1),
 ]);
+
+// All 5 holeSteps / moveSteps mutating methods (shift, unshift, splice, copyWithin, reverse)
+// skip holes above MaxArrayIndex without hanging.
+{
+  const len = 2 ** 50;
+
+  // shift
+  const s = { length: len, 0: "first", [mid]: "mid", [len - 1]: "last" };
+  assert.sameValue(Array.prototype.shift.call(s), "first");
+  assert.sameValue(s.length, len - 1);
+  assert.sameValue(0 in s, false);
+  assert.sameValue(mid in s, false);
+  assert.sameValue(s[mid - 1], "mid");
+  assert.sameValue((len - 1) in s, false);
+  assert.sameValue(s[len - 2], "last");
+
+  // unshift
+  const u = { length: len, [mid]: "mid" };
+  assert.sameValue(Array.prototype.unshift.call(u, "a", "b"), len + 2);
+  assert.sameValue(u.length, len + 2);
+  assert.sameValue(u[0], "a");
+  assert.sameValue(u[1], "b");
+  assert.sameValue(mid in u, false);
+  assert.sameValue(u[mid + 2], "mid");
+
+  // splice (delete > insert, delete < insert, and pure deletion above MaxArrayIndex)
+  const sp1 = { length: len, [mid]: "mid", [len - 1]: "end" };
+  const removed1 = Array.prototype.splice.call(sp1, mid, 5, "x");
+  assert.sameValue(removed1.length, 5);
+  assert.sameValue(removed1[0], "mid");
+  assert.sameValue(1 in removed1, false);
+  assert.sameValue(sp1.length, len - 4);
+  assert.sameValue(sp1[mid], "x");
+  assert.sameValue(sp1[len - 5], "end");
+  assert.sameValue((len - 1) in sp1, false);
+
+  const sp2 = { length: len, [mid]: "mid" };
+  const removed2 = Array.prototype.splice.call(sp2, mid - 1, 1, "a", "b", "c");
+  assert.sameValue(removed2.length, 1);
+  assert.sameValue(0 in removed2, false);
+  assert.sameValue(sp2.length, len + 2);
+  assert.sameValue(sp2[mid - 1], "a");
+  assert.sameValue(sp2[mid + 1], "c");
+  assert.sameValue(sp2[mid + 2], "mid");
+
+  // copyWithin (forward and backward across large hole spans)
+  const cw = { length: len, [mid]: "mid", [len - 2]: "near-end" };
+  Array.prototype.copyWithin.call(cw, boundary, mid, len);
+  assert.sameValue(cw[boundary], "mid");
+  assert.sameValue(cw[boundary + (len - 2 - mid)], "near-end");
+  Array.prototype.copyWithin.call(cw, mid, boundary, boundary + 10);
+  assert.sameValue(cw[mid], "mid");
+
+  // reverse
+  const rev = { length: len, 1: "lo", [mid]: "mid", [len - 2]: "hi" };
+  Array.prototype.reverse.call(rev);
+  assert.sameValue(rev[1], "hi");
+  assert.sameValue(rev[len - 2], "lo");
+  assert.sameValue(rev[len - 1 - mid], "mid");
+  assert.sameValue(mid in rev, false);
+}
+
+// Non-plain ordinary built-in objects (Date, Map) also skip holes cleanly.
+for (const target of [new Date(0), new Map()]) {
+  target.length = 2 ** 50;
+  target[mid] = "val";
+  assert.sameValue(Array.prototype.indexOf.call(target, "val"), mid);
+  Array.prototype.reverse.call(target);
+  assert.sameValue(target[2 ** 50 - 1 - mid], "val");
+  assert.sameValue(mid in target, false);
+}
+
+// Exotic-index prototypes (String object, TypedArray) must still be observed.
+{
+  const strProto = new String("xyz");
+  const fromStr = Object.create(strProto);
+  Object.defineProperty(fromStr, "length", { value: 5 });
+  assert.sameValue(Array.prototype.indexOf.call(fromStr, "y"), 1);
+  assert.sameValue(Array.prototype.lastIndexOf.call(fromStr, "z"), 2);
+
+  const taProto = new Uint8Array([10, 20, 30]);
+  const fromTA = Object.create(taProto);
+  Object.defineProperty(fromTA, "length", { value: 5 });
+  assert.sameValue(Array.prototype.indexOf.call(fromTA, 20), 1);
+  assert.sameValue(Array.prototype.lastIndexOf.call(fromTA, 30), 2);
+}
