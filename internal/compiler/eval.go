@@ -210,6 +210,7 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 			Vars:        e.scope.Vars,
 			IsEvalOuter: true,
 		}
+		c.markEvalBindingsImmutable(e.callerEnvNode)
 		return e.callerEnvNode
 	}
 	var locals []*bytecode.EvalBindings
@@ -228,6 +229,7 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 			break
 		}
 	}
+	c.markEvalBindingsImmutable(tail)
 	cur := tail
 	for _, node := range slices.Backward(locals) {
 		c.step()
@@ -474,7 +476,8 @@ func (f *fn) evalEnvForChild() (innerReg int32, hasInnerReg bool, outerUpval int
 	firstInFn := true
 	for _, s := range scopes {
 		f.c.step()
-		if len(s.binds) == 0 {
+		bs := s.sortedBinds()
+		if len(bs) == 0 {
 			continue
 		}
 		s.captured = true
@@ -482,7 +485,6 @@ func (f *fn) evalEnvForChild() (innerReg int32, hasInnerReg bool, outerUpval int
 			f.allocEvalEnvReg(s)
 		}
 		if !s.hasEvalEnvDesc {
-			bs := s.sortedBinds()
 			regs := poll.MakeSlice[int32](f.c.poll, len(bs))
 			vars := poll.MakeSlice[bytecode.EvalVar](f.c.poll, len(bs))
 			for i, b := range bs {
@@ -546,7 +548,7 @@ func (f *fn) emitEvalEnvChain() {
 	}
 	for _, s := range f.openScopesOutermost() {
 		f.c.step()
-		if len(s.binds) == 0 || !s.hasEvalEnvDesc {
+		if !s.hasEvalEnvDesc {
 			continue
 		}
 		f.emit(bytecode.OpEvalEnv, s.evalEnvReg, s.evalEnvDescIdx, parentReg)
@@ -637,12 +639,12 @@ func (f *fn) evalSite() int32 {
 	firstInFn := true
 	for _, s := range scopes {
 		f.c.step()
-		s.captured = true
-		if len(s.binds) == 0 && !f.isVarEnvScope(s) {
+		bs := s.sortedBinds()
+		if len(bs) == 0 && !f.isVarEnvScope(s) {
 			continue
 		}
+		s.captured = true
 		if s.localEvalBindings == nil {
-			bs := s.sortedBinds()
 			vars := poll.MakeSlice[bytecode.EvalVar](f.c.poll, len(bs))
 			for i, b := range bs {
 				f.c.step()

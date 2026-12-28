@@ -8,8 +8,21 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
+
+// prefixName returns prefix+name, failing if the result exceeds the active string length limit.
+func (f *fn) prefixName(n ast.Node, prefix, name wtf8.String) wtf8.String {
+	if len(name) > limits.StringLength()-len(prefix) {
+		f.c.fail(n, "string length limit exceeded")
+	}
+	return wtf8.Concat(f.c.poll, prefix, name)
+}
+
+func (f *fn) privateBindName(p *ast.PrivateName) string {
+	return string(f.prefixName(p, "#", identWTF8(p.Name)))
+}
 
 // defaultConstructor returns the code of the constructor of a class that does not write one.
 func (c *compiler) defaultConstructor(name wtf8.String, derived bool) *bytecode.Func {
@@ -120,10 +133,11 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		if !ok || m.Computed {
 			continue
 		}
-		if f.scope.lookup("#"+p.Name) != nil {
+		pname := f.privateBindName(p)
+		if f.scope.lookup(pname) != nil {
 			continue
 		}
-		b := f.declare("#"+p.Name, bindPseudo)
+		b := f.declare(pname, bindPseudo)
 		isMethod := int32(0)
 		if m.Kind == ast.MemberMethod {
 			isMethod = 1
@@ -145,7 +159,8 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			continue
 		}
 		v := "%fieldkey" + strconv.Itoa(i)
-		f.declare(v, bindPseudo)
+		b := f.declare(v, bindPseudo)
+		b.evalHidden = true
 		if f.c.fieldKeys == nil {
 			f.c.fieldKeys = map[*ast.Function]string{}
 		}
@@ -247,14 +262,14 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				break
 			}
 			pname := m.Key.(*ast.PrivateName).Name
-			//ekuma:bounded-wtf8 validated JS identifier / private name UTF-8
-			fname := wtf8.String("#" + pname)
+			var pfx wtf8.String = "#"
 			switch m.Kind {
 			case ast.MemberGetter:
-				fname = "get " + fname
+				pfx = "get #"
 			case ast.MemberSetter:
-				fname = "set " + fname
+				pfx = "set #"
 			}
+			fname := f.prefixName(m.Key, pfx, identWTF8(pname))
 			if m.Static {
 				if m.Kind == ast.MemberGetter || m.Kind == ast.MemberSetter {
 					if idx, ok := staticPrivateAccessors[pname]; ok {
@@ -467,8 +482,7 @@ func (f *fn) fieldInit(m *ast.ClassMember, obj, k int32, private bool) int32 {
 	if fname, ok := keyName(m.Key, m.Computed); ok {
 		f.c.nameField(m.Value, fname)
 	} else if private {
-		//ekuma:bounded-wtf8 validated JS private name UTF-8
-		f.c.nameField(m.Value, wtf8.String("#"+m.Key.(*ast.PrivateName).Name))
+		f.c.nameField(m.Value, f.prefixName(m.Key, "#", identWTF8(m.Key.(*ast.PrivateName).Name)))
 	} else if name, ok := f.c.fieldKeys[m.Value]; ok {
 		b, _ := f.lookupLocal(name)
 		f.emit(bytecode.OpMove, b.reg, k, 0)
@@ -526,25 +540,31 @@ func (f *fn) decoratedMembers(n *ast.Class, state, ctor int32) {
 			k = f.propertyKey(m.Key, m.Computed)
 			v = f.newReg()
 			name, static := keyName(m.Key, m.Computed)
-			if private {
-				//ekuma:bounded-wtf8 validated JS private name UTF-8
-				name, static = wtf8.String("#"+m.Key.(*ast.PrivateName).Name), true
-			}
 			prefix := int32(bytecode.NamePrefixNone)
 			kind := int32(bytecode.ElemMethod)
+			var namePrefix wtf8.String
 			switch m.Kind {
 			case ast.MemberGetter:
 				prefix = bytecode.NamePrefixGet
-				if static {
-					name = "get " + name
-				}
+				namePrefix = "get "
 				kind = bytecode.ElemGetter
 			case ast.MemberSetter:
 				prefix = bytecode.NamePrefixSet
-				if static {
-					name = "set " + name
-				}
+				namePrefix = "set "
 				kind = bytecode.ElemSetter
+			}
+			if private {
+				var pfx wtf8.String = "#"
+				switch m.Kind {
+				case ast.MemberGetter:
+					pfx = "get #"
+				case ast.MemberSetter:
+					pfx = "set #"
+				}
+				name = f.prefixName(m.Key, pfx, identWTF8(m.Key.(*ast.PrivateName).Name))
+				static = true
+			} else if static && namePrefix != "" {
+				name = f.prefixName(m.Key, namePrefix, name)
 			}
 			elem |= kind
 			p := f.closure(m.Value, v, name)

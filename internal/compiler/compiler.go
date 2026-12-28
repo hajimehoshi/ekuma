@@ -99,6 +99,9 @@ type binding struct {
 	// catch marks a simple parameter of a catch clause.
 	catch bool
 
+	// evalHidden marks internal pseudo-bindings that direct eval must not capture.
+	evalHidden bool
+
 	// initialized is set once the code compiled from then on always runs after the binding
 	// got its first value.
 	initialized bool
@@ -945,6 +948,18 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 	return c.detachedSource || parentTable != c.lines
 }
 
+// markEvalBindingsImmutable records node so detachFuncStrings stops before
+// mutating pre-existing shared EvalBindings chains inherited from an outer scope.
+func (c *compiler) markEvalBindingsImmutable(node *bytecode.EvalBindings) {
+	if node == nil {
+		return
+	}
+	if c.detachedEvalBindings == nil {
+		c.detachedEvalBindings = make(map[*bytecode.EvalBindings]struct{})
+	}
+	c.detachedEvalBindings[node] = struct{}{}
+}
+
 // detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings
 // pin the parent program's backing source buffer.
 func (c *compiler) detachFuncStrings(b *bytecode.Func) {
@@ -1730,7 +1745,7 @@ func (s *scope) lookup(name string) *binding {
 	return nil
 }
 
-// sortedBinds returns the bindings of s sorted by name.
+// sortedBinds returns the eval-visible bindings of s sorted by name.
 func (s *scope) sortedBinds() []*binding {
 	if len(s.binds) == 0 {
 		return nil
@@ -1738,8 +1753,20 @@ func (s *scope) sortedBinds() []*binding {
 	if s.sortedBindsCache != nil {
 		return s.sortedBindsCache
 	}
-	//ekuma:bounded-stdlib clones local scope binding slice for deterministic eval-scope emission
-	bs := slices.Clone(s.binds)
+	var bs []*binding
+	for _, b := range s.binds {
+		s.fn.c.step()
+		if b.evalHidden {
+			continue
+		}
+		if bs == nil {
+			bs = poll.MakeSliceCap[*binding](s.fn.c.poll, 0, len(s.binds))
+		}
+		bs = append(bs, b)
+	}
+	if len(bs) == 0 {
+		return nil
+	}
 	poll.SortFunc(s.fn.c.poll, bs, poll.Interval, func(a, b *binding) int {
 		return strings.Compare(a.name, b.name)
 	})
