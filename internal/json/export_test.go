@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -19,10 +20,18 @@ func StringifyLimit(cx *engine.ExecutionContext, v, space value.Value, limit int
 
 var (
 	AppendQuote = appendQuote
-	ScanNumber  = scanNumber
-	ScanString  = scanString
 	Valid       = valid
 )
+
+func ScanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
+	f, end, _, ok := scanNumber(poller, s, i, i)
+	return f, end, ok
+}
+
+func ScanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.String, int, bool, bool) {
+	str, end, _, sliced, ok := scanString(poller, s, i, i, b)
+	return str, end, sliced, ok
+}
 
 const (
 	MaxRetainedValues = maxRetainedValues

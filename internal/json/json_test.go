@@ -1157,3 +1157,91 @@ func TestParseSubChunkWhitespacePolls(t *testing.T) {
 		}
 	})
 }
+
+func TestParseNearChunkTokensPoll(t *testing.T) {
+	sentinel := errors.New("interrupted")
+	runInterrupted := func(fn func()) (interrupted bool) {
+		defer func() {
+			if r := recover(); r != nil {
+				if sig, ok := r.(*value.InterruptSignal); ok && sig.Cause == sentinel {
+					interrupted = true
+					return
+				}
+				return
+			}
+		}()
+		fn()
+		return false
+	}
+
+	t.Run("NearChunkStringsInArray", func(t *testing.T) {
+		// 65,534-byte string token (total 65,536 bytes with quotes) does not poll inside scanString;
+		// lastPollPos must not reset, so an array of several such strings polls promptly.
+		item := `"` + strings.Repeat("a", poll.Interval-2) + `"`
+		text := wtf8.String("[" + strings.Repeat(item+",", 4) + item + "]")
+		cx, host := engine.NewExecutionContext(nil)
+		host.Interrupt(sentinel)
+		var p json.Parser
+		if !runInterrupted(func() { p.Parse(cx, text) }) {
+			t.Errorf("Parser.Parse on near-chunk strings did not poll")
+		}
+	})
+
+	t.Run("NearChunkInvalidNumber", func(t *testing.T) {
+		// Invalid number with 65,535 digits followed by '.' fails in scanNumber without polling
+		// inside skipDigits; fail() must flush the unpolled bytes and trigger the interrupt.
+		text := wtf8.String(strings.Repeat("1", poll.Interval-1) + ".")
+		cx, host := engine.NewExecutionContext(nil)
+		host.Interrupt(sentinel)
+		var p json.Parser
+		if !runInterrupted(func() { p.Parse(cx, text) }) {
+			t.Errorf("Parser.Parse on near-chunk invalid number did not poll")
+		}
+	})
+}
+
+func TestRawJSONMultiRunNumberPolls(t *testing.T) {
+	sentinel := errors.New("interrupted")
+	runInterrupted := func(fn func()) (interrupted bool) {
+		defer func() {
+			if r := recover(); r != nil {
+				if sig, ok := r.(*value.InterruptSignal); ok && sig.Cause == sentinel {
+					interrupted = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		fn()
+		return false
+	}
+
+	t.Run("SingleCallThreeSubChunkRuns", func(t *testing.T) {
+		// Three digit runs each just under scanStep (~192 KiB total) must poll within one call.
+		run := strings.Repeat("0", poll.Interval-16)
+		text := wtf8.String("1" + run + ".1" + run + "e1" + run)
+		cx, host := engine.NewExecutionContext(nil)
+		host.Interrupt(sentinel)
+		s := cx.NewString(text)
+		if !runInterrupted(func() { json.RawJSON(cx, s) }) {
+			t.Errorf("RawJSON on multi-run number did not poll")
+		}
+	})
+
+	t.Run("RepeatedSubChunkNumbersFlushWork", func(t *testing.T) {
+		text := wtf8.String("1" + strings.Repeat("0", poll.Interval/4))
+		cx, host := engine.NewExecutionContext(nil)
+		host.Interrupt(sentinel)
+		s := cx.NewString(text)
+		interrupted := false
+		for range 8 {
+			if runInterrupted(func() { json.RawJSON(cx, s) }) {
+				interrupted = true
+				break
+			}
+		}
+		if !interrupted {
+			t.Errorf("repeated RawJSON sub-chunk numbers did not flush cumulative work")
+		}
+	})
+}

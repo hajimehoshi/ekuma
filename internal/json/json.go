@@ -38,9 +38,9 @@ func isDigit(c byte) bool {
 	return c >= '0' && c <= '9'
 }
 
-// scanNumber scans a number at i and returns its value. poller, which may be nil, is called now and
-// then while a long number is scanned, and may stop the scan by panicking.
-func scanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
+// scanNumber scans a number at i and returns its value, end offset, updated lastPoll offset, and ok.
+// poller, which may be nil, is called now and then while a long number is scanned, and may stop the scan by panicking.
+func scanNumber(poller poll.Poller, s wtf8.String, i, lastPoll int) (float64, int, int, bool) {
 	start := i
 	neg := false
 	if i < len(s) && s[i] == '-' {
@@ -48,7 +48,7 @@ func scanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
 		i++
 	}
 	if i >= len(s) || !isDigit(s[i]) {
-		return 0, i, false
+		return 0, i, lastPoll, false
 	}
 	var n int64
 	digits := 0
@@ -62,7 +62,8 @@ func scanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
 			digits++
 		}
 		if i < len(s) && isDigit(s[i]) {
-			end := skipDigits(poller, s, i)
+			var end int
+			end, lastPoll = skipDigits(poller, s, i, lastPoll)
 			digits += end - i
 			i = end
 		}
@@ -71,9 +72,9 @@ func scanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
 	if i < len(s) && s[i] == '.' {
 		i++
 		if i >= len(s) || !isDigit(s[i]) {
-			return 0, i, false
+			return 0, i, lastPoll, false
 		}
-		i = skipDigits(poller, s, i)
+		i, lastPoll = skipDigits(poller, s, i, lastPoll)
 		exact = false
 	}
 	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
@@ -82,40 +83,48 @@ func scanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
 			i++
 		}
 		if i >= len(s) || !isDigit(s[i]) {
-			return 0, i, false
+			return 0, i, lastPoll, false
 		}
-		i = skipDigits(poller, s, i)
+		i, lastPoll = skipDigits(poller, s, i, lastPoll)
 		exact = false
 	}
 	if !exact {
-		return numconv.ParseValidatedDecimal(poller, string(s[start:i])), i, true
+		return numconv.ParseValidatedDecimal(poller, string(s[start:i])), i, lastPoll, true
 	}
 	f := float64(n)
 	if neg {
 		f = -f
 	}
-	return f, i, true
+	return f, i, lastPoll, true
+}
+
+func finishSkipNumber(poller poll.Poller, i, lastPoll int, ok bool) (int, bool) {
+	if rem := i - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
+	}
+	return i, ok
 }
 
 // skipNumber scans a number at i without computing its value.
 func skipNumber(poller poll.Poller, s wtf8.String, i int) (int, bool) {
+	lastPoll := i
 	if i < len(s) && s[i] == '-' {
 		i++
 	}
 	if i >= len(s) || !isDigit(s[i]) {
-		return i, false
+		return finishSkipNumber(poller, i, lastPoll, false)
 	}
 	if s[i] == '0' {
 		i++
 	} else {
-		i = skipDigits(poller, s, i+1)
+		i, lastPoll = skipDigits(poller, s, i+1, lastPoll)
 	}
 	if i < len(s) && s[i] == '.' {
 		i++
 		if i >= len(s) || !isDigit(s[i]) {
-			return i, false
+			return finishSkipNumber(poller, i, lastPoll, false)
 		}
-		i = skipDigits(poller, s, i+1)
+		i, lastPoll = skipDigits(poller, s, i+1, lastPoll)
 	}
 	if i < len(s) && (s[i] == 'e' || s[i] == 'E') {
 		i++
@@ -123,50 +132,70 @@ func skipNumber(poller poll.Poller, s wtf8.String, i int) (int, bool) {
 			i++
 		}
 		if i >= len(s) || !isDigit(s[i]) {
-			return i, false
+			return finishSkipNumber(poller, i, lastPoll, false)
 		}
-		i = skipDigits(poller, s, i+1)
+		i, lastPoll = skipDigits(poller, s, i+1, lastPoll)
 	}
-	return i, true
+	return finishSkipNumber(poller, i, lastPoll, true)
 }
 
 // scanStep is the number of bytes that a scan of a long token or run of white space covers
 // between two calls of its poll function.
 const scanStep = 1 << 16
 
-// skipDigits returns the end of the run of digits in s from i, calling poller between the steps of
-// a long run.
-func skipDigits(poller poll.Poller, s wtf8.String, i int) int {
+// skipDigits returns the end of the run of digits in s from i and the updated lastPoll offset,
+// calling poller between the steps of a long run.
+func skipDigits(poller poll.Poller, s wtf8.String, i, lastPoll int) (int, int) {
 	for {
-		end := i + min(scanStep, len(s)-i)
+		chunk := scanStep
+		if poller != nil {
+			if i-lastPoll >= scanStep {
+				poller.Poll()
+				lastPoll = i
+			}
+			chunk = scanStep - (i - lastPoll)
+		}
+		end := i + min(chunk, len(s)-i)
+		//ekuma:bounded-chunk scans at most scanStep bytes between cumulative polls
 		for i < end && isDigit(s[i]) {
 			i++
 		}
 		if i < end || i == len(s) {
-			return i
+			return i, lastPoll
 		}
 		if poller != nil {
 			poller.Poll()
+			lastPoll = i
 		}
 	}
 }
 
-// scanString scans a string whose opening quote is at i and returns its contents.
+// scanString scans a string whose opening quote is at i and returns its contents, end offset,
+// updated lastPoll offset, whether it is sliced from s, and whether it is valid.
 // The contents of a string without escapes are a substring of s, and sliced is true.
 // Otherwise they are built in b, which [scanString] resets first, and sliced is false.
 // poller is as for [scanNumber].
-func scanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.String, int, bool, bool) {
+func scanString(poller poll.Poller, s wtf8.String, i, lastPoll int, b *wtf8.Buffer) (wtf8.String, int, int, bool, bool) {
 	start := i + 1
 	i = start
 	for i < len(s) {
-		end := i + min(scanStep, len(s)-i)
+		chunk := scanStep
+		if poller != nil {
+			if i-lastPoll >= scanStep {
+				poller.Poll()
+				lastPoll = i
+			}
+			chunk = scanStep - (i - lastPoll)
+		}
+		end := i + min(chunk, len(s)-i)
+		//ekuma:bounded-chunk scans at most scanStep bytes between cumulative polls
 		for i < end {
 			c := s[i]
 			if c == '"' {
-				return s[start:i], i + 1, true, true
+				return s[start:i], i + 1, lastPoll, true, true
 			}
 			if c < 0x20 {
-				return "", i, false, false
+				return "", i, lastPoll, false, false
 			}
 			if c == '\\' {
 				goto escaped
@@ -175,9 +204,10 @@ func scanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.
 		}
 		if i < len(s) && poller != nil {
 			poller.Poll()
+			lastPoll = i
 		}
 	}
-	return "", i, false, false
+	return "", i, lastPoll, false, false
 
 escaped:
 	// The string has escapes. b joins the halves of a pair that an escape and the text around it form.
@@ -189,6 +219,9 @@ escaped:
 	}
 	writePolled(s[start:i])
 	var pace poll.Pacer
+	if start > lastPoll {
+		pace.Steps(poller, start-lastPoll)
+	}
 	for {
 		run := i
 		for i < len(s) && s[i] != '"' && s[i] != '\\' && s[i] >= 0x20 {
@@ -197,18 +230,18 @@ escaped:
 		}
 		if i >= len(s) || s[i] < 0x20 {
 			pace.Flush(poller)
-			return "", i, false, false
+			return "", i, i, false, false
 		}
 		writePolled(s[run:i])
 		if s[i] == '"' {
 			pace.Flush(poller)
-			return b.String(poller), i + 1, false, true
+			return b.String(poller), i + 1, i + 1, false, true
 		}
 		escape := i
 		i++
 		if i >= len(s) {
 			pace.Flush(poller)
-			return "", i, false, false
+			return "", i, i, false, false
 		}
 		c := s[i]
 		switch c {
@@ -230,19 +263,19 @@ escaped:
 				i++
 				if i >= len(s) {
 					pace.Flush(poller)
-					return "", i, false, false
+					return "", i, i, false, false
 				}
 				d := numconv.DigitValue(s[i])
 				if d >= 16 {
 					pace.Flush(poller)
-					return "", i, false, false
+					return "", i, i, false, false
 				}
 				u = u<<4 | uint16(d)
 			}
 			b.WriteUnit(poller, u)
 		default:
 			pace.Flush(poller)
-			return "", i, false, false
+			return "", i, i, false, false
 		}
 		i++
 		pace.Steps(poller, i-escape)

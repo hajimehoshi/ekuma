@@ -199,12 +199,9 @@ func (p *Parser) skipSpace() {
 // parseString parses a string, whose opening quote is at the current position, and returns its
 // contents and whether they are a sub-slice of the source text.
 func (p *Parser) parseString() (wtf8.String, bool) {
-	start := p.pos
-	str, end, sliced, ok := scanString(p.cx, p.src, p.pos, &p.buf)
+	str, end, lastPoll, sliced, ok := scanString(p.cx, p.src, p.pos, p.lastPollPos, &p.buf)
 	p.pos = end
-	if end-start >= scanStep {
-		p.lastPollPos = end
-	}
+	p.lastPollPos = lastPoll
 	if !ok {
 		p.fail()
 	}
@@ -308,11 +305,9 @@ func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 			p.literal("null")
 			v = value.Null
 		default:
-			n, end, ok := scanNumber(cx, src, p.pos)
+			n, end, lastPoll, ok := scanNumber(cx, src, p.pos, p.lastPollPos)
 			p.pos = end
-			if end-start >= scanStep {
-				p.lastPollPos = end
-			}
+			p.lastPollPos = lastPoll
 			if !ok {
 				p.fail()
 			}
