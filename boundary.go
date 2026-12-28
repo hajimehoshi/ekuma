@@ -15,6 +15,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+	"github.com/hajimehoshi/ekuma/internal/xerrors"
 )
 
 func (v Value) owner() *VM {
@@ -220,6 +221,106 @@ func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engin
 	}
 	vm.checkEntryShadowRealm(cx, spec)
 	return vm.run(ctx, cx, fn)
+}
+
+// withVMContext runs body inside vm's context, interruption, Goexit, and poisoning lifecycle.
+// When armAsync is true, it enters poll depth and arms a deduplicated context.AfterFunc
+// interrupt request for ctx.
+func withVMContext[T any](
+	ctx context.Context,
+	vm *VM,
+	cx *engine.ExecutionContext,
+	armAsync bool,
+	body func() (T, error),
+) (res T, err error) {
+	if err = vm.resume(); err != nil {
+		return res, err
+	}
+	if ctx.Err() != nil {
+		return res, vm.cancel(context.Cause(ctx))
+	}
+	if armAsync {
+		vm.e.EnterPoll()
+	}
+	vm.ctxs = append(vm.ctxs, ctx)
+	var stop func() bool
+	var req *interruptRequest
+	if armAsync {
+		if done := ctx.Done(); done != nil {
+			alreadyArmed := false
+			//ekuma:bounded-loop scans active vm.ctxs bounded by reentrant Go-to-JS call stack depth
+			for _, prev := range vm.ctxs[:len(vm.ctxs)-1] {
+				if prev.Done() == done {
+					alreadyArmed = true
+					break
+				}
+			}
+			if !alreadyArmed {
+				req = &interruptRequest{}
+				stop = context.AfterFunc(ctx, func() {
+					vm.interrupts.request(vm.e, req, context.Cause(ctx))
+				})
+			}
+		}
+	}
+	var finished bool
+	defer func() {
+		if armAsync {
+			vm.e.LeavePoll()
+		}
+		n := len(vm.ctxs) - 1
+		vm.ctxs[n] = nil
+		vm.ctxs = vm.ctxs[:n]
+		if stop != nil && !stop() {
+			vm.interrupts.release(vm.e, req)
+		}
+		if r := recover(); r != nil {
+			var zero T
+			res, err = zero, publicErrorIn(vm, cx, vm.e.RecoverInterrupt(r))
+			return
+		}
+		if !finished {
+			// runtime.Goexit unwound body before it reached the engine boundary.
+			vm.e.Discard()
+			return
+		}
+		if err != nil {
+			err = vm.operationError(cx, err)
+		}
+	}()
+	res, err = body()
+	finished = true
+	if !isFatalEngineError(err) {
+		vm.e.CheckInterruption()
+		vm.checkInterrupt()
+	}
+	return res, err
+}
+
+func isFatalEngineError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if _, ok := errors.AsType[*engine.InterruptedError](err); ok {
+		return true
+	}
+	_, ok := errors.AsType[*xerrors.InternalError](err)
+	return ok
+}
+
+func (vm *VM) operationError(cx *engine.ExecutionContext, err error) error {
+	if _, ok := errors.AsType[*engine.InterruptedError](err); ok {
+		if !vm.e.InHostCall() {
+			vm.e.Discard()
+		}
+	} else if failure, ok := errors.AsType[*xerrors.InternalError](err); ok {
+		if vm.e.InHostCall() {
+			vm.e.RecoverInterrupt(failure)
+		} else {
+			vm.e.Discard()
+		}
+	}
+	return publicErrorIn(vm, cx, err)
 }
 
 func (vm *VM) checkEntryShadowRealm(cx *engine.ExecutionContext, spec entrySpec) {

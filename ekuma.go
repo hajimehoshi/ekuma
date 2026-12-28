@@ -258,33 +258,19 @@ func (p *contextPoller) ChargeAlloc(bytes int) {
 func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) (T, error)) (result T, err error) {
 	if vm != nil {
 		vm.initIfNeeded()
-		if err = vm.resume(); err != nil {
-			return result, err
-		}
+		return withVMContext(ctx, vm, nil, false, func() (T, error) {
+			return f(&contextPoller{
+				vm:   vm,
+				done: ctx.Done(),
+			})
+		})
 	}
 	if ctx.Err() != nil {
-		err = context.Cause(ctx)
-		if vm != nil {
-			err = vm.cancel(err)
-		}
-		return result, err
+		return result, context.Cause(ctx)
 	}
-	var finished bool
-	if vm != nil {
-		vm.ctxs = append(vm.ctxs, ctx)
-		defer func() {
-			n := len(vm.ctxs) - 1
-			vm.ctxs[n] = nil
-			vm.ctxs = vm.ctxs[:n]
-		}()
-	}
-	done := ctx.Done()
 	defer func() {
 		r := recover()
 		if r == nil {
-			if !finished && vm != nil {
-				vm.e.Discard()
-			}
 			return
 		}
 		var zero T
@@ -292,24 +278,12 @@ func pollContext[T any](ctx context.Context, vm *VM, f func(poller poll.Poller) 
 			result, err = zero, context.Cause(ctx)
 			return
 		}
-		if vm == nil {
-			panic(r)
-		}
-		result, err = zero, publicErrorIn(vm, nil, vm.e.RecoverInterrupt(r))
+		panic(r)
 	}()
 	result, err = f(&contextPoller{
-		vm:   vm,
-		done: done,
+		done: ctx.Done(),
 	})
-	finished = true
-	if vm == nil {
-		return result, publicErrorIn(nil, nil, err)
-	}
-	if !isFatalEngineError(err) {
-		vm.e.CheckInterruption()
-		vm.checkInterrupt()
-	}
-	return result, vm.operationError(nil, err)
+	return result, publicErrorIn(nil, nil, err)
 }
 
 // thrownValue returns the JavaScript exception for a host error.

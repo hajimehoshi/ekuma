@@ -317,7 +317,9 @@ context-free paths. Thin `*Unpolled` wrappers (such as `wtf8.CloneUnpolled` or
 clarity, and remain restricted to context-free paths (`TestUnpolledCallerBoundary`).
 
 Ekuma trusts the Go host. The entry points in `boundary.go` check ownership in a single
-pass over arguments or callback results. A foreign `Value` or `*Module` causes a panic
+pass over arguments or callback results, and `withVMContext` in `boundary.go` centralizes
+the VM context stack, cancellation, `runtime.Goexit`, and poisoning lifecycle for both
+execution and parsing (`TestSingleVMBoundaryLifecycle`). A foreign `Value` or `*Module` causes a panic
 without invalidating its owner. For errors from a `Func`, module loader, or
 `PromiseResolver.Reject`, the first
 `*ScriptError` matched by `errors.AsType` supplies the value to check. If none matches, the

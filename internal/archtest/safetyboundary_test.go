@@ -1280,10 +1280,9 @@ func TestHostEntryPoisonBoundary(t *testing.T) {
 			"ekuma.VM.callHost":       true,
 			"ekuma.VM.checkReentry":   true,
 			"ekuma.VM.initIfNeeded":   true,
-			"ekuma.VM.run":            true,
 			"ekuma.VM.cancel":         true,
 			"ekuma.VM.operationError": true,
-			"ekuma.pollContext":       true,
+			"ekuma.withVMContext":     true,
 		}
 		usedDiscard := map[string]bool{}
 
@@ -1696,6 +1695,127 @@ func TestNoGoroutine(t *testing.T) {
 					}
 					return true
 				})
+			}
+		}
+	})
+}
+
+// TestSingleVMBoundaryLifecycle checks that direct mutations of VM.ctxs and calls to
+// (*engine.Host).RecoverInterrupt in root package ekuma stay confined to the unified
+// boundary helpers in boundary.go (plus (*VM).recoverStop for resume/cancel).
+func TestSingleVMBoundaryLifecycle(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var ekumaPkg *checkedPackage
+		var enginePkg *checkedPackage
+		for i := range prog.pkgs {
+			switch prog.pkgs[i].path {
+			case modulePath:
+				ekumaPkg = &prog.pkgs[i]
+			case modulePath + "/internal/runtime/engine":
+				enginePkg = &prog.pkgs[i]
+			}
+		}
+		if ekumaPkg == nil || enginePkg == nil {
+			t.Fatalf("missing packages: ekuma=%v engine=%v", ekumaPkg != nil, enginePkg != nil)
+		}
+
+		vmTypeObj, ok := ekumaPkg.pkg.Scope().Lookup("VM").(*types.TypeName)
+		if !ok {
+			t.Fatal("ekuma.VM not found")
+		}
+		vmStruct, ok := vmTypeObj.Type().Underlying().(*types.Struct)
+		if !ok {
+			t.Fatal("ekuma.VM is not a struct")
+		}
+		var ctxsField *types.Var
+		for f := range vmStruct.Fields() {
+			if f.Name() == "ctxs" {
+				ctxsField = f
+				break
+			}
+		}
+		if ctxsField == nil {
+			t.Fatal("ekuma.VM.ctxs not found")
+		}
+
+		hostTypeObj, ok := enginePkg.pkg.Scope().Lookup("Host").(*types.TypeName)
+		if !ok {
+			t.Fatal("runtime/engine.Host not found")
+		}
+		recoverObj, _, _ := types.LookupFieldOrMethod(types.NewPointer(hostTypeObj.Type()), false, enginePkg.pkg, "RecoverInterrupt")
+		recoverFn, ok := recoverObj.(*types.Func)
+		if !ok {
+			t.Fatal("(*runtime/engine.Host).RecoverInterrupt not found")
+		}
+		recoverFn = recoverFn.Origin()
+
+		ctxsAllow := map[string]string{
+			"ekuma.withVMContext": "boundary.go",
+		}
+		recoverAllow := map[string]string{
+			"ekuma.withVMContext":     "boundary.go",
+			"ekuma.VM.operationError": "boundary.go",
+			"ekuma.VM.recoverStop":    "vm.go",
+		}
+		usedCtxs := map[string]bool{}
+		usedRecover := map[string]bool{}
+
+		for _, file := range ekumaPkg.files {
+			filename := filepath.Base(ekumaPkg.fset.Position(file.Pos()).Filename)
+			if strings.HasSuffix(filename, "_test.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil {
+					continue
+				}
+				owner := shortOwner(ekumaPkg, fn)
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.AssignStmt:
+						for _, lhs := range n.Lhs {
+							target := ast.Unparen(lhs)
+							if idx, ok := target.(*ast.IndexExpr); ok {
+								target = ast.Unparen(idx.X)
+							}
+							sel, ok := target.(*ast.SelectorExpr)
+							if !ok {
+								continue
+							}
+							if used(ekumaPkg.info.Uses[sel.Sel]) != ctxsField {
+								continue
+							}
+							if wantFile := ctxsAllow[owner]; wantFile != "" && filename == wantFile {
+								usedCtxs[owner] = true
+							} else {
+								t.Errorf("%v: %s mutates VM.ctxs directly (must route through withVMContext in boundary.go)", ekumaPkg.fset.Position(sel.Pos()), owner)
+							}
+						}
+					case *ast.Ident:
+						if used(ekumaPkg.info.Uses[n]) != recoverFn {
+							return true
+						}
+						if wantFile := recoverAllow[owner]; wantFile != "" && filename == wantFile {
+							usedRecover[owner] = true
+						} else {
+							t.Errorf("%v: %s calls (*engine.Host).RecoverInterrupt directly (must route through boundary.go)", ekumaPkg.fset.Position(n.Pos()), owner)
+						}
+					}
+					return true
+				})
+			}
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(ctxsAllow)) {
+			if !usedCtxs[name] {
+				t.Errorf("%s needs no VM.ctxs mutation allowlist entry", name)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(recoverAllow)) {
+			if !usedRecover[name] {
+				t.Errorf("%s needs no RecoverInterrupt allowlist entry", name)
 			}
 		}
 	})
