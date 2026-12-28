@@ -642,13 +642,12 @@ func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 // dst must have length at least (limit+63)/64.
 func MarkReads(code []Instr, pc int, dst []uint64, limit int) {
 	in, x, ops := instrAt(code, pc)
-	ops.markRegs(in, x, ops.Reads, dst, limit)
 	meta := opcodes[in.Op].meta
+	skipReg := -1
 	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 {
-		if reg := int(in.B) + 2; reg >= 0 && reg < limit {
-			dst[reg/64] &^= 1 << uint(reg%64)
-		}
+		skipReg = int(in.B) + 2
 	}
+	ops.markRegs(in, x, ops.Reads, dst, limit, skipReg)
 	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
 		//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 		for reg := max(int(in.A-in.C), 0); reg < min(int(in.A), limit); reg++ {
@@ -661,7 +660,7 @@ func MarkReads(code []Instr, pc int, dst []uint64, limit int) {
 // dst must have length at least (limit+63)/64.
 func MarkWrites(code []Instr, pc int, dst []uint64, limit int) {
 	in, x, ops := instrAt(code, pc)
-	ops.markRegs(in, x, ops.Writes, dst, limit)
+	ops.markRegs(in, x, ops.Writes, dst, limit, -1)
 	if opcodes[in.Op].meta&metaWritesNextIterA != 0 && pc+2 < len(code) {
 		if reg := int(code[pc+2].A); reg >= 0 && reg < limit {
 			dst[reg/64] |= 1 << uint(reg%64)
@@ -669,7 +668,7 @@ func MarkWrites(code []Instr, pc int, dst []uint64, limit int) {
 	}
 }
 
-func (ops *operands) markRegs(in, x Instr, rs []Regs, dst []uint64, limit int) {
+func (ops *operands) markRegs(in, x Instr, rs []Regs, dst []uint64, limit, skipReg int) {
 	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 	for _, r := range rs {
 		start := operand(in, x, r.At)
@@ -694,7 +693,9 @@ func (ops *operands) markRegs(in, x Instr, rs []Regs, dst []uint64, limit int) {
 		//ekuma:bounded-loop operand-flow analysis over register range bounded by NumRegs (<= 65535)
 		//ekuma:bounded-narrow register index bounded by bytecode register count (<= 65535)
 		for reg := int(max(first, 0)); reg < end; reg++ {
-			dst[reg/64] |= 1 << uint(reg%64)
+			if reg != skipReg {
+				dst[reg/64] |= 1 << uint(reg%64)
+			}
 		}
 	}
 }

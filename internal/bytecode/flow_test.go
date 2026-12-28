@@ -572,3 +572,30 @@ func TestFusionStepFlags(t *testing.T) {
 		t.Error("OpGetPropChain must be coupled without FlagFuseNext")
 	}
 }
+
+func TestMarkReadsAdditive(t *testing.T) {
+	code := []bytecode.Instr{
+		{
+			Op: bytecode.OpSuperSpread,
+			A:  0,
+			B:  1,
+			C:  1,
+		},
+	}
+
+	// Pre-existing bit at B+2 (reg 3) must not be cleared by OpSuperSpread(C=1).
+	dst := []uint64{1 << 3}
+	bytecode.MarkReads(code, 0, dst, 8)
+	const wantWithExisting = (1 << 1) | (1 << 2) | (1 << 3)
+	if dst[0] != wantWithExisting {
+		t.Errorf("MarkReads with pre-existing bit 3: got %#b, want %#b", dst[0], wantWithExisting)
+	}
+
+	// Starting from empty bitset, OpSuperSpread(C=1) must not set bit B+2 (reg 3).
+	empty := []uint64{0}
+	bytecode.MarkReads(code, 0, empty, 8)
+	const wantEmpty = (1 << 1) | (1 << 2)
+	if empty[0] != wantEmpty {
+		t.Errorf("MarkReads from empty bitset: got %#b, want %#b", empty[0], wantEmpty)
+	}
+}
