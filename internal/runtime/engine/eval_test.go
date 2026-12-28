@@ -1264,3 +1264,53 @@ func TestEvalEnvBatchCaptureOrder(t *testing.T) {
 		t.Errorf("batch capture result = %q, want %q", got, want)
 	}
 }
+
+func TestDirectEvalCaptureLocalBatchReusesOpenUpvals(t *testing.T) {
+	cx := newTestContext(t)
+	var headBefore, headAfter **heap.Upvalue
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("snapBefore"), cx.NewFunction("snapBefore", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		headBefore = engine.OpenUpvalsHead(cx)
+		return heap.Undefined
+	}), heap.FlagsData)
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("snapAfter"), cx.NewFunction("snapAfter", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		headAfter = engine.OpenUpvalsHead(cx)
+		return heap.Undefined
+	}), heap.FlagsData)
+
+	const nVars = 20
+	var sb strings.Builder
+	sb.WriteString("function run() {\n")
+	for i := range nVars {
+		fmt.Fprintf(&sb, "let v%d = %d;\n", i, i)
+	}
+	sb.WriteString("let high = 100;\n")
+	sb.WriteString("let holdHigh = () => ++high;\n")
+	var expr strings.Builder
+	for i := range nVars {
+		if i > 0 {
+			expr.WriteString(" + ")
+		}
+		fmt.Fprintf(&expr, "v%d", i)
+	}
+	// Open v0..v19 and high before the loop so repeated direct evals hit existing open upvalues.
+	fmt.Fprintf(&sb, "let prime = () => %s;\n", expr.String())
+	sb.WriteString("snapBefore();\n")
+	sb.WriteString("let total = 0;\n")
+	fmt.Fprintf(&sb, "for (let k = 0; k < 50; k++) {\n\ttotal += eval(%q);\n}\n", expr.String())
+	sb.WriteString("snapAfter();\n")
+	sb.WriteString("return total + prime() + holdHigh();\n")
+	sb.WriteString("}\n")
+	sb.WriteString("run();\n")
+
+	v := evalHelperTestScript(t, cx, "direct-eval-reuse.js", sb.String())
+	if headBefore == nil || headAfter == nil {
+		t.Fatalf("expected non-empty openUpvals slice (before=%v, after=%v)", headBefore, headAfter)
+	}
+	if headBefore != headAfter {
+		t.Errorf("openUpvals backing array was reallocated during directEval existing-upvalue reuse (before=%p, after=%p)", headBefore, headAfter)
+	}
+	// 50 * sum(0..19) + sum(0..19) + 101 = 51 * 190 + 101 = 9791.
+	if got, want := v.Number(), 9791.0; got != want {
+		t.Errorf("run() = %v, want %v", got, want)
+	}
+}

@@ -671,19 +671,30 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 			})
 		}
 	}
+	pacer.Flush(poller)
+	if len(captures) > 0 {
+		ag.captureLocalBatch(poller, curFr, regs, captures, fnUpvals)
+	}
+}
+
+// captureLocalBatch sorts captures by open-upvalue index and merges them into fr's openUpvals
+// slice, populating dst[c.slot] for each capture.
+func (ag *agent) captureLocalBatch(poller poll.Poller, fr *frame, regs []heap.Value, captures []localCapture, dst []*heap.Upvalue) {
 	if len(captures) == 0 {
-		pacer.Flush(poller)
 		return
+	}
+	var base int
+	var openPtr *[]*heap.Upvalue
+	if fr.gen != nil {
+		openPtr = &fr.gen.openUpvals
+	} else {
+		base = fr.base
+		openPtr = &ag.openUpvals
 	}
 	poll.SortFunc(poller, captures, poll.Interval, func(a, b localCapture) int {
 		return cmp.Compare(a.index, b.index)
 	})
-	var openPtr *[]*heap.Upvalue
-	if curFr.gen != nil {
-		openPtr = &curFr.gen.openUpvals
-	} else {
-		openPtr = &ag.openUpvals
-	}
+	var pacer poll.Pacer
 	open := *openPtr
 	if len(open) == 0 || captures[0].index > open[len(open)-1].Index() {
 		need := len(open) + len(captures)
@@ -697,12 +708,12 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 		for _, c := range captures {
 			pacer.Step(poller)
 			if c.index == lastIdx {
-				fnUpvals[c.slot] = lastU
+				dst[c.slot] = lastU
 				continue
 			}
 			u := heap.NewOpenUpvalue(&regs[c.index-base], c.index)
 			open = append(open, u)
-			fnUpvals[c.slot] = u
+			dst[c.slot] = u
 			lastIdx = c.index
 			lastU = u
 		}
@@ -731,7 +742,7 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 		ou := open[oi]
 		for ci < len(captures) && captures[ci].index == cIdx {
 			pacer.Step(poller)
-			fnUpvals[captures[ci].slot] = ou
+			dst[captures[ci].slot] = ou
 			ci++
 		}
 		oi++
@@ -754,7 +765,7 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 			open = append(open, u)
 			for ci < len(captures) && captures[ci].index == cIdx {
 				pacer.Step(poller)
-				fnUpvals[captures[ci].slot] = u
+				dst[captures[ci].slot] = u
 				ci++
 			}
 		}
@@ -777,7 +788,7 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 			merged = append(merged, ou)
 			for ci < len(captures) && captures[ci].index == oIdx {
 				pacer.Step(poller)
-				fnUpvals[captures[ci].slot] = ou
+				dst[captures[ci].slot] = ou
 				ci++
 			}
 			oi++
@@ -786,7 +797,7 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 			merged = append(merged, u)
 			for ci < len(captures) && captures[ci].index == cIdx {
 				pacer.Step(poller)
-				fnUpvals[captures[ci].slot] = u
+				dst[captures[ci].slot] = u
 				ci++
 			}
 		}
@@ -803,7 +814,7 @@ func (ag *agent) fillClosureUpvals(curFr *frame, regs []heap.Value, descs []byte
 		merged = append(merged, u)
 		for ci < len(captures) && captures[ci].index == cIdx {
 			pacer.Step(poller)
-			fnUpvals[captures[ci].slot] = u
+			dst[captures[ci].slot] = u
 			ci++
 		}
 	}

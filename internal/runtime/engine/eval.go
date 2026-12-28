@@ -4,7 +4,6 @@
 package engine
 
 import (
-	"cmp"
 	"slices"
 	"strings"
 	"weak"
@@ -629,99 +628,6 @@ type evalEnv struct {
 }
 
 const evalCaptureBatchThreshold = 8
-
-// captureLocalBatch sorts captures by open-upvalue index and merges them into fr's openUpvals
-// slice in a single linear pass, populating dst[c.slot] for each capture.
-func (ag *agent) captureLocalBatch(poller poll.Poller, fr *frame, regs []heap.Value, captures []localCapture, dst []*heap.Upvalue) {
-	if len(captures) == 0 {
-		return
-	}
-	var base int
-	var openPtr *[]*heap.Upvalue
-	if fr.gen != nil {
-		openPtr = &fr.gen.openUpvals
-	} else {
-		base = fr.base
-		openPtr = &ag.openUpvals
-	}
-	poll.SortFunc(poller, captures, poll.Interval, func(a, b localCapture) int {
-		return cmp.Compare(a.index, b.index)
-	})
-	var pacer poll.Pacer
-	open := *openPtr
-	if len(open) == 0 || captures[0].index > open[len(open)-1].Index() {
-		need := len(open) + len(captures)
-		if need > cap(open) {
-			next := poll.MakeSliceCap[*heap.Upvalue](poller, len(open), max(need, len(open)+len(open)/4))
-			poll.Copy(poller, next, open)
-			open = next
-		}
-		lastIdx := -1
-		var lastU *heap.Upvalue
-		for _, c := range captures {
-			pacer.Step(poller)
-			if c.index == lastIdx {
-				dst[c.slot] = lastU
-				continue
-			}
-			u := heap.NewOpenUpvalue(&regs[c.index-base], c.index)
-			open = append(open, u)
-			dst[c.slot] = u
-			lastIdx = c.index
-			lastU = u
-		}
-		*openPtr = open
-		pacer.Flush(poller)
-		return
-	}
-	merged := poll.MakeSliceCap[*heap.Upvalue](poller, 0, len(open)+len(captures))
-	var oi, ci int
-	for oi < len(open) && ci < len(captures) {
-		pacer.Step(poller)
-		ou := open[oi]
-		oIdx := ou.Index()
-		cIdx := captures[ci].index
-		switch {
-		case oIdx < cIdx:
-			merged = append(merged, ou)
-			oi++
-		case oIdx == cIdx:
-			merged = append(merged, ou)
-			for ci < len(captures) && captures[ci].index == oIdx {
-				pacer.Step(poller)
-				dst[captures[ci].slot] = ou
-				ci++
-			}
-			oi++
-		default:
-			u := heap.NewOpenUpvalue(&regs[cIdx-base], cIdx)
-			merged = append(merged, u)
-			for ci < len(captures) && captures[ci].index == cIdx {
-				pacer.Step(poller)
-				dst[captures[ci].slot] = u
-				ci++
-			}
-		}
-	}
-	if oi < len(open) {
-		start := len(merged)
-		merged = merged[:start+len(open)-oi]
-		poll.Copy(poller, merged[start:], open[oi:])
-	}
-	for ci < len(captures) {
-		pacer.Step(poller)
-		cIdx := captures[ci].index
-		u := heap.NewOpenUpvalue(&regs[cIdx-base], cIdx)
-		merged = append(merged, u)
-		for ci < len(captures) && captures[ci].index == cIdx {
-			pacer.Step(poller)
-			dst[captures[ci].slot] = u
-			ci++
-		}
-	}
-	*openPtr = merged
-	pacer.Flush(poller)
-}
 
 // execEvalEnv ensures regs[i.A] holds a shared captured evalEnv for fp.EvalEnvs[i.B]
 // linked to the optional parent evalEnv in regs[i.C].
