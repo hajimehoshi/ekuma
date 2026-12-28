@@ -94,8 +94,14 @@ func isIdentifierName(s string, opts *Options) bool {
 			lastPoll = i
 		}
 		if i == 0 && !isIDStartRune(ver, r) || i > 0 && !isIDPartRune(ver, r) {
+			if rem := i - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+				poll.Work(poller, rem)
+			}
 			return false
 		}
+	}
+	if rem := len(s) - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
 	}
 	return true
 }
@@ -131,15 +137,21 @@ func appendWTF8(buf []byte, r rune) []byte {
 
 // hasLoneSurrogate reports whether the WTF-8 string s contains a surrogate.
 func (p *parser) hasLoneSurrogate(s string) bool {
-	lastPoll := 0
+	var lastPoll int
 	for i := 0; i+1 < len(s); i++ {
 		if i-lastPoll >= pollBytes {
 			p.poll()
 			lastPoll = i
 		}
 		if s[i] == 0xed && s[i+1] >= 0xa0 {
+			if rem := i - lastPoll; rem >= poll.WorkThreshold {
+				p.pacer.Steps(p.opts.Poll, rem)
+			}
 			return true
 		}
+	}
+	if rem := len(s) - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
 	}
 	return false
 }
@@ -246,19 +258,9 @@ func (p *parser) cloneBytes(buf []byte) string {
 		}
 		return string(buf)
 	}
-	poller.Poll()
-	var sb strings.Builder
-	//ekuma:bounded-chunk copies decoded literal buffer in poll.Chunk steps after polling
-	sb.Grow(len(buf))
-	poller.Poll()
-	for s := buf; len(s) > 0; {
-		end := min(len(s), poll.Chunk)
-		sb.Write(s[:end])
-		s = s[end:]
-		if len(s) > 0 {
-			poller.Poll()
-		}
-	}
+	var sb poll.StringBuilder
+	sb.Grow(poller, len(buf))
+	sb.Write(poller, buf)
 	return sb.String()
 }
 
@@ -281,6 +283,9 @@ func (p *parser) appendString(buf []byte, s string) []byte {
 
 func (p *parser) stripUnderscores(s string) string {
 	if p.opts.Poll == nil || len(s) <= pollBytes {
+		if len(s) >= poll.WorkThreshold {
+			p.pacer.Steps(p.opts.Poll, len(s))
+		}
 		//ekuma:bounded-stdlib bounded by pollBytes or chunks large numeric literals with polling
 		return strings.ReplaceAll(s, "_", "")
 	}
@@ -306,6 +311,9 @@ func (p *parser) stripUnderscores(s string) string {
 	}
 	if start < len(s) {
 		b.WriteString(p.opts.Poll, s[start:])
+	}
+	if rem := len(s) - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
 	}
 	return b.String()
 }
@@ -406,6 +414,9 @@ skip:
 				idLastPoll = end
 			}
 			end++
+		}
+		if rem := end - idLastPoll; rem >= poll.WorkThreshold {
+			p.pacer.Steps(p.opts.Poll, rem)
 		}
 		if end-pos > maxTokenBytes {
 			p.fail(pos, "identifier is too long")
@@ -666,6 +677,9 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 		}
 	}
 	if pos >= len(src) || (src[pos] != '\\' && src[pos] < utf8.RuneSelf) {
+		if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+			p.pacer.Steps(p.opts.Poll, rem)
+		}
 		p.pos = pos
 		return src[start:pos], false
 	}
@@ -734,6 +748,9 @@ func (p *parser) scanIdentName(start int) (name string, esc bool) {
 			p.fail(start, "identifier is too long")
 		}
 		pos += size
+	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
 	}
 	p.pos = pos
 	if esc {
@@ -812,6 +829,9 @@ func (p *parser) scanDigits(pos int, sep *bool) int {
 		*sep = true
 		pos++
 	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
+	}
 	return pos
 }
 
@@ -866,6 +886,9 @@ func (p *parser) scanNumber(start int) {
 					octal = false
 				}
 				pos++
+			}
+			if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+				p.pacer.Steps(p.opts.Poll, rem)
 			}
 			if octal {
 				t.num, _ = numconv.ParseRadixDigits(p.opts.Poll, src[start:pos], 8)
@@ -960,6 +983,9 @@ func (p *parser) scanRadix(start int, base int) {
 		sep = true
 		pos++
 	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
+	}
 	if pos == begin {
 		p.fail(pos, "invalid numeric literal")
 	}
@@ -1021,6 +1047,9 @@ func (p *parser) scanString(start int, quote byte) {
 			continue
 		}
 		if c == quote {
+			if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+				p.pacer.Steps(p.opts.Poll, rem)
+			}
 			if pos-(start+1) > maxTokenBytes {
 				p.fail(start, "string literal is too long")
 			}
@@ -1038,6 +1067,9 @@ func (p *parser) scanString(start int, quote byte) {
 		}
 	}
 
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
+	}
 	if pos-(start+1) > maxTokenBytes+2 {
 		p.fail(start, "string literal is too long")
 	}
@@ -1054,6 +1086,9 @@ func (p *parser) scanString(start int, quote byte) {
 		c := src[pos]
 		switch c {
 		case quote:
+			if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+				p.pacer.Steps(p.opts.Poll, rem)
+			}
 			if len(buf) > maxTokenBytes {
 				p.fail(start, "string literal is too long")
 			}
@@ -1301,6 +1336,9 @@ func (p *parser) scanTemplate(tokStart int) {
 		}
 		pos = p.pos
 	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
+	}
 
 	raw := literalText(src[contentStart:contentEnd])
 	if hasCR {
@@ -1358,6 +1396,9 @@ func (p *parser) normalizeTemplateRaw(tokStart int, s string) string {
 	if start < len(s) {
 		b.WriteString(p.opts.Poll, s[start:])
 	}
+	if rem := len(s) - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
+	}
 	if b.Len() > maxTokenBytes {
 		p.fail(tokStart, "template literal is too long")
 	}
@@ -1404,6 +1445,9 @@ func (p *parser) rescanRegExp() {
 		}
 		pos++
 	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
+	}
 	t := &p.t
 	t.kind = tRegExp
 	t.str = literalText(src[start+1 : pos])
@@ -1431,6 +1475,9 @@ func (p *parser) rescanRegExp() {
 			break
 		}
 		pos += size
+	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
 	}
 	t.raw = literalText(src[flagStart:pos])
 	p.pos = pos

@@ -225,18 +225,19 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 	var src wtf8.String
 	total := fixedLen + len(params) + len(body)
 	if opts.Poll == nil || total <= pollBytes {
+		if opts.Poll != nil && total >= poll.WorkThreshold {
+			poll.BeforeAllocBytes(opts.Poll, int64(total))
+		}
 		//ekuma:bounded-wtf8 ASCII wrapper concatenated with canonical WTF-8 params/body
 		src = wtf8.String(prefix) + params + mid + body + suffix
 	} else {
-		var b strings.Builder
-		poll.BeforeAllocBytes(opts.Poll, int64(total))
-		//ekuma:bounded-stdlib pre-allocates builder bounded by parsed function source length
-		b.Grow(total)
-		b.WriteString(prefix)
-		writeString(opts.Poll, &b, string(params))
-		b.WriteString(mid)
-		writeString(opts.Poll, &b, string(body))
-		b.WriteString(suffix)
+		var b poll.StringBuilder
+		b.Grow(opts.Poll, total)
+		b.WriteString(opts.Poll, prefix)
+		b.WriteString(opts.Poll, string(params))
+		b.WriteString(opts.Poll, mid)
+		b.WriteString(opts.Poll, string(body))
+		b.WriteString(opts.Poll, suffix)
 		//ekuma:bounded-wtf8 ASCII wrapper concatenated with canonical WTF-8 params/body
 		src = wtf8.String(b.String())
 	}
@@ -639,17 +640,6 @@ func (p *parser) init(src string, opts *Options, module bool) {
 	p.takeScratch(getScratch())
 }
 
-func writeString(poller poll.Poller, b *strings.Builder, s string) {
-	for i := 0; i < len(s); {
-		if poller != nil {
-			poller.Poll()
-		}
-		end := i + min(pollBytes, len(s)-i)
-		b.WriteString(s[i:end])
-		i = end
-	}
-}
-
 func validateWTF8(poller poll.Poller, src string) int {
 	if poller == nil || len(src) <= pollBytes {
 		if utf8.ValidString(src) {
@@ -695,6 +685,9 @@ func invalidWTF8(poller poll.Poller, src string) int {
 		if c == 0xed && pos+2 < len(src) && src[pos+1] >= 0xa0 && src[pos+1] <= 0xbf && src[pos+2]&0xc0 == 0x80 {
 			// A surrogate pair is a single four-byte sequence, never two surrogates.
 			if src[pos+1] <= 0xaf && len(src)-pos > 4 && src[pos+3] == 0xed && src[pos+4] >= 0xb0 && src[pos+4] <= 0xbf {
+				if rem := pos - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+					poll.Work(poller, rem)
+				}
 				return pos + 3
 			}
 			pos += 3
@@ -702,9 +695,15 @@ func invalidWTF8(poller poll.Poller, src string) int {
 		}
 		r, size := utf8.DecodeRuneInString(src[pos:])
 		if r == utf8.RuneError && size <= 1 {
+			if rem := pos - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+				poll.Work(poller, rem)
+			}
 			return pos
 		}
 		pos += size
+	}
+	if rem := len(src) - lastPoll; poller != nil && rem >= poll.WorkThreshold {
+		poll.Work(poller, rem)
 	}
 	return -1
 }
@@ -721,7 +720,11 @@ func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Progra
 	p.init(string(src), opts, module)
 	defer p.release()
 	if len(src) >= 2 && src[0] == '#' && src[1] == '!' {
-		p.pos, _ = p.skipLine(2, 0)
+		end, lastPoll := p.skipLine(2, 0)
+		if rem := end - lastPoll; rem >= poll.WorkThreshold {
+			p.pacer.Steps(p.opts.Poll, rem)
+		}
+		p.pos = end
 	}
 	p.scan()
 

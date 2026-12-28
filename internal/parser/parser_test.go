@@ -3534,3 +3534,125 @@ func TestLongIdentifierErrorMessageBounded(t *testing.T) {
 		})
 	}
 }
+
+type cumulativeAllocPoller struct {
+	debt    int
+	polls   int
+	charged int
+}
+
+func (p *cumulativeAllocPoller) Poll() {
+	p.polls++
+	p.debt = 0
+}
+
+func (p *cumulativeAllocPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	p.charged += bytes
+	if bytes >= poll.Interval-p.debt {
+		p.Poll()
+		return
+	}
+	p.debt += bytes
+}
+
+func TestSubChunkCumulativePolling(t *testing.T) {
+	const size = poll.Interval / 2
+	ident := strings.Repeat("a", size)
+
+	t.Run("IsPropertyName/Valid", func(t *testing.T) {
+		var p cumulativeAllocPoller
+		ver := unicodeversion.Default()
+		src := wtf8.String(ident)
+		for range 3 {
+			if !parser.IsPropertyName(&p, ver, src) {
+				t.Fatal("IsPropertyName = false, want true")
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after 3 sub-chunk IsPropertyName calls, want > 0 (charged=%d)", p.charged)
+		}
+	})
+
+	t.Run("IsPropertyName/InvalidAtEnd", func(t *testing.T) {
+		var p cumulativeAllocPoller
+		ver := unicodeversion.Default()
+		src := wtf8.String(ident + "!")
+		for range 3 {
+			if parser.IsPropertyName(&p, ver, src) {
+				t.Fatal("IsPropertyName = true, want false")
+			}
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0 after 3 sub-chunk invalid IsPropertyName calls, want > 0 (charged=%d)", p.charged)
+		}
+	})
+
+	cases := []struct {
+		name string
+		src  wtf8.String
+	}{
+		{
+			name: "plain_identifier",
+			src:  wtf8.String(ident + ";"),
+		},
+		{
+			name: "escaped_identifier",
+			src:  wtf8.String(ident + `\u0061;`),
+		},
+		{
+			name: "plain_string",
+			src:  wtf8.String("'" + ident + "';"),
+		},
+		{
+			name: "escaped_string",
+			src:  wtf8.String("'" + ident + `\n';`),
+		},
+		{
+			name: "line_comment",
+			src:  wtf8.String("//" + ident + "\n1;"),
+		},
+		{
+			name: "block_comment",
+			src:  wtf8.String("/*" + ident + "*/1;"),
+		},
+		{
+			name: "regexp_literal",
+			src:  wtf8.String("/" + ident + "/;"),
+		},
+		{
+			name: "template_literal",
+			src:  wtf8.String("`" + ident + "`;"),
+		},
+		{
+			name: "decimal_number",
+			src:  wtf8.String("1" + strings.Repeat("0", size) + ";"),
+		},
+		{
+			name: "hex_number",
+			src:  wtf8.String("0x" + strings.Repeat("a", size) + ";"),
+		},
+		{
+			name: "hashbang",
+			src:  wtf8.String("#!" + ident + "\n1;"),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run("ParseScript/"+tc.name, func(t *testing.T) {
+			var p cumulativeAllocPoller
+			for range 3 {
+				if _, err := parser.ParseScript(tc.src, parser.Options{
+					Poll: &p,
+				}); err != nil {
+					t.Fatalf("ParseScript unexpected error: %v", err)
+				}
+			}
+			if p.polls == 0 {
+				t.Errorf("polls = 0 after 3 sub-chunk ParseScript calls, want > 0 (charged=%d)", p.charged)
+			}
+		})
+	}
+}
