@@ -2094,6 +2094,7 @@ func newChunkAccountingChecker(t *testing.T, prog *program) *chunkAccountingChec
 				"BeforeAllocBytes", "BeforeAllocFor",
 				"chargeAllocBytes", "chargeAllocElems",
 				"MakeSlice", "MakeSliceCap", "MakeMap",
+				"Append", "AppendSlice",
 				"Copy", "CopyString", "Clear", "Ranges",
 				"ShrinkSlice", "ShrinkMap", "ShrinkMapMode", "SortFunc",
 			} {
@@ -7483,6 +7484,7 @@ func checkDeferNoPollInReentrantFuncs(t *testing.T, prog *program) []deferPollVi
 				"Flush", "Work", "Step", "Steps",
 				"Copy", "CopyString", "Clear",
 				"MakeSlice", "MakeSliceCap", "MakeMap",
+				"Append", "AppendSlice",
 				"ShrinkSlice", "ShrinkMap", "ShrinkMapMode",
 				"BeforeAllocFor", "BeforeAllocBytes",
 				"Ranges", "SortFunc",

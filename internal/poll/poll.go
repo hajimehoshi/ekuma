@@ -220,6 +220,14 @@ func AppendCap[T any](p Poller, s []T, v T, maxCap int) []T {
 	return append(s, v)
 }
 
+// AppendSlice appends elems to s, polling before reallocation growth.
+func AppendSlice[T any](p Poller, s []T, elems ...T) []T {
+	if len(elems) > cap(s)-len(s) {
+		BeforeAllocFor[T](p, max(len(s)+len(elems), cap(s)*2))
+	}
+	return append(s, elems...)
+}
+
 //go:noinline
 func growSlice[T any](p Poller, s []T, maxCap int) []T {
 	var newCap int

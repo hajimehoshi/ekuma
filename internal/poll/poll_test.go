@@ -435,4 +435,19 @@ func TestAppendAllocPolling(t *testing.T) {
 			t.Errorf("polls = 0, want > 0")
 		}
 	})
+
+	t.Run("AppendSlice", func(t *testing.T) {
+		dp := &debtPoller{}
+		var s []int32
+		chunk := []int32{1, 2, 3, 4}
+		for len(s) < n {
+			s = poll.AppendSlice(dp, s, chunk...)
+		}
+		if len(s) < n {
+			t.Errorf("len(s) = %d, want >= %d", len(s), n)
+		}
+		if dp.polls == 0 {
+			t.Errorf("polls = 0, want > 0")
+		}
+	})
 }
