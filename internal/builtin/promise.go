@@ -24,7 +24,20 @@ func getPromiseResolve(cx *engine.ExecutionContext, c rtvalue.Value) rtvalue.Val
 	return r
 }
 
+const (
+	// combinatorHandlerAllocBytes accounts for the native handler object allocated per element.
+	combinatorHandlerAllocBytes = 256
+	// combinatorReactionAllocBytes accounts for the combinator handle and reaction record per element.
+	combinatorReactionAllocBytes = 128
+)
+
+func newCombinatorHandler(cx *engine.ExecutionContext, f rtvalue.Native, el *promiseElement) rtvalue.Value {
+	cx.ChargeAlloc(combinatorHandlerAllocBytes)
+	return rtvalue.ObjectValue(cx.NewNativeWithState("", 1, f, el))
+}
+
 func invokeCombinatorThen(cx *engine.ExecutionContext, pc *engine.PromiseCapability, next, fulfilled, rejected rtvalue.Value, allSettled bool) {
+	cx.ChargeAlloc(combinatorReactionAllocBytes)
 	cx.InvokeCombinatorThen(pc, next, fulfilled, rejected, nativePromiseThen, speciesConstructor, allSettled)
 }
 
@@ -49,6 +62,7 @@ func promiseCombinator(cx *engine.ExecutionContext, pc *engine.PromiseCapability
 		var completed bool
 		defer e.discardIfIncomplete(&completed)
 		for {
+			cx.PollStep()
 			v, ok := cx.IteratorStepValue(it, next)
 			if !ok {
 				done()
@@ -97,6 +111,7 @@ func (e *promiseElements) discard() {
 }
 
 func (e *promiseElements) reserve(cx *engine.ExecutionContext) *promiseElement {
+	poll.BeforeAllocFor[promiseElement](cx, 1)
 	el := &promiseElement{
 		index:    len(e.values),
 		elements: e,
@@ -269,10 +284,10 @@ func performPromiseAllKeyed(cx *engine.ExecutionContext, settled bool, promises 
 		next := cx.CallValue(resolve, c, v)
 		var onFulfilled, onRejected rtvalue.Value
 		if settled {
-			onFulfilled = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllSettledResolveElement, el))
-			onRejected = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllSettledRejectElement, el))
+			onFulfilled = newCombinatorHandler(cx, nativePromiseAllSettledResolveElement, el)
+			onRejected = newCombinatorHandler(cx, nativePromiseAllSettledRejectElement, el)
 		} else {
-			onFulfilled = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseAllResolveElement, el))
+			onFulfilled = newCombinatorHandler(cx, nativePromiseAllResolveElement, el)
 			onRejected = cx.RejectFunction(pc)
 		}
 		invokeCombinatorThen(cx, pc, next, onFulfilled, onRejected, settled)
@@ -390,8 +405,8 @@ func promiseAll(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.
 	e := newPromiseElements(pc, false)
 	return promiseCombinator(cx, pc, e, this, arg(args, 0), func(next rtvalue.Value) {
 		el := e.reserve(cx)
-		onFulfilled := cx.NewNativeWithState("", 1, nativePromiseAllResolveElement, el)
-		invokeCombinatorThen(cx, pc, next, rtvalue.ObjectValue(onFulfilled), cx.RejectFunction(pc), false)
+		onFulfilled := newCombinatorHandler(cx, nativePromiseAllResolveElement, el)
+		invokeCombinatorThen(cx, pc, next, onFulfilled, cx.RejectFunction(pc), false)
 	}, func() {
 		e.resolveIfDone(cx)
 	})
@@ -407,9 +422,9 @@ func promiseAllSettled(cx *engine.ExecutionContext, this rtvalue.Value, args []r
 	e := newPromiseElements(pc, false)
 	return promiseCombinator(cx, pc, e, this, arg(args, 0), func(next rtvalue.Value) {
 		el := e.reserve(cx)
-		onFulfilled := cx.NewNativeWithState("", 1, nativePromiseAllSettledResolveElement, el)
-		onRejected := cx.NewNativeWithState("", 1, nativePromiseAllSettledRejectElement, el)
-		invokeCombinatorThen(cx, pc, next, rtvalue.ObjectValue(onFulfilled), rtvalue.ObjectValue(onRejected), true)
+		onFulfilled := newCombinatorHandler(cx, nativePromiseAllSettledResolveElement, el)
+		onRejected := newCombinatorHandler(cx, nativePromiseAllSettledRejectElement, el)
+		invokeCombinatorThen(cx, pc, next, onFulfilled, onRejected, true)
 	}, func() {
 		e.resolveIfDone(cx)
 	})
@@ -430,8 +445,8 @@ func promiseAny(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.
 	e := newPromiseElements(pc, true)
 	return promiseCombinator(cx, pc, e, this, arg(args, 0), func(next rtvalue.Value) {
 		el := e.reserve(cx)
-		onRejected := cx.NewNativeWithState("", 1, nativePromiseAnyRejectElement, el)
-		invokeCombinatorThen(cx, pc, next, cx.ResolveFunction(pc), rtvalue.ObjectValue(onRejected), false)
+		onRejected := newCombinatorHandler(cx, nativePromiseAnyRejectElement, el)
+		invokeCombinatorThen(cx, pc, next, cx.ResolveFunction(pc), onRejected, false)
 	}, func() {
 		if e.complete() {
 			cx.Throw(e.aggregateError(cx))

@@ -383,3 +383,97 @@ func TestPromiseAllKeyedAllocPoll(t *testing.T) {
 		}
 	})
 }
+
+func TestPromiseCombinatorsPendingAllocPoll(t *testing.T) {
+	// 1000 pending-promise elements exceed poll.Interval (64 KiB) of per-element handler/reaction
+	// allocation debt across all 6 combinators.
+	const n = 1000
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name:  "all",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.all(arr);`,
+		},
+		{
+			name:  "allSettled",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.allSettled(arr);`,
+		},
+		{
+			name:  "any",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.any(arr);`,
+		},
+		{
+			name:  "race",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.race(arr);`,
+		},
+		{
+			name:  "allKeyed",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const obj = {}; for (let i = 0; i < %d; i++) obj["k" + i] = p;`, n),
+			code:  `Promise.allKeyed(obj);`,
+		},
+		{
+			name:  "allSettledKeyed",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const obj = {}; for (let i = 0; i < %d; i++) obj["k" + i] = p;`, n),
+			code:  `Promise.allSettledKeyed(obj);`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Run("Watchdog", func(t *testing.T) {
+				cx, host := engine.NewExecutionContext(nil)
+				builtin.Install(cx)
+				setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
+				if err != nil {
+					t.Fatalf("ParseScript(setup): %v", err)
+				}
+				if _, _, err := setup.ScriptEvaluation(); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+				script, err := cx.ParseScript(nil, "comb.js", wtf8.String(tc.code))
+				if err != nil {
+					t.Fatalf("ParseScript: %v", err)
+				}
+				polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+					_, _, err = script.ScriptEvaluation()
+				})
+				if err != nil {
+					t.Errorf("eval error: %v", err)
+				}
+				if polls == 0 {
+					t.Error("polls = 0, want > 0")
+				}
+			})
+
+			t.Run("Interrupt", func(t *testing.T) {
+				cx, host := engine.NewExecutionContext(nil)
+				builtin.Install(cx)
+				setup, err := cx.ParseScript(nil, "setup.js", wtf8.String(tc.setup))
+				if err != nil {
+					t.Fatalf("ParseScript(setup): %v", err)
+				}
+				if _, _, err := setup.ScriptEvaluation(); err != nil {
+					t.Fatalf("setup: %v", err)
+				}
+				script, err := cx.ParseScript(nil, "comb.js", wtf8.String(tc.code))
+				if err != nil {
+					t.Fatalf("ParseScript: %v", err)
+				}
+				cause := errors.New("combinator poll budget")
+				polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+					_, _, err = script.ScriptEvaluation()
+				})
+				if !errors.Is(err, cause) {
+					t.Errorf("eval error = %v (polls=%d), want %v", err, polls, cause)
+				}
+			})
+		})
+	}
+}
