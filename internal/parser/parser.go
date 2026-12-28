@@ -643,10 +643,14 @@ func (p *parser) init(src string, opts *Options, module bool) {
 func validateWTF8(poller poll.Poller, src string) int {
 	if poller == nil || len(src) <= pollBytes {
 		if utf8.ValidString(src) {
+			if poller != nil && len(src) >= poll.WorkThreshold {
+				poll.Work(poller, len(src))
+			}
 			return -1
 		}
 		return invalidWTF8(poller, src)
 	}
+	var lastChunk int
 	for i := 0; i < len(src); {
 		if i > 0 {
 			poller.Poll()
@@ -663,7 +667,11 @@ func validateWTF8(poller poll.Poller, src string) int {
 			}
 			return -1
 		}
+		lastChunk = end - i
 		i = end
+	}
+	if lastChunk >= poll.WorkThreshold {
+		poll.Work(poller, lastChunk)
 	}
 	return -1
 }

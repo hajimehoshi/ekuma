@@ -3655,4 +3655,22 @@ func TestSubChunkCumulativePolling(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("ValidateWTF8/TrailingRemainder", func(t *testing.T) {
+		// Source just over one pollBytes chunk (64 KiB) with a valid UTF-8 trailing remainder
+		// must charge the trailing remainder after the chunk poll.
+		src := wtf8.String("/*" + strings.Repeat("a", poll.Interval+size) + "*/1;")
+		var p cumulativeAllocPoller
+		if _, err := parser.ParseScript(src, parser.Options{
+			Poll: &p,
+		}); err != nil {
+			t.Fatalf("ParseScript unexpected error: %v", err)
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0, want > 0 (charged=%d)", p.charged)
+		}
+		if p.charged < size {
+			t.Errorf("charged = %d, want >= %d for trailing remainder", p.charged, size)
+		}
+	})
 }
