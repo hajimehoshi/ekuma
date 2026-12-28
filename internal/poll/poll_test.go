@@ -399,3 +399,40 @@ func TestSubChunkWorkCharging(t *testing.T) {
 		}
 	})
 }
+
+func TestAppendAllocPolling(t *testing.T) {
+	t.Parallel()
+
+	n := poll.AllocLimit[int32]() + 2
+
+	t.Run("Append", func(t *testing.T) {
+		dp := &debtPoller{}
+		var s []int32
+		for i := range n {
+			s = poll.Append(dp, s, int32(i))
+		}
+		if len(s) != n {
+			t.Errorf("len(s) = %d, want %d", len(s), n)
+		}
+		if dp.polls == 0 {
+			t.Errorf("polls = 0, want > 0")
+		}
+	})
+
+	t.Run("AppendCap", func(t *testing.T) {
+		dp := &debtPoller{}
+		var s []int32
+		for i := range n {
+			s = poll.AppendCap(dp, s, int32(i), n)
+		}
+		if len(s) != n {
+			t.Errorf("len(s) = %d, want %d", len(s), n)
+		}
+		if cap(s) != n {
+			t.Errorf("cap(s) = %d, want %d", cap(s), n)
+		}
+		if dp.polls == 0 {
+			t.Errorf("polls = 0, want > 0")
+		}
+	})
+}

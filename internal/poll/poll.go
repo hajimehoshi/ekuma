@@ -204,6 +204,41 @@ func MakeSliceCap[T any, N ~int | ~int64 | ~uint32](p Poller, n int, capacity N)
 	return make([]T, n, capacity)
 }
 
+// Append appends v to s, polling before growing s's backing array.
+func Append[T any](p Poller, s []T, v T) []T {
+	if len(s) == cap(s) {
+		s = growSlice(p, s, 0)
+	}
+	return append(s, v)
+}
+
+// AppendCap appends v to s, polling before growing s's backing array up to maxCap when maxCap > 0.
+func AppendCap[T any](p Poller, s []T, v T, maxCap int) []T {
+	if len(s) == cap(s) {
+		s = growSlice(p, s, maxCap)
+	}
+	return append(s, v)
+}
+
+//go:noinline
+func growSlice[T any](p Poller, s []T, maxCap int) []T {
+	var newCap int
+	switch {
+	case cap(s) == 0:
+		newCap = 1
+	case cap(s) < 8:
+		newCap = cap(s) * 2
+	default:
+		newCap = cap(s) + cap(s)/2
+	}
+	if maxCap > 0 && newCap > maxCap {
+		newCap = max(len(s)+1, maxCap)
+	}
+	grown := MakeSliceCap[T](p, len(s), newCap)
+	Copy(p, grown, s)
+	return grown
+}
+
 // ShrinkSlice releases empty slices and trims slices using at most a quarter
 // of a capacity greater than minCap.
 func ShrinkSlice[T any](p Poller, s []T, minCap int) []T {
