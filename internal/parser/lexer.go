@@ -151,10 +151,9 @@ func (p *parser) next() {
 	p.scan()
 }
 
-// skipLine returns the offset of the first line terminator at or after pos.
-func (p *parser) skipLine(pos int) int {
+// skipLine returns the offset of the first line terminator at or after pos and the updated lastPoll offset.
+func (p *parser) skipLine(pos, lastPoll int) (int, int) {
 	src := p.src
-	lastPoll := pos
 	for pos < len(src) {
 		if pos-lastPoll >= pollBytes {
 			p.poll()
@@ -169,12 +168,12 @@ func (p *parser) skipLine(pos int) int {
 		}
 		pos++
 	}
-	return pos
+	return pos, lastPoll
 }
 
-func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
+func (p *parser) scanBlockComment(start int, nl bool, lastPoll int) (int, bool, int) {
 	src := p.src
-	if p.opts.Poll == nil || len(src)-(start+2) <= pollBytes {
+	if p.opts.Poll == nil || len(src)-lastPoll <= pollBytes {
 		//ekuma:bounded-stdlib scans chunks bounded by pollBytes inside polled loop
 		end := strings.Index(src[start+2:], "*/")
 		if end < 0 {
@@ -185,14 +184,15 @@ func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 		if !nl && (strings.ContainsAny(body, "\n\r") || strings.Contains(body, "\u2028") || strings.Contains(body, "\u2029")) {
 			nl = true
 		}
-		return start + end + 4, nl
+		return start + end + 4, nl, lastPoll
 	}
 	i := start + 2
 	for i < len(src) {
-		if i > start+2 {
+		if i-lastPoll >= pollBytes {
 			p.poll()
+			lastPoll = i
 		}
-		end := i + min(pollBytes, len(src)-i)
+		end := i + min(pollBytes-(i-lastPoll), len(src)-i)
 		// Include 1 extra byte so a "*/" straddling the chunk boundary is found.
 		searchEnd := min(end+1, len(src))
 		//ekuma:bounded-stdlib scans chunks bounded by pollBytes inside polled loop
@@ -204,7 +204,7 @@ func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 					nl = true
 				}
 			}
-			return i + j + 2, nl
+			return i + j + 2, nl, lastPoll
 		}
 		if !nl {
 			// Include 2 extra bytes so U+2028 or U+2029 straddling the boundary is found.
@@ -217,7 +217,7 @@ func (p *parser) scanBlockComment(start int, nl bool) (int, bool) {
 		i = end
 	}
 	p.fail(start, "unterminated comment")
-	return 0, false
+	return 0, false, lastPoll
 }
 
 func (p *parser) growBuf(buf []byte, need int) []byte {
@@ -344,11 +344,9 @@ skip:
 			}
 			switch src[pos+1] {
 			case '/':
-				pos = p.skipLine(pos + 2)
-				lastPoll = pos
+				pos, lastPoll = p.skipLine(pos+2, lastPoll)
 			case '*':
-				pos, nl = p.scanBlockComment(pos, nl)
-				lastPoll = pos
+				pos, nl, lastPoll = p.scanBlockComment(pos, nl, lastPoll)
 			default:
 				break skip
 			}
@@ -359,8 +357,7 @@ skip:
 			if p.module || !strings.HasPrefix(src[pos:], "<!--") {
 				break skip
 			}
-			pos = p.skipLine(pos + 4)
-			lastPoll = pos
+			pos, lastPoll = p.skipLine(pos+4, lastPoll)
 		case '-':
 			if p.propertyNameOnly && nl && strings.HasPrefix(src[pos:], "-->") {
 				p.fail(pos, "HTML comment in property name")
@@ -368,8 +365,7 @@ skip:
 			if p.module || !nl || !strings.HasPrefix(src[pos:], "-->") {
 				break skip
 			}
-			pos = p.skipLine(pos + 3)
-			lastPoll = pos
+			pos, lastPoll = p.skipLine(pos+3, lastPoll)
 		default:
 			r, size := utf8.DecodeRuneInString(src[pos:])
 			switch {
@@ -381,6 +377,9 @@ skip:
 			}
 			pos += size
 		}
+	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		p.pacer.Steps(p.opts.Poll, rem)
 	}
 
 	t.nl = nl

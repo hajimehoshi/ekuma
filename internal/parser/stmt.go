@@ -285,7 +285,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 		//ekuma:bounded-loop walks active label stack bounded by parser maxDepth
 		for _, l := range p.labels[p.f.labelBase:] {
 			if l.name == id.Name {
-				p.fail(int(id.StartOff), "label '"+id.Name+"' has already been declared")
+				p.fail(int(id.StartOff), "label '"+formatErrorToken(id.Name)+"' has already been declared")
 			}
 		}
 		p.labels = append(p.labels, label{
@@ -624,13 +624,13 @@ func (p *parser) parseBreakContinue() ast.Stmt {
 				continue
 			}
 			if !isBreak && !l.loop {
-				p.failTok("continue target '" + id.Name + "' is not an iteration statement")
+				p.failTok("continue target '" + formatErrorToken(id.Name) + "' is not an iteration statement")
 			}
 			found = true
 			break
 		}
 		if !found {
-			p.failTok("undefined label '" + id.Name + "'")
+			p.failTok("undefined label '" + formatErrorToken(id.Name) + "'")
 		}
 		p.next()
 	} else if isBreak && p.f.breakDepth == 0 {

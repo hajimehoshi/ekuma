@@ -254,7 +254,7 @@ func (p *parser) parseBindingTarget() ast.Pattern {
 			} else {
 				if keyKind != tIdent {
 					if keyKind.isWord() {
-						p.fail(int(propStart), "unexpected token '"+key.(*ast.Identifier).Name+"'")
+						p.fail(int(propStart), "unexpected token '"+formatErrorToken(key.(*ast.Identifier).Name)+"'")
 					}
 					p.unexpected()
 				}

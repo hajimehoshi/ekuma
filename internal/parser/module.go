@@ -85,14 +85,14 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 		}
 		if seen != nil {
 			if _, ok := seen[a.Key]; ok {
-				p.fail(int(startOff), "duplicate import attribute '"+wtf8.DisplayUTF8(a.Key)+"'")
+				p.fail(int(startOff), "duplicate import attribute '"+formatErrorWTF8(a.Key)+"'")
 			}
 			seen[a.Key] = struct{}{}
 		} else {
 			//ekuma:bounded-loop linear duplicate check and map promotion only run while seen is nil with at most 16 attributes
 			for i := range attrs {
 				if attrs[i].Key == a.Key {
-					p.fail(int(startOff), "duplicate import attribute '"+wtf8.DisplayUTF8(a.Key)+"'")
+					p.fail(int(startOff), "duplicate import attribute '"+formatErrorWTF8(a.Key)+"'")
 				}
 			}
 			if len(attrs) == 16 {
@@ -201,7 +201,7 @@ func (p *parser) parseImport() ast.Stmt {
 					local = p.parseImportBinding()
 				} else {
 					if !plain {
-						p.fail(int(start), "import name '"+imported.Name+"' requires a local binding")
+						p.fail(int(start), "import name '"+formatErrorToken(imported.Name)+"' requires a local binding")
 					}
 					local = newNode(&p.nodes.identifier, ast.Identifier{
 						Span: imported.Span,
@@ -238,7 +238,7 @@ func (p *parser) addExport(name string, pos int32) {
 		p.exported = map[string]struct{}{}
 	}
 	if _, ok := p.exported[name]; ok {
-		p.fail(int(pos), "duplicate export '"+name+"'")
+		p.fail(int(pos), "duplicate export '"+formatErrorToken(name)+"'")
 	}
 	p.exported[name] = struct{}{}
 }
@@ -389,7 +389,7 @@ func (p *parser) parseExport() ast.Stmt {
 				p.step()
 				local := &d.Specifiers[i].Local
 				if localKinds[i] != tIdent {
-					p.fail(int(local.StartOff), "export of '"+local.Name+"' requires a local binding")
+					p.fail(int(local.StartOff), "export of '"+formatErrorToken(local.Name)+"' requires a local binding")
 				}
 				p.checkIdent(local.Name, local.StartOff, false)
 				p.exportLocals = append(p.exportLocals, exportLocal{

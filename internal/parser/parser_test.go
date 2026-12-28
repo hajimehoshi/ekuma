@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -3412,6 +3413,123 @@ func TestScanUnicodeEscapeResidualWork(t *testing.T) {
 			}
 			if p.charged < calls*zeros {
 				t.Errorf("charged = %d, want >= %d", p.charged, calls*zeros)
+			}
+		})
+	}
+}
+
+func TestScanRepeatedShortCommentsPolls(t *testing.T) {
+	cases := []struct {
+		name string
+		src  wtf8.String
+	}{
+		{
+			name: "line_comments",
+			src:  wtf8.String(strings.Repeat("//\n", (4*poll.Interval)/3) + "1;"),
+		},
+		{
+			name: "block_comments",
+			src:  wtf8.String(strings.Repeat("/**/", (4*poll.Interval)/4) + "1;"),
+		},
+		{
+			name: "html_open_comments",
+			src:  wtf8.String(strings.Repeat("<!--\n", (4*poll.Interval)/5) + "1;"),
+		},
+		{
+			name: "html_close_comments",
+			src:  wtf8.String("\n" + strings.Repeat("-->\n", (4*poll.Interval)/4) + "1;"),
+		},
+		{
+			name: "subchunk_comments_between_tokens",
+			src:  wtf8.String(strings.Repeat("/*"+strings.Repeat("a", poll.Interval-8)+"*/;", 4)),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var p workRecordingPoller
+			if _, err := parser.ParseScript(tc.src, parser.Options{Poll: &p}); err != nil {
+				t.Fatalf("ParseScript unexpected error: %v", err)
+			}
+			if p.polls < 3 {
+				t.Errorf("polls = %d, want >= 3", p.polls)
+			}
+		})
+	}
+}
+
+func TestLongIdentifierErrorMessageBounded(t *testing.T) {
+	longID := strings.Repeat("a", 128<<10)
+	longUTF8 := strings.Repeat("\u00e9", 64<<10)
+	cases := []struct {
+		name   string
+		src    wtf8.String
+		module bool
+	}{
+		{
+			name: "unexpected_ident",
+			src:  wtf8.String("1 " + longID),
+		},
+		{
+			name: "redeclared_let",
+			src:  wtf8.String("let " + longID + "; let " + longID + ";"),
+		},
+		{
+			name: "duplicate_param",
+			src:  wtf8.String("'use strict'; function f(" + longID + ", " + longID + ") {}"),
+		},
+		{
+			name: "undefined_private_name",
+			src:  wtf8.String("this.#" + longID),
+		},
+		{
+			name: "duplicate_private_name",
+			src:  wtf8.String("class C { #" + longID + "; #" + longID + "; }"),
+		},
+		{
+			name: "duplicate_label",
+			src:  wtf8.String(longID + ": " + longID + ": ;"),
+		},
+		{
+			name: "undefined_label",
+			src:  wtf8.String("break " + longID + ";"),
+		},
+		{
+			name:   "undefined_export",
+			src:    wtf8.String("export { " + longID + " };"),
+			module: true,
+		},
+		{
+			name:   "duplicate_export",
+			src:    wtf8.String("let a = 1; export { a as " + longID + ", a as " + longID + " };"),
+			module: true,
+		},
+		{
+			name:   "duplicate_import_attribute",
+			src:    wtf8.String(`import "x" with { "` + longUTF8 + `": "1", "` + longUTF8 + `": "2" };`),
+			module: true,
+		},
+		{
+			name: "multibyte_truncation_boundary",
+			src:  wtf8.String("let " + longUTF8 + "; let " + longUTF8 + ";"),
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var err error
+			if tc.module {
+				_, err = parser.ParseModule(tc.src, parser.Options{})
+			} else {
+				_, err = parser.ParseScript(tc.src, parser.Options{})
+			}
+			var pe *parser.Error
+			if !errors.As(err, &pe) {
+				t.Fatalf("err = %v, want *parser.Error", err)
+			}
+			if len(pe.Message) > 256 {
+				t.Errorf("error message length = %d, want <= 256", len(pe.Message))
+			}
+			if !utf8.ValidString(pe.Message) {
+				t.Errorf("error message is not valid UTF-8: %q", pe.Message)
 			}
 		})
 	}

@@ -470,6 +470,32 @@ func (p *parser) failTok(msg string) {
 	p.fail(int(p.t.start), msg)
 }
 
+const maxErrorTokenBytes = 64
+
+// formatErrorToken bounds s to at most maxErrorTokenBytes plus an ellipsis at a UTF-8/WTF-8 boundary.
+func formatErrorToken(s string) string {
+	if len(s) <= maxErrorTokenBytes {
+		return s
+	}
+	n := maxErrorTokenBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
+}
+
+// formatErrorWTF8 bounds s to at most maxErrorTokenBytes plus an ellipsis and formats lone surrogates.
+func formatErrorWTF8(s wtf8.String) string {
+	if len(s) <= maxErrorTokenBytes {
+		return wtf8.DisplayUTF8(s)
+	}
+	n := maxErrorTokenBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return wtf8.DisplayUTF8(s[:n]) + "..."
+}
+
 func (p *parser) unexpected() {
 	switch k := p.t.kind; {
 	case k == tEOF:
@@ -477,7 +503,7 @@ func (p *parser) unexpected() {
 	case k == tEscKeyword:
 		p.failTok("keyword must not contain escaped characters")
 	case k.isWord():
-		p.failTok("unexpected token '" + p.t.str + "'")
+		p.failTok("unexpected token '" + formatErrorToken(p.t.str) + "'")
 	case k == tString:
 		p.failTok("unexpected string")
 	case k == tNumber || k == tBigInt:
@@ -485,7 +511,7 @@ func (p *parser) unexpected() {
 	case k == tTemplate:
 		p.failTok("unexpected template string")
 	}
-	p.failTok("unexpected token '" + p.src[p.t.start:p.t.end] + "'")
+	p.failTok("unexpected token '" + formatErrorToken(p.src[p.t.start:p.t.end]) + "'")
 }
 
 func (p *parser) expect(k tokKind) {
@@ -695,7 +721,7 @@ func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Progra
 	p.init(string(src), opts, module)
 	defer p.release()
 	if len(src) >= 2 && src[0] == '#' && src[1] == '!' {
-		p.pos = p.skipLine(2)
+		p.pos, _ = p.skipLine(2, 0)
 	}
 	p.scan()
 
@@ -713,7 +739,7 @@ func parseProgram(src wtf8.String, opts *Options, module bool) (prog *ast.Progra
 		for _, l := range p.exportLocals {
 			p.step()
 			if s.lookup(l.name) < 0 {
-				p.fail(int(l.pos), "export '"+l.name+"' is not defined in the module")
+				p.fail(int(l.pos), "export '"+formatErrorToken(l.name)+"' is not defined in the module")
 			}
 		}
 	}
@@ -999,7 +1025,7 @@ func (p *parser) popScope() {
 }
 
 func (p *parser) redeclared(name string, pos int32) {
-	p.fail(int(pos), "identifier '"+name+"' has already been declared")
+	p.fail(int(pos), "identifier '"+formatErrorToken(name)+"' has already been declared")
 }
 
 // declareVar declares a var, or a var-like function when fn is not nil, hoisting it to the enclosing var scope.
@@ -1087,7 +1113,7 @@ func (p *parser) declareParam(name string, pos int32, allowDup bool) {
 	s := p.scope
 	if i := s.lookup(name); i >= 0 {
 		if !allowDup {
-			p.fail(int(pos), "duplicate parameter name '"+name+"'")
+			p.fail(int(pos), "duplicate parameter name '"+formatErrorToken(name)+"'")
 		}
 	} else {
 		s.add(name, nParam)
@@ -1299,7 +1325,7 @@ func (p *parser) hasEvalPrivateName(name string) bool {
 func (p *parser) privateRef(name string, pos int32) {
 	if p.class == nil {
 		if !p.hasEvalPrivateName(name) {
-			p.fail(int(pos), "private name #"+name+" is not defined")
+			p.fail(int(pos), "private name #"+formatErrorToken(name)+" is not defined")
 		}
 		return
 	}
@@ -1322,7 +1348,7 @@ func (p *parser) privateDecl(name string, pos int32, flags uint8) {
 		old := c.names[i].flags
 		accessor := uint8(privGetter | privSetter)
 		if old&privOther != 0 || flags&privOther != 0 || old&privStatic != flags&privStatic || old&flags&accessor != 0 {
-			p.fail(int(pos), "private name #"+name+" has already been declared")
+			p.fail(int(pos), "private name #"+formatErrorToken(name)+" has already been declared")
 		}
 		c.names[i].flags |= flags
 		return

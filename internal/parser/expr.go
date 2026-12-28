@@ -1485,7 +1485,7 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 	default:
 		if keyKind != tIdent {
 			if keyKind.isWord() {
-				p.fail(int(start), "unexpected token '"+prop.Key.(*ast.Identifier).Name+"'")
+				p.fail(int(start), "unexpected token '"+formatErrorToken(prop.Key.(*ast.Identifier).Name)+"'")
 			}
 			p.unexpected()
 		}
