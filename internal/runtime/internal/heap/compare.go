@@ -215,19 +215,30 @@ func compareBigInts[P poll.Mode](p P, x, y *big.Int) int {
 	if !poll.Enabled[P]() || len(a) != len(b) || x.Sign() != y.Sign() {
 		return x.Cmp(y)
 	}
-	if len(a) <= poll.Interval {
-		if bytes := len(a) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
+	const wordBytes = bits.UintSize / 8
+	const words = poll.Interval / wordBytes
+	if len(a) <= words {
+		if bytes := len(a) * wordBytes; bytes >= poll.WorkThreshold {
 			poll.Work(p, bytes)
 		}
 		return x.Cmp(y)
 	}
+	var scanned int
 	for i, v := range slices.Backward(a) {
+		scanned++
 		if v != b[i] {
+			if bytes := scanned * wordBytes; bytes >= poll.WorkThreshold {
+				poll.Work(p, bytes)
+			}
 			return x.Sign() * cmp.Compare(v, b[i])
 		}
-		if i > 0 && i%poll.Interval == 0 {
+		if scanned >= words && i > 0 {
 			p.Poll()
+			scanned = 0
 		}
+	}
+	if bytes := scanned * wordBytes; bytes >= poll.WorkThreshold {
+		poll.Work(p, bytes)
 	}
 	return 0
 }

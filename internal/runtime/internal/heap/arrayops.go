@@ -193,8 +193,8 @@ func RealmCopyElementsWithin(r *RealmPart, o *Object, n, to, from, count int64) 
 		if t != f {
 			s := o.int32Elems()
 			copySliceWithin(&r.Poller, s[t:t+c], s[f:f+c], t > f)
-		} else if c >= poll.Interval {
-			r.Poll()
+		} else {
+			r.ChargeWork(c)
 		}
 		return true
 	}
@@ -203,8 +203,8 @@ func RealmCopyElementsWithin(r *RealmPart, o *Object, n, to, from, count int64) 
 			o.ownNums()
 			s := o.float64Elems()
 			copySliceWithin(&r.Poller, s[t:t+c], s[f:f+c], t > f)
-		} else if c >= poll.Interval {
-			r.Poll()
+		} else {
+			r.ChargeWork(c)
 		}
 		return true
 	}
@@ -222,8 +222,8 @@ func RealmCopyElementsWithin(r *RealmPart, o *Object, n, to, from, count int64) 
 		o.ownElems()
 		elems = o.valueElems()
 		copySliceWithin(&r.Poller, elems[t:t+c], elems[f:f+c], t > f)
-	} else if c >= poll.Interval {
-		r.Poll()
+	} else {
+		r.ChargeWork(c)
 	}
 	return true
 }
@@ -317,22 +317,40 @@ func (r *RealmPart) searchNums(nums []float64, i, end int64, target Value, sameV
 		return -1, clampSearchEnd(len(nums), i, end)
 	}
 	start := i
-	step := int64(1)
-	if end < i {
-		step = -1
-	}
 	isNaN := sameValueZero && math.IsNaN(target.n)
-	for ; i != end && uint64(i) < uint64(len(nums)); i += step {
-		n := nums[i]
-		if n == target.n || isNaN && math.IsNaN(n) {
-			r.ChargeWork(searchWork((i-start)*step + 1))
-			return i, i
+	if end < i {
+		for i > end && uint64(i) < uint64(len(nums)) {
+			stop := max(end, (i&^(poll.Interval-1))-1)
+			//ekuma:bounded-chunk inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
+			for ; i > stop; i-- {
+				n := nums[i]
+				if n == target.n || isNaN && math.IsNaN(n) {
+					r.ChargeWork(searchWork(start - i + 1))
+					return i, i
+				}
+			}
+			if i > end && i&(poll.Interval-1) == poll.Interval-1 {
+				r.Poll()
+			}
 		}
-		if (i+step)&(poll.Interval-1) == 0 {
+		r.ChargeWork(searchWork(start - i))
+		return -1, i
+	}
+	for i < end && uint64(i) < uint64(len(nums)) {
+		stop := min(end, int64(len(nums)), (i|(poll.Interval-1))+1)
+		//ekuma:bounded-chunk inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
+		for ; i < stop; i++ {
+			n := nums[i]
+			if n == target.n || isNaN && math.IsNaN(n) {
+				r.ChargeWork(searchWork(i - start + 1))
+				return i, i
+			}
+		}
+		if i < end && i&(poll.Interval-1) == 0 {
 			r.Poll()
 		}
 	}
-	r.ChargeWork(searchWork((i - start) * step))
+	r.ChargeWork(searchWork(i - start))
 	return -1, i
 }
 
@@ -378,20 +396,37 @@ func (r *RealmPart) searchInts(ints []int32, i, end int64, target Value) (int64,
 		return -1, clampSearchEnd(len(ints), i, end)
 	}
 	start := i
-	step := int64(1)
 	if end < i {
-		step = -1
-	}
-	for ; i != end && uint64(i) < uint64(len(ints)); i += step {
-		if ints[i] == iv {
-			r.ChargeWork(searchWork((i-start)*step + 1))
-			return i, i
+		for i > end && uint64(i) < uint64(len(ints)) {
+			stop := max(end, (i&^(poll.Interval-1))-1)
+			//ekuma:bounded-chunk inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
+			for ; i > stop; i-- {
+				if ints[i] == iv {
+					r.ChargeWork(searchWork(start - i + 1))
+					return i, i
+				}
+			}
+			if i > end && i&(poll.Interval-1) == poll.Interval-1 {
+				r.Poll()
+			}
 		}
-		if (i+step)&(poll.Interval-1) == 0 {
+		r.ChargeWork(searchWork(start - i))
+		return -1, i
+	}
+	for i < end && uint64(i) < uint64(len(ints)) {
+		stop := min(end, int64(len(ints)), (i|(poll.Interval-1))+1)
+		//ekuma:bounded-chunk inner loops are chunked to <= poll.Interval with r.Poll() in the outer loop
+		for ; i < stop; i++ {
+			if ints[i] == iv {
+				r.ChargeWork(searchWork(i - start + 1))
+				return i, i
+			}
+		}
+		if i < end && i&(poll.Interval-1) == 0 {
 			r.Poll()
 		}
 	}
-	r.ChargeWork(searchWork((i - start) * step))
+	r.ChargeWork(searchWork(i - start))
 	return -1, i
 }
 
@@ -1198,9 +1233,7 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 	for h := o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
 		PollerPollAtIndex(&r.Poller, depth)
 		if !isPlainIndexObject(h) {
-			if depth >= fastProtoWalkLimit {
-				PollerFinishPollAt(&r.Poller, depth+1)
-			}
+			PollerFinishPollAt(&r.Poller, depth+1)
 			return i
 		}
 		if i < arrayEnd {
@@ -1210,9 +1243,7 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 					arrayEnd = end
 					wantLarge = false
 					if end == i {
-						if depth >= fastProtoWalkLimit {
-							PollerFinishPollAt(&r.Poller, depth+1)
-						}
+						PollerFinishPollAt(&r.Poller, depth+1)
 						return i
 					}
 				}
@@ -1223,9 +1254,7 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 					arrayEnd = end
 					wantLarge = false
 					if end == i {
-						if depth >= fastProtoWalkLimit {
-							PollerFinishPollAt(&r.Poller, depth+1)
-						}
+						PollerFinishPollAt(&r.Poller, depth+1)
 						return i
 					}
 				}
@@ -1235,17 +1264,13 @@ func RealmSkipHoles(r *RealmPart, o *Object, i, end int64) int64 {
 			if next, ok := r.largeIndices.nextGE(h, max(i, minLargeIndex)); ok && next < end {
 				end = next
 				if end == i {
-					if depth >= fastProtoWalkLimit {
-						PollerFinishPollAt(&r.Poller, depth+1)
-					}
+					PollerFinishPollAt(&r.Poller, depth+1)
 					return i
 				}
 			}
 		}
 	}
-	if depth >= fastProtoWalkLimit {
-		PollerFinishPollAt(&r.Poller, depth)
-	}
+	PollerFinishPollAt(&r.Poller, depth)
 	if i < arrayEnd {
 		if o.flags&objSparse != 0 {
 			// The elements are looked at only up to the next index in the shape, so that a walk over
@@ -1300,18 +1325,14 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 	for h := o.shape.proto; h != nil; depth, h = depth+1, h.shape.proto {
 		PollerPollAtIndex(&r.Poller, depth)
 		if !isPlainIndexObject(h) {
-			if depth >= fastProtoWalkLimit {
-				PollerFinishPollAt(&r.Poller, depth+1)
-			}
+			PollerFinishPollAt(&r.Poller, depth+1)
 			return i
 		}
 		if wantLarge {
 			if prev, ok := r.largeIndices.prevLE(h, i); ok && prev > end {
 				end = prev
 				if end == i {
-					if depth >= fastProtoWalkLimit {
-						PollerFinishPollAt(&r.Poller, depth+1)
-					}
+					PollerFinishPollAt(&r.Poller, depth+1)
 					return i
 				}
 			}
@@ -1321,9 +1342,7 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 				if prev, ok := r.sparseIndices.prevLE(h, uint32(arrayI)); ok && int64(prev) > end {
 					end = int64(prev)
 					if end == i {
-						if depth >= fastProtoWalkLimit {
-							PollerFinishPollAt(&r.Poller, depth+1)
-						}
+						PollerFinishPollAt(&r.Poller, depth+1)
 						return i
 					}
 				}
@@ -1332,18 +1351,14 @@ func RealmSkipHolesBackward(r *RealmPart, o *Object, i, end int64) int64 {
 				if prev := prevDenseIndex(r, h, arrayI, end); prev > end {
 					end = prev
 					if end == i {
-						if depth >= fastProtoWalkLimit {
-							PollerFinishPollAt(&r.Poller, depth+1)
-						}
+						PollerFinishPollAt(&r.Poller, depth+1)
 						return i
 					}
 				}
 			}
 		}
 	}
-	if depth >= fastProtoWalkLimit {
-		PollerFinishPollAt(&r.Poller, depth)
-	}
+	PollerFinishPollAt(&r.Poller, depth)
 	if wantLarge {
 		if prev, ok := r.largeIndices.prevLE(o, i); ok && prev > end {
 			end = prev

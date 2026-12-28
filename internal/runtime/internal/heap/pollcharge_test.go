@@ -5,6 +5,8 @@ package heap_test
 
 import (
 	"errors"
+	"math/big"
+	"math/bits"
 	"strconv"
 	"strings"
 	"testing"
@@ -138,5 +140,138 @@ func TestCheckpointsOfAllocCharging(t *testing.T) {
 	})
 	if sig == nil || !errors.Is(sig.Cause, cause) {
 		t.Errorf("checkpointsOf interrupt = %v, want cause %v", sig, cause)
+	}
+}
+
+func TestCompareBigIntsPollCharging(t *testing.T) {
+	const wordBytes = bits.UintSize / 8
+	const words = poll.Interval / wordBytes
+
+	t.Run("ByteCalibratedMultiChunk", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		x := new(big.Int).Lsh(big.NewInt(1), uint(3*words*bits.UintSize))
+		y := new(big.Int).Set(x)
+
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		got := heap.CompareBigInts(&r.Space.Poller, x, y)
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if got != 0 {
+			t.Errorf("CompareBigInts = %d, want 0", got)
+		}
+		if polls < 2 {
+			t.Errorf("polls = %d, want >= 2 for 3*poll.Interval bytes", polls)
+		}
+	})
+
+	t.Run("EarlyExitWorkAccounting", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		totalWords := words + 16
+		x := new(big.Int).Lsh(big.NewInt(1), uint(totalWords*bits.UintSize))
+		// Differ halfway through the first word-chunk so the scan exits early before the first poll.
+		diffBit := uint((totalWords - words/2) * bits.UintSize)
+		y := new(big.Int).Add(x, new(big.Int).Lsh(big.NewInt(1), diffBit))
+
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		for range 3 {
+			if got := heap.CompareBigInts(&r.Space.Poller, x, y); got != -1 {
+				t.Errorf("CompareBigInts = %d, want -1", got)
+			}
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after 3 early-exit BigInt comparisons, want > 0")
+		}
+	})
+}
+
+func TestCopyElementsWithinNoOpCharging(t *testing.T) {
+	const count = poll.Interval / 2
+	r := heap.NewTestArrayRealm()
+	vals := make([]heap.Value, count)
+	for i := range vals {
+		vals[i] = heap.Number(float64(i))
+	}
+	a := r.NewArray(vals)
+
+	heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+	for range 3 {
+		if !heap.RealmCopyElementsWithin(r, a, count, 0, 0, count) {
+			t.Fatal("RealmCopyElementsWithin returned false")
+		}
+	}
+	polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+	if polls == 0 {
+		t.Error("polls = 0 after 3 no-op RealmCopyElementsWithin calls, want > 0")
+	}
+}
+
+func TestSkipHolesShortProtoChainCharging(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	// Chain depth below fastProtoWalkLimit (32).
+	const depth = 16
+	cur := heap.NewObject(heap.RealmObjectShape(r))
+	for range depth {
+		cur = heap.NewObject(heap.RealmShapeFor(r, cur))
+	}
+	calls := poll.Interval/depth + 2
+
+	t.Run("Forward", func(t *testing.T) {
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		for range calls {
+			_ = heap.RealmSkipHoles(r, cur, 0, 10)
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after repeated short proto-chain RealmSkipHoles calls, want > 0")
+		}
+	})
+
+	t.Run("Backward", func(t *testing.T) {
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		for range calls {
+			_ = heap.RealmSkipHolesBackward(r, cur, 10, -1)
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after repeated short proto-chain RealmSkipHolesBackward calls, want > 0")
+		}
+	})
+}
+
+func TestSearchPackedPollCadence(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	n := max(64, heap.PackedIntThreshold)
+	for _, tc := range []struct {
+		name   string
+		fill   heap.Value
+		target heap.Value
+	}{
+		{
+			name:   "PackedInts",
+			fill:   heap.Number(5),
+			target: heap.Number(4),
+		},
+		{
+			name:   "PackedNums",
+			fill:   heap.Number(5.5),
+			target: heap.Number(4.5),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := r.NewArray(make([]heap.Value, n))
+			if filled, overflow := heap.RealmFillElements(r, a, int64(n), 0, int64(n), tc.fill); !filled || overflow {
+				t.Fatalf("RealmFillElements = (%v, %v), want (true, false)", filled, overflow)
+			}
+			// Backward search from index 1 to -1 must not spuriously poll at index 0.
+			heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+			found, _ := heap.RealmSearchElements(r, a, 1, -1, tc.target, false)
+			polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+			if found != -1 {
+				t.Errorf("found = %d, want -1", found)
+			}
+			if polls != 0 {
+				t.Errorf("polls = %d on 2-element backward search, want 0", polls)
+			}
+		})
 	}
 }
