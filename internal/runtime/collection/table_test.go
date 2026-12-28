@@ -1325,3 +1325,390 @@ func (p *interruptingWorkCharger) ChargeAlloc(bytes int) {
 	}
 	p.debt += bytes
 }
+
+func TestWeakCursorDetachesOnMigrationAndExhaustion(t *testing.T) {
+	const n = 200
+	var tab collection.Table
+	for i := range n {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+
+	c1 := new(collection.Cursor)
+	c2 := new(collection.Cursor)
+	tab.StartWeak(nil, c1)
+	tab.StartWeak(nil, c2)
+
+	// Step both cursors once, then delete most entries to force compaction into prevGen.
+	if k, _, ok := tab.Next(nil, c1); !ok || k.Number() != 0 {
+		t.Fatalf("c1 first Next = (%v, %t), want (0, true)", k, ok)
+	}
+	if k, _, ok := tab.Next(nil, c2); !ok || k.Number() != 0 {
+		t.Fatalf("c2 first Next = (%v, %t), want (0, true)", k, ok)
+	}
+	for i := 1; i < n-2; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	weakRemoved := collection.WeakPrevGenRemoved(&tab)
+	if weakRemoved.Value() == nil {
+		t.Fatal("expected prevGen.removed to be populated after compaction")
+	}
+
+	// Migrating c1 to the new generation detaches it from prevGen.weakCursors.
+	if k, _, ok := tab.Next(nil, c1); !ok || k.Number() != float64(n-2) {
+		t.Fatalf("c1 migrated Next = (%v, %t), want (%d, true)", k, ok, n-2)
+	}
+	if active, _, _ := collection.PrevGenWeakCursorStorage(&tab); active != 1 {
+		t.Errorf("prevGen weakActive after c1 migration = %d, want 1", active)
+	}
+
+	// Migrating c2 detaches the last weak cursor from prevGen, releasing prevGen.weakCursors immediately.
+	if k, _, ok := tab.Next(nil, c2); !ok || k.Number() != float64(n-2) {
+		t.Fatalf("c2 migrated Next = (%v, %t), want (%d, true)", k, ok, n-2)
+	}
+	if active, length, capacity := collection.PrevGenWeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("prevGen weakCursors after all migrations = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+
+	// Exhaust c1 and c2 via Next without calling Release() manually.
+	if k, _, ok := tab.Next(nil, c1); !ok || k.Number() != float64(n-1) {
+		t.Fatalf("c1 last Next = (%v, %t), want (%d, true)", k, ok, n-1)
+	}
+	if _, _, ok := tab.Next(nil, c1); ok {
+		t.Error("expected c1 to be exhausted")
+	}
+	if k, _, ok := tab.Next(nil, c2); !ok || k.Number() != float64(n-1) {
+		t.Fatalf("c2 last Next = (%v, %t), want (%d, true)", k, ok, n-1)
+	}
+	if _, _, ok := tab.Next(nil, c2); ok {
+		t.Error("expected c2 to be exhausted")
+	}
+	// Calling Next again on an exhausted weak cursor remains safe and returns false.
+	if _, _, ok := tab.Next(nil, c1); ok {
+		t.Error("re-calling Next on exhausted weak cursor returned ok=true")
+	}
+
+	if active, length, capacity := collection.WeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("gen weakCursors after exhaustion = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+
+	// Verify NextDirect also detaches a weak cursor upon exhaustion on a table without deleted entries.
+	var clean collection.Table
+	clean.Set(nil, heap.Number(1), heap.Number(10))
+	c3 := new(collection.Cursor)
+	clean.StartWeak(nil, c3)
+	if k, _, ok, fast := clean.NextDirect(c3); !fast || !ok || k.Number() != 1 {
+		t.Fatalf("c3 NextDirect = (%v, %t, fast=%t), want (1, true, true)", k, ok, fast)
+	}
+	if _, _, ok, fast := clean.NextDirect(c3); !fast || ok {
+		t.Errorf("c3 exhausted NextDirect = (ok=%t, fast=%t), want (false, true)", ok, fast)
+	}
+	if active, length, capacity := collection.WeakCursorStorage(&clean); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("clean gen weakCursors after NextDirect exhaustion = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+
+	// Even while c1 and c2 remain live Go values, prevGen.removed must be reclaimed by GC.
+	for range 20 {
+		runtime.GC()
+		if weakRemoved.Value() == nil {
+			break
+		}
+	}
+	if weakRemoved.Value() != nil {
+		t.Error("prevGen.removed still retained while exhausted weak cursors remain in scope")
+	}
+	runtime.KeepAlive(c1)
+	runtime.KeepAlive(c2)
+	runtime.KeepAlive(&tab)
+}
+
+func TestClearEmptyTableReleasesStaleGeneration(t *testing.T) {
+	var tab collection.Table
+	for range 16 {
+		c := new(collection.Cursor)
+		tab.StartWeak(nil, c)
+	}
+	if !collection.HasGeneration(&tab) {
+		t.Fatal("expected generation to be present after StartWeak on empty table")
+	}
+
+	// Clear on an empty table must still detach stale generation and weakCursors.
+	tab.Clear()
+	if collection.HasGeneration(&tab) {
+		t.Error("Clear on empty table retained stale generation")
+	}
+	if active, length, capacity := collection.WeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("weakCursors after empty Clear = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+
+	// A cursor created before Clear on an empty table still sees newly added entries afterward.
+	c := new(collection.Cursor)
+	tab.StartWeak(nil, c)
+	tab.Clear()
+	tab.Set(nil, heap.Number(7), heap.Number(70))
+	if k, v, ok := tab.Next(nil, c); !ok || k.Number() != 7 || v.Number() != 70 {
+		t.Errorf("Next after empty Clear = (%v, %v, %t), want (7, 70, true)", k, v, ok)
+	}
+	if _, _, ok := tab.Next(nil, c); ok {
+		t.Error("expected cursor to be exhausted")
+	}
+	if err := collection.CheckInvariants(&tab); err != nil {
+		t.Errorf("CheckInvariants: %v", err)
+	}
+}
+
+func TestSweepWeakCursorsClearsAndShrinks(t *testing.T) {
+	var tab collection.Table
+	const total = 256
+	const keepCount = 4
+	kept := make([]*collection.Cursor, keepCount)
+	for i := range total {
+		c := new(collection.Cursor)
+		tab.StartWeak(nil, c)
+		if i < keepCount {
+			kept[i] = c
+		}
+	}
+	_, _, peakCap := collection.WeakCursorStorage(&tab)
+	if peakCap < total {
+		t.Fatalf("peak weakCursors cap = %d, want >= %d", peakCap, total)
+	}
+
+	// Advance at least 2 GC cycles so dead weak cursors are collected and eligible for sweep.
+	runtime.GC()
+	runtime.GC()
+
+	// Trigger a compaction (keep key 0 live so head stays 0 and dead-head >= live)
+	// so hasLiveCursors runs sweepWeakCursors.
+	for i := range 16 {
+		tab.Add(nil, heap.Number(float64(i)))
+	}
+	for i := 1; i < 16; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+
+	// The swept generation became prevGen; verify its weakCursors shrunk well below peakCap.
+	active, length, capacity := collection.PrevGenWeakCursorStorage(&tab)
+	if active != keepCount || length != keepCount {
+		t.Errorf("prevGen weakCursors after sweep = (active=%d, len=%d), want (%d, %d)", active, length, keepCount, keepCount)
+	}
+	if capacity >= peakCap {
+		t.Errorf("prevGen weakCursors cap = %d, want < %d after shrinking", capacity, peakCap)
+	}
+
+	for _, c := range kept {
+		c.Release()
+	}
+	if active, length, capacity := collection.PrevGenWeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("prevGen weakCursors after releasing kept = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+	runtime.KeepAlive(kept)
+}
+
+func TestAddWeakCursorAmortizedComplexity(t *testing.T) {
+	var tab collection.Table
+	// Fill weakCursors to 2^10 - 1 = 1023 live cursors plus 1 churned slot.
+	const liveCount = 1023
+	live := make([]*collection.Cursor, liveCount)
+	for i := range live {
+		c := new(collection.Cursor)
+		tab.StartWeak(nil, c)
+		live[i] = c
+	}
+
+	// Add 1 more cursor to hit cap=1024, then release it so 1 slot is dead.
+	first := new(collection.Cursor)
+	tab.StartWeak(nil, first)
+	first.Release()
+
+	// Advance 2 GC cycles so the next StartWeak at len==cap triggers sweepWeakCursors.
+	runtime.GC()
+	runtime.GC()
+
+	var p workChargerPoller
+	const churn = 2000
+	for range churn {
+		c := new(collection.Cursor)
+		tab.StartWeak(&p, c)
+		c.Release()
+	}
+
+	// Without geometric growth hysteresis, each iteration would sweep all 1023 live cursors
+	// (~2,000,000 steps). With hysteresis, total work stays O(liveCount + churn).
+	var totalCharge int
+	for _, ch := range p.charges {
+		totalCharge += ch
+	}
+	const maxExpectedWork = 200_000
+	if totalCharge > maxExpectedWork {
+		t.Errorf("addWeakCursor churn charged %d work units (polls=%d), want <= %d (O(1) amortized)", totalCharge, p.polls, maxExpectedWork)
+	}
+	for _, c := range live {
+		c.Release()
+	}
+	runtime.KeepAlive(live)
+}
+
+func TestAdvanceGenerationRepeatedSingleMerges(t *testing.T) {
+	var tab collection.Table
+	const initial = 2000
+	for i := range initial {
+		tab.Add(nil, heap.Number(float64(i)))
+	}
+	cur := tab.Start()
+	// Advance once so cur stays in prevGen.
+	if k, _, ok := tab.Next(nil, &cur); !ok || k.Number() != 0 {
+		t.Fatalf("initial Next = (%v, %t), want (0, true)", k, ok)
+	}
+	// Delete half the entries to create prevGen with ~1000 removed indices.
+	for i := 1; i <= 1000; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+
+	lastPtr, lastLen, _ := collection.PrevGenRemovedBacking(&tab)
+	if lastPtr == nil || lastLen == 0 {
+		t.Fatal("expected prevGen.removed to be populated")
+	}
+
+	// Repeatedly trigger compactions that delete 1 surviving entry from prevGen plus
+	// enough newer entries to trigger compaction.
+	const rounds = 200
+	var reallocs int
+	nextFresh := initial
+	for r := range rounds {
+		// Delete 1 surviving entry from prevGen.
+		tab.Delete(nil, heap.Number(float64(1001+r)))
+		// Add and delete enough newer entries so dead >= live and compaction runs.
+		need := tab.Size() + 8
+		for j := range need {
+			tab.Add(nil, heap.Number(float64(nextFresh+j)))
+		}
+		for j := range need {
+			tab.Delete(nil, heap.Number(float64(nextFresh+j)))
+		}
+		nextFresh += need
+
+		ptr, length, _ := collection.PrevGenRemovedBacking(&tab)
+		if ptr == nil {
+			t.Fatalf("round %d: prevGen.removed unexpectedly nil", r)
+		}
+		if length <= lastLen {
+			t.Fatalf("round %d: prevGen.removed len = %d, want > %d", r, length, lastLen)
+		}
+		if ptr != lastPtr {
+			reallocs++
+			lastPtr = ptr
+		}
+		lastLen = length
+	}
+
+	// Geometric growth keeps reallocations logarithmic (at most a handful) instead of O(rounds).
+	if reallocs > 8 {
+		t.Errorf("prev.removed reallocated %d times over %d single-entry merges, want <= 8", reallocs, rounds)
+	}
+	if got := collection.GenerationChainLength(&cur); got > 2 {
+		t.Errorf("GenerationChainLength = %d, want <= 2", got)
+	}
+
+	// Verify cursor yields the exact remaining entries in insertion order.
+	var got []int
+	for {
+		k, _, ok := tab.Next(nil, &cur)
+		if !ok {
+			break
+		}
+		got = append(got, int(k.Number()))
+	}
+	wantCount := initial - 1 - 1000 - rounds
+	if len(got) != wantCount {
+		t.Fatalf("cursor yielded %d entries, want %d", len(got), wantCount)
+	}
+	for i, v := range got {
+		want := 1001 + rounds + i
+		if v != want {
+			t.Fatalf("got[%d] = %d, want %d", i, v, want)
+		}
+	}
+	cur.Release()
+}
+
+func TestConcurrentGCReclaimsWeakCursorsWithoutShading(t *testing.T) {
+	var tab collection.Table
+	tab.Add(nil, heap.Number(0))
+
+	// Create and abandon weak cursors while continuously mutating/compacting the table
+	// and triggering GC. Epoch gating must prevent weak.Pointer.Value() from shading
+	// dying cursors or prevGen indefinitely.
+	var abandoned []weak.Pointer[collection.Cursor]
+	for round := range 30 {
+		for range 16 {
+			c := new(collection.Cursor)
+			tab.StartWeak(nil, c)
+			abandoned = append(abandoned, weak.Make(c))
+		}
+		for i := 1; i <= 16; i++ {
+			tab.Add(nil, heap.Number(float64(round*100+i)))
+		}
+		for i := 1; i <= 16; i++ {
+			tab.Delete(nil, heap.Number(float64(round*100+i)))
+		}
+		if round%3 == 0 {
+			runtime.GC()
+		}
+	}
+
+	// Verify prevGen is also reclaimed while the table continues compacting newer entries.
+	var weakRemoved weak.Pointer[int32]
+	func() {
+		var tmp collection.Table
+		for i := range 2000 {
+			tmp.Add(nil, heap.Number(float64(i)))
+		}
+		c := new(collection.Cursor)
+		tmp.StartWeak(nil, c)
+		for i := 1; i < 1999; i++ {
+			tmp.Delete(nil, heap.Number(float64(i)))
+		}
+		weakRemoved = collection.WeakPrevGenRemoved(&tmp)
+		c = nil
+		for round := range 20 {
+			for i := range 16 {
+				tmp.Add(nil, heap.Number(float64(10000+round*100+i)))
+			}
+			for i := range 16 {
+				tmp.Delete(nil, heap.Number(float64(10000+round*100+i)))
+			}
+			runtime.GC()
+			if weakRemoved.Value() == nil {
+				break
+			}
+		}
+		runtime.KeepAlive(&tmp)
+	}()
+
+	for range 20 {
+		runtime.GC()
+		var alive int
+		for _, w := range abandoned {
+			if w.Value() != nil {
+				alive++
+			}
+		}
+		if alive == 0 {
+			break
+		}
+	}
+
+	var stillAlive int
+	for _, w := range abandoned {
+		if w.Value() != nil {
+			stillAlive++
+		}
+	}
+	if stillAlive > 0 {
+		t.Errorf("%d of %d abandoned weak cursors still alive after GC", stillAlive, len(abandoned))
+	}
+	if weakRemoved.Value() != nil {
+		t.Error("prevGen.removed was still retained across concurrent compactions and GC")
+	}
+	runtime.KeepAlive(&tab)
+}

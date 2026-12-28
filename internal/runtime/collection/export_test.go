@@ -65,8 +65,22 @@ func CheckInvariants(t *Table) error {
 	if err := t.checkIndex(); err != nil {
 		return err
 	}
-	if t.gen != nil && (t.gen.next != nil || t.gen.removed != nil || t.gen.cleared) {
-		return fmt.Errorf("the current generation has ended")
+	if t.gen != nil {
+		if t.gen.next != nil || t.gen.removed != nil || t.gen.cleared {
+			return fmt.Errorf("the current generation has ended")
+		}
+		var active int
+		for _, w := range t.gen.weakCursors {
+			if w != (weak.Pointer[Cursor]{}) {
+				active++
+			}
+		}
+		if active != t.gen.weakActive {
+			return fmt.Errorf("weakActive = %d, non-zero weakCursors = %d", t.gen.weakActive, active)
+		}
+		if t.gen.weakActive == 0 && t.gen.weakCursors != nil {
+			return fmt.Errorf("weakActive = 0 with non-nil weakCursors (len=%d, cap=%d)", len(t.gen.weakCursors), cap(t.gen.weakCursors))
+		}
 	}
 	return nil
 }
@@ -219,4 +233,35 @@ func WeakPrevGenRemoved(t *Table) weak.Pointer[int32] {
 		return weak.Pointer[int32]{}
 	}
 	return weak.Make(&prev.removed[0])
+}
+
+// WeakCursorStorage returns the active count, length, and capacity of t.gen.weakCursors.
+func WeakCursorStorage(t *Table) (active, length, capacity int) {
+	if t.gen == nil {
+		return 0, 0, 0
+	}
+	return t.gen.weakActive, len(t.gen.weakCursors), cap(t.gen.weakCursors)
+}
+
+// PrevGenWeakCursorStorage returns the active count, length, and capacity of t.prevGen.weakCursors.
+func PrevGenWeakCursorStorage(t *Table) (active, length, capacity int) {
+	prev := t.prevGen.Value()
+	if prev == nil {
+		return 0, 0, 0
+	}
+	return prev.weakActive, len(prev.weakCursors), cap(prev.weakCursors)
+}
+
+// HasGeneration reports whether t currently retains a generation or previous generation reference.
+func HasGeneration(t *Table) bool {
+	return t.gen != nil || t.prevGen != (weak.Pointer[generation]{})
+}
+
+// PrevGenRemovedBacking returns the backing-array pointer, length, and capacity of t.prevGen.removed.
+func PrevGenRemovedBacking(t *Table) (*int32, int, int) {
+	prev := t.prevGen.Value()
+	if prev == nil || len(prev.removed) == 0 {
+		return nil, 0, 0
+	}
+	return &prev.removed[0], len(prev.removed), cap(prev.removed)
 }
