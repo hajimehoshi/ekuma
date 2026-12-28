@@ -57,8 +57,8 @@ func (s charSet) find(c rune) int {
 }
 
 // normalize returns s with its pairs sorted and merged. It does not modify s, which may be shared.
-func (s charSet) normalize(check func()) charSet {
-	return s.normalizeInto(poll.Func(check), nil)
+func (s charSet) normalize(poller poll.Poller) charSet {
+	return s.normalizeInto(poller, nil)
 }
 
 type charRange struct{ lo, hi rune }
@@ -122,46 +122,41 @@ func (s charSet) union(t charSet) charSet {
 	out := make(charSet, 0, len(s)+len(t))
 	out = append(out, s...)
 	out = append(out, t...)
-	return out.normalize(nil)
+	return out.normalize(poll.Bounded)
 }
 
 // complement returns the characters from 0 to top that are not in s.
-func (s charSet) complement(top rune, poll func()) charSet {
+func (s charSet) complement(top rune, poller poll.Poller) charSet {
 	var out charSet
+	var pacer poll.Pacer
 	next := rune(0)
 	for i := 0; i < len(s); i += 2 {
-		if poll != nil && i&(pollSteps-1) == 0 {
-			poll()
-		}
+		pacer.Step(poller)
 		if s[i] > top {
 			break
 		}
 		if s[i] > next {
-			out = append(out, next, s[i]-1)
+			out = poll.AppendSlice(poller, out, next, s[i]-1)
 		}
 		next = s[i+1] + 1
 	}
 	if next <= top {
-		out = append(out, next, top)
+		out = poll.AppendSlice(poller, out, next, top)
 	}
+	pacer.Flush(poller)
 	return out
 }
 
-func (s charSet) intersect(t charSet, poll func()) charSet {
+func (s charSet) intersect(t charSet, poller poll.Poller) charSet {
 	var out charSet
+	var pacer poll.Pacer
 	i, j := 0, 0
-	steps := 0
 	for i < len(s) && j < len(t) {
-		if poll != nil {
-			if steps++; steps >= pollSteps {
-				poll()
-				steps = 0
-			}
-		}
+		pacer.Step(poller)
 		lo := max(s[i], t[j])
 		hi := min(s[i+1], t[j+1])
 		if lo <= hi {
-			out = append(out, lo, hi)
+			out = poll.AppendSlice(poller, out, lo, hi)
 		}
 		if s[i+1] < t[j+1] {
 			i += 2
@@ -169,11 +164,12 @@ func (s charSet) intersect(t charSet, poll func()) charSet {
 			j += 2
 		}
 	}
+	pacer.Flush(poller)
 	return out
 }
 
-func (s charSet) subtract(t charSet, poll func()) charSet {
-	return s.intersect(t.complement(maxRune, poll), poll)
+func (s charSet) subtract(t charSet, poller poll.Poller) charSet {
+	return s.intersect(t.complement(maxRune, poller), poller)
 }
 
 func setOf(r ...rune) charSet {
@@ -183,7 +179,7 @@ func setOf(r ...rune) charSet {
 	for _, c := range r {
 		s = append(s, c, c)
 	}
-	return s.normalize(nil)
+	return s.normalize(poll.Bounded)
 }
 
 var (
@@ -301,7 +297,7 @@ func buildFolds(ver unicodeversion.Version, unicodeMode bool) foldClasses {
 			f.members = append(f.members, c, c)
 		}
 	}
-	f.members = f.members.normalize(nil)
+	f.members = f.members.normalize(poll.Bounded)
 	return f
 }
 
@@ -325,11 +321,7 @@ func folds(ver unicodeversion.Version, unicodeMode bool) *foldClasses {
 // member added. The result is s itself when nothing is added.
 func foldClosure(poller poll.Poller, ver unicodeversion.Version, s charSet, unicodeMode bool) charSet {
 	f := folds(ver, unicodeMode)
-	common := s.intersect(f.members, func() {
-		if poller != nil {
-			poller.Poll()
-		}
-	})
+	common := s.intersect(f.members, poller)
 	var added charSet
 	//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 	for i := 0; i < len(common); i += 2 {
@@ -338,7 +330,7 @@ func foldClosure(poller poll.Poller, ver unicodeversion.Version, s charSet, unic
 			//ekuma:bounded-loop iterates intersection with static Unicode case-folding table (bounded constant number of folding code points and equivalence classes of size <= 4)
 			for _, e := range f.classOf[c] {
 				if !s.has(e) {
-					added = append(added, e, e)
+					added = poll.AppendSlice(poller, added, e, e)
 				}
 			}
 		}

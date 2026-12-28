@@ -254,3 +254,126 @@ func TestHasBackrefToAnyLinear(t *testing.T) {
 		t.Errorf("Match(wide) = %v, want full match [0 %d ...]", got, len(wideSubj))
 	}
 }
+
+type allocDebtPoller struct {
+	polls   int
+	debt    int
+	stopAt  int
+	stopped any
+}
+
+func (p *allocDebtPoller) Poll() {
+	p.polls++
+	if p.stopAt > 0 && p.polls >= p.stopAt {
+		panic(p.stopped)
+	}
+}
+
+func (p *allocDebtPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	p.debt += bytes
+	if p.debt >= poll.Interval {
+		p.debt %= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestRegExpSliceGrowthAllocPoll(t *testing.T) {
+	t.Run("CompileCharClassAndAlt", func(t *testing.T) {
+		// Exceed poll.AllocLimit[rune]() so charSet growth in addClassAtom/addClassRange and
+		// single-char alternation crosses poll.Interval on both 32-bit and 64-bit targets.
+		n := poll.AllocLimit[rune]()/2 + 64
+		var b strings.Builder
+		b.WriteByte('[')
+		for i := range n {
+			b.WriteRune(rune(0x0100 + i*2))
+		}
+		b.WriteByte(']')
+		pat := wtf8.String(b.String())
+
+		dp := &allocDebtPoller{}
+		if _, err := regexp.Compile(dp, unicodeversion.Default(), pat, 0); err != nil {
+			t.Fatalf("Compile: %v", err)
+		}
+		if dp.polls == 0 {
+			t.Error("compile polls = 0, want > 0")
+		}
+
+		sentinel := "regexp-compile-stop"
+		stop := &allocDebtPoller{
+			stopAt:  1,
+			stopped: sentinel,
+		}
+		var caught any
+		func() {
+			defer func() {
+				caught = recover()
+			}()
+			_, _ = regexp.Compile(stop, unicodeversion.Default(), pat, 0)
+		}()
+		if caught != sentinel {
+			t.Errorf("compile interrupt = %v, want %v", caught, sentinel)
+		}
+	})
+
+	t.Run("MatchNonASCIICapturesOrder", func(t *testing.T) {
+		// Enough captures that m.order ([]int) crosses poll.AllocLimit[int]()/2.
+		caps := min(5000, poll.AllocLimit[int]()/2+64)
+		pat := wtf8.String(strings.Repeat("(a)", caps) + "é")
+		re := mustCompile(t, pat, "")
+		subj := wtf8.String(strings.Repeat("a", caps) + "é")
+
+		var m regexp.Matcher
+		dp := &allocDebtPoller{}
+		got, err := re.Match(dp, &m, subj, 0)
+		if err != nil {
+			t.Fatalf("Match: %v", err)
+		}
+		if len(got) < 2 || got[0] != 0 {
+			t.Errorf("Match = %v, want match at 0", got)
+		}
+		if dp.polls == 0 {
+			t.Error("match polls = 0, want > 0")
+		}
+
+		// Interrupt during match/resultsNonASCIIMany and verify matcher reuse still works.
+		sentinel := "regexp-order-stop"
+		stop := &allocDebtPoller{
+			stopAt:  1,
+			stopped: sentinel,
+		}
+		var caught any
+		func() {
+			defer func() {
+				caught = recover()
+			}()
+			_, _ = re.Match(stop, &m, subj, 0)
+		}()
+		if caught != sentinel {
+			t.Errorf("match interrupt = %v, want %v", caught, sentinel)
+		}
+		if again := mustMatch(t, mustCompile(t, "é", ""), nil, &m, "é", 0); len(again) != 2 || again[0] != 0 || again[1] != 1 {
+			t.Errorf("reuse after interrupt = %v, want [0 1]", again)
+		}
+	})
+
+	t.Run("MatchNestedLookarounds", func(t *testing.T) {
+		depth := min(256, limits.MaxRegExpDepth/2)
+		pat := wtf8.String(strings.Repeat("(?=", depth) + "a" + strings.Repeat(")", depth))
+		re := mustCompile(t, pat, "")
+		var m regexp.Matcher
+		dp := &allocDebtPoller{}
+		got, err := re.Match(dp, &m, "a", 0)
+		if err != nil {
+			t.Fatalf("Match: %v", err)
+		}
+		if len(got) != 2 || got[0] != 0 || got[1] != 0 {
+			t.Errorf("Match = %v, want [0 0]", got)
+		}
+		if dp.debt == 0 && dp.polls == 0 {
+			t.Error("nested lookarounds charged no allocation debt or polls")
+		}
+	})
+}

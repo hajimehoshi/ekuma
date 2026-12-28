@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
 )
 
@@ -307,7 +308,7 @@ func symDiff(a, b charSet) charSet {
 	if len(a) == 0 {
 		return b
 	}
-	return a.subtract(b, nil).union(b.subtract(a, nil))
+	return a.subtract(b, poll.Bounded).union(b.subtract(a, poll.Bounded))
 }
 
 func loadBaseTables() *versionTables {

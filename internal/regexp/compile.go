@@ -1080,14 +1080,14 @@ func (c *compiler) compileAltSingleChars(subs []*node, back bool) bool {
 				eq := foldEquivalents(c.ver, leaf.r, c.unicode)
 				for _, r := range eq {
 					c.step(1)
-					set = append(set, r, r)
+					set = poll.AppendSlice(c.poller, set, r, r)
 				}
 			} else {
-				set = append(set, leaf.r, leaf.r)
+				set = poll.AppendSlice(c.poller, set, leaf.r, leaf.r)
 			}
 		case opClass:
 			c.step(len(leaf.set))
-			set = append(set, leaf.set...)
+			set = poll.AppendSlice(c.poller, set, leaf.set...)
 		}
 		if len(set) >= compactAt {
 			set = set.normalizeInto(c.poller, &scratch)
@@ -1959,7 +1959,7 @@ func (c *compiler) first(n *node) firstInfo {
 				acc.set = nil
 			} else if !acc.any && len(f.set) > 0 {
 				c.step(len(f.set))
-				acc.set = append(acc.set, f.set...)
+				acc.set = poll.AppendSlice(c.poller, acc.set, f.set...)
 				if len(acc.set) >= compactAt {
 					acc.set = acc.set.normalizeInto(c.poller, &scratch)
 					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
@@ -1987,7 +1987,7 @@ func (c *compiler) first(n *node) firstInfo {
 				acc.set = nil
 			} else if !acc.any && len(f.set) > 0 {
 				c.step(len(f.set))
-				acc.set = append(acc.set, f.set...)
+				acc.set = poll.AppendSlice(c.poller, acc.set, f.set...)
 				if len(acc.set) >= compactAt {
 					acc.set = acc.set.normalizeInto(c.poller, &scratch)
 					compactAt = max(charSetCompactThreshold, len(acc.set)*2)

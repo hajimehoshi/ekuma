@@ -725,7 +725,7 @@ func (p *parser) foldClosure(s charSet) charSet {
 func (p *parser) complement(s charSet) charSet {
 	p.step(len(s) + 1)
 	if len(s) < derivedSetMinLen {
-		return s.complement(p.top(), p.poll)
+		return s.complement(p.top(), p.poller)
 	}
 	return p.derive(s, true)
 }
@@ -745,7 +745,7 @@ func (p *parser) derive(s charSet, complement bool) charSet {
 	}
 	var out charSet
 	if complement {
-		out = s.complement(p.top(), p.poll)
+		out = s.complement(p.top(), p.poller)
 	} else {
 		p.step(len(folds(p.ver, p.unicode).classOf))
 		out = foldClosure(p.poller, p.ver, s, p.unicode)
@@ -784,7 +784,7 @@ func (p *parser) dotNode() *node {
 	if p.flags&FlagDotAll != 0 {
 		return p.classNode(charSet{0, p.top()})
 	}
-	return p.classNode(lineTerminators.complement(p.top(), nil))
+	return p.classNode(lineTerminators.complement(p.top(), poll.Bounded))
 }
 
 // charNode returns the node of c, or nil when the parser only validates.
@@ -1386,7 +1386,7 @@ func (p *parser) classEscape(needSet bool) (set charSet, folded, ok bool) {
 		s = wordSetUnicodeFold
 	}
 	if c >= 'A' && c <= 'Z' {
-		s = s.complement(p.top(), nil)
+		s = s.complement(p.top(), poll.Bounded)
 	}
 	return s, true, true
 }
@@ -1644,9 +1644,9 @@ func (p *parser) addClassAtom(set charSet, a classAtomValue) charSet {
 	}
 	if a.isClass {
 		p.step(len(a.set) + 1)
-		return append(set, a.set...)
+		return poll.AppendSlice(p.poller, set, a.set...)
 	}
-	return append(set, a.c, a.c)
+	return poll.AppendSlice(p.poller, set, a.c, a.c)
 }
 
 // addClassRange returns set with the characters from lo to hi added, or set itself when the
@@ -1655,7 +1655,7 @@ func (p *parser) addClassRange(set charSet, lo, hi rune) charSet {
 	if p.validateOnly {
 		return set
 	}
-	return append(set, lo, hi)
+	return poll.AppendSlice(p.poller, set, lo, hi)
 }
 
 // classAtom parses a ClassAtom of a class without the v flag.
@@ -1851,7 +1851,7 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 	}
 	if !p.validateOnly {
 		p.step(len(a.set) + len(b.set) + 1)
-		out.set = a.set.normalize(p.poll).intersect(b.set.normalize(p.poll), p.poll)
+		out.set = a.set.normalize(p.poller).intersect(b.set.normalize(p.poller), p.poller)
 	}
 	if len(a.strs) > 0 && len(b.strs) > 0 {
 		small, large := a.strs, b.strs
@@ -1882,7 +1882,7 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 	}
 	if !p.validateOnly {
 		p.step(len(a.set) + len(b.set) + 1)
-		out.set = a.set.normalize(p.poll).subtract(b.set.normalize(p.poll), p.poll)
+		out.set = a.set.normalize(p.poller).subtract(b.set.normalize(p.poller), p.poller)
 	}
 	if len(a.strs) > 0 {
 		if len(b.strs) == 0 {
@@ -1946,7 +1946,7 @@ func (p *parser) foldValue(v classValue) classValue {
 		return v
 	}
 	if !p.validateOnly {
-		v.set = p.foldClosure(v.set.normalize(p.poll))
+		v.set = p.foldClosure(v.set.normalize(p.poller))
 	}
 	if len(v.strs) > 0 {
 		strs := v.strs
@@ -1985,7 +1985,7 @@ func (p *parser) classSetOperand() classValue {
 			if p.validateOnly {
 				return classValue{hasSet: true}
 			}
-			return classValue{set: p.complement(v.set.normalize(p.poll)), hasSet: true}
+			return classValue{set: p.complement(v.set.normalize(p.poller)), hasSet: true}
 		}
 		return v
 	case '\\':
@@ -2051,7 +2051,7 @@ func (p *parser) classStringDisjunction() classValue {
 			p.pos++
 			p.addClassString(&v, cur)
 			if !p.validateOnly {
-				v.set = v.set.normalize(p.poll)
+				v.set = v.set.normalize(p.poller)
 			}
 			return v
 		case '|':
@@ -2227,7 +2227,7 @@ func (p *parser) chargeClassValue(v classValue) {
 
 // classValueNode returns the node that matches a class with the v flag.
 func (p *parser) classValueNode(v classValue) *node {
-	set := v.set.normalize(p.poll)
+	set := v.set.normalize(p.poller)
 	if len(v.strs) == 0 {
 		return p.classNode(set)
 	}

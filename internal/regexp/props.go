@@ -232,7 +232,7 @@ func computeProperty(ver unicodeversion.Version, name, value string) (charSet, b
 	case "Any":
 		return charSet{0, maxRune}, true
 	case "Assigned":
-		return d.categories["Cn"].complement(maxRune, nil), true
+		return d.categories["Cn"].complement(maxRune, poll.Bounded), true
 	}
 	if s, ok := d.binaryProperties[long]; ok {
 		return s, true
@@ -275,7 +275,7 @@ func script(ver unicodeversion.Version, value string, extensions bool) (charSet,
 		for _, t := range d.scripts {
 			all = append(all, t...)
 		}
-		s = all.normalize(nil).complement(maxRune, nil)
+		s = all.normalize(poll.Bounded).complement(maxRune, poll.Bounded)
 	case "Katakana_Or_Hiragana":
 	default:
 		var found bool
@@ -285,7 +285,7 @@ func script(ver unicodeversion.Version, value string, extensions bool) (charSet,
 		}
 	}
 	if extensions {
-		s = s.subtract(d.scriptExtensionsListed, nil).union(d.scriptExtensions[long])
+		s = s.subtract(d.scriptExtensionsListed, poll.Bounded).union(d.scriptExtensions[long])
 	}
 	return s, true
 }
@@ -364,7 +364,7 @@ func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bo
 		}
 		v.addString(s, poll.Bounded)
 	}
-	v.set = v.set.normalize(nil)
+	v.set = v.set.normalize(poll.Bounded)
 	if folded {
 		v.set = foldClosure(poll.Bounded, ver, v.set, true)
 	}

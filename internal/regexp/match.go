@@ -1033,7 +1033,7 @@ func (m *Matcher) resultsNonASCIIMany() []int {
 			m.capsLow[i], m.capsLow[i+1] = false, false
 			continue
 		}
-		m.order = append(m.order, i, i+1)
+		m.order = poll.AppendSlice(m.poller, m.order, i, i+1)
 	}
 	if cap(m.order) > maxIdleCaptures {
 		m.oversized = true
@@ -1240,6 +1240,31 @@ func (m *Matcher) growStack(need int) bool {
 //go:noinline
 func (m *Matcher) growStackOne() bool {
 	return m.growStack(len(m.stack) + 1)
+}
+
+func (m *Matcher) pushLook(mark int) {
+	if len(m.looks) == cap(m.looks) {
+		m.growLooks()
+	}
+	m.looks = append(m.looks, mark)
+}
+
+//go:noinline
+func (m *Matcher) growLooks() {
+	completed := false
+	defer func() {
+		if !completed {
+			m.release(false)
+		}
+	}()
+	c := max(cap(m.looks)*2, 8)
+	ns := poll.MakeSliceCap[int](m.poller, len(m.looks), c)
+	poll.Copy(m.poller, ns, m.looks)
+	m.looks = ns
+	if cap(m.looks) > maxIdleLooks {
+		m.oversized = true
+	}
+	completed = true
 }
 
 func (m *Matcher) push(f frame) bool {
@@ -1453,10 +1478,7 @@ func (m *Matcher) run(prog *program, pos int) bool {
 			pos = p
 			pc++
 		case iLookStart:
-			m.looks = append(m.looks, len(m.stack))
-			if cap(m.looks) > maxIdleLooks {
-				m.oversized = true
-			}
+			m.pushLook(len(m.stack))
 			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
 				return false
 			}
@@ -1902,10 +1924,7 @@ func (m *Matcher) runASCII(prog *program, pos int) bool {
 				m.poll()
 				steps = m.steps
 			}
-			m.looks = append(m.looks, len(m.stack))
-			if cap(m.looks) > maxIdleLooks {
-				m.oversized = true
-			}
+			m.pushLook(len(m.stack))
 			if !m.push(frame{kind: fLook, pc: int32(pc), pos: pos}) {
 				m.steps = steps
 				return false
