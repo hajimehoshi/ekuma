@@ -5,6 +5,7 @@ package parser
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -392,7 +393,7 @@ func (p *parser) parseExport() ast.Stmt {
 					p.fail(int(local.StartOff), "export of '"+formatErrorToken(local.Name)+"' requires a local binding")
 				}
 				p.checkIdent(local.Name, local.StartOff, false)
-				p.exportLocals = append(p.exportLocals, exportLocal{
+				p.exportLocals = poll.Append(p.opts.Poll, p.exportLocals, exportLocal{
 					name: local.Name,
 					pos:  local.StartOff,
 				})

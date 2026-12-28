@@ -272,7 +272,6 @@ func (w *writer) token(s string) {
 	if len(s) > cap(w.buf)-len(w.buf) {
 		w.grow(len(s))
 	}
-	//ekuma:bounded-alloc punctuation, keywords and formatted numbers up to 32 bytes after reserving space
 	w.buf = append(w.buf, s...)
 }
 
@@ -317,7 +316,6 @@ func (w *writer) appendQuote(s wtf8.String) {
 		} else {
 			scratch = appendEscaped(scratch[:0], s[:n])
 			w.reserve(len(scratch))
-			//ekuma:bounded-alloc scratch holds at most 6*quoteChunk bytes and reserve covers the entire copy
 			w.buf = append(w.buf, scratch...)
 		}
 		s = s[n:]
@@ -661,7 +659,6 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 		case e.IsNumber():
 			v := e.Number()
 			if v-v != 0 {
-				//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 				buf = append(buf, "null"...)
 			} else {
 				buf = numconv.AppendNumber(buf, v)
@@ -699,14 +696,11 @@ func (w *writer) appendPrimitives(o *rtvalue.Object, n int64) int64 {
 			buf = w.buf
 		case e.IsBool():
 			if rtvalue.ToBoolean(e) {
-				//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 				buf = append(buf, "true"...)
 			} else {
-				//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 				buf = append(buf, "false"...)
 			}
 		default:
-			//ekuma:bounded-alloc literal tokens <= 5 bytes with 32 bytes reserved for large buffers
 			buf = append(buf, "null"...)
 		}
 	}

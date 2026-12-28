@@ -169,7 +169,7 @@ func collationsOf(poller poll.Poller, l CLDR) []string {
 			for c := range strings.FieldsSeq(v) {
 				//ekuma:bounded-stdlib sorts small CLDR collation list (<= 16 items)
 				if !slices.Contains(types, c) {
-					types = append(types, c)
+					types = poll.Append(poller, types, c)
 				}
 			}
 		}

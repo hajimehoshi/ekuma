@@ -210,7 +210,7 @@ func isWellFormedUnitIdentifier(s string) bool {
 // available locale l, its default first.
 func numberingSystemsOf(l string) []string {
 	def := locale.NumberingSystemOf(locale.DataLocale(l))
-	return append([]string{def}, locale.NumberingSystems()...)
+	return poll.AppendSlice(poll.Bounded, []string{def}, locale.NumberingSystems()...)
 }
 
 func resolveNumberingSystemLocale(cx *engine.ExecutionContext, requested []string, options *rtvalue.Object) locale.Resolution {

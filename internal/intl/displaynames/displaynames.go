@@ -183,7 +183,7 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 
 // replacePair replaces "{0}" with a0 and "{1}" with a1 in pattern.
 func replacePair(pattern, a0, a1 string) string {
-	var b strings.Builder
+	var b poll.StringBuilder
 	start := 0
 	//ekuma:bounded-loop substitutes {0}/{1} in fixed CLDR locale display pattern
 	for i := 0; i+2 < len(pattern); i++ {
@@ -198,13 +198,10 @@ func replacePair(pattern, a0, a1 string) string {
 				continue
 			}
 			if start == 0 {
-				//ekuma:bounded-stdlib operates on short CLDR display-name pattern
-				b.Grow(len(pattern) + len(a0) + len(a1))
+				b.Grow(poll.Bounded, len(pattern)+len(a0)+len(a1))
 			}
-			//ekuma:bounded-stdlib operates on short CLDR display-name pattern
-			b.WriteString(pattern[start:i])
-			//ekuma:bounded-stdlib operates on short CLDR display-name pattern
-			b.WriteString(rep)
+			b.WriteString(poll.Bounded, pattern[start:i])
+			b.WriteString(poll.Bounded, rep)
 			i += 2
 			start = i + 1
 		}
@@ -212,7 +209,6 @@ func replacePair(pattern, a0, a1 string) string {
 	if start == 0 {
 		return pattern
 	}
-	//ekuma:bounded-stdlib operates on short CLDR display-name pattern
-	b.WriteString(pattern[start:])
+	b.WriteString(poll.Bounded, pattern[start:])
 	return b.String()
 }

@@ -224,27 +224,23 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 	}
 	sec := offset / 1000
 	h, m, s := sec/3600, sec/60%60, sec%60
-	var b strings.Builder
-	var sep strings.Builder
+	var b poll.StringBuilder
+	var sep poll.StringBuilder
 	seenH := false
 	//ekuma:bounded-loop formats fixed CLDR GMT offset pattern (+HH:mm)
 	for _, it := range pat {
 		switch it.ch {
 		case 0:
 			if seenH {
-				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
-				sep.WriteString(it.lit)
+				sep.WriteString(poll.Bounded, it.lit)
 			}
-			//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
-			b.WriteString(it.lit)
+			b.WriteString(poll.Bounded, it.lit)
 		case 'H':
 			seenH = true
 			if short {
-				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
-				b.WriteString(strconv.FormatInt(h, 10))
+				b.WriteString(poll.Bounded, strconv.FormatInt(h, 10))
 			} else {
-				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
-				b.WriteString(padUint(uint64(h), 2))
+				b.WriteString(poll.Bounded, padUint(uint64(h), 2))
 			}
 		case 'm':
 			seenH = false
@@ -252,13 +248,10 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 				// The short format leaves out zero minutes with their separator.
 				return z.wrapGMT(strings.TrimSuffix(b.String(), sep.String()))
 			}
-			//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
-			b.WriteString(padUint(uint64(m), 2))
+			b.WriteString(poll.Bounded, padUint(uint64(m), 2))
 			if s != 0 {
-				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
-				b.WriteString(sep.String())
-				//ekuma:bounded-stdlib formats bounded GMT offset hours, minutes, and seconds into a short CLDR pattern
-				b.WriteString(padUint(uint64(s), 2))
+				b.WriteString(poll.Bounded, sep.String())
+				b.WriteString(poll.Bounded, padUint(uint64(s), 2))
 			}
 		}
 	}

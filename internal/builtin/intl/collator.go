@@ -39,7 +39,7 @@ func sortCollationTypes(l string) []string {
 	if !ok {
 		return []string{""}
 	}
-	return append([]string{""}, locale.CollationsOf(poll.Bounded, t)...)
+	return poll.AppendSlice(poll.Bounded, []string{""}, locale.CollationsOf(poll.Bounded, t)...)
 }
 
 // createCollator implements the steps of the Intl.Collator constructor after the prototype.

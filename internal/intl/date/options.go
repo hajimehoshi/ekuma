@@ -103,93 +103,93 @@ func replaceHourCycle(p pattern, hc string) pattern {
 
 // skeletonFor returns the skeleton for the components c with the hour cycle hc.
 func skeletonFor(c Components, hc string) string {
-	var b strings.Builder
+	var b poll.StringBuilder
 	switch c.Weekday {
 	case "narrow":
-		b.WriteString("EEEEE")
+		b.WriteString(poll.Bounded, "EEEEE")
 	case "long":
-		b.WriteString("EEEE")
+		b.WriteString(poll.Bounded, "EEEE")
 	case "short":
-		b.WriteString("EEE")
+		b.WriteString(poll.Bounded, "EEE")
 	}
 	switch c.Era {
 	case "narrow":
-		b.WriteString("GGGGG")
+		b.WriteString(poll.Bounded, "GGGGG")
 	case "long":
-		b.WriteString("GGGG")
+		b.WriteString(poll.Bounded, "GGGG")
 	case "short":
-		b.WriteString("GGG")
+		b.WriteString(poll.Bounded, "GGG")
 	}
 	switch c.Year {
 	case "2-digit":
-		b.WriteString("yy")
+		b.WriteString(poll.Bounded, "yy")
 	case "numeric":
-		b.WriteByte('y')
+		b.AppendByte(poll.Bounded, 'y')
 	}
 	switch c.Month {
 	case "narrow":
-		b.WriteString("MMMMM")
+		b.WriteString(poll.Bounded, "MMMMM")
 	case "long":
-		b.WriteString("MMMM")
+		b.WriteString(poll.Bounded, "MMMM")
 	case "short":
-		b.WriteString("MMM")
+		b.WriteString(poll.Bounded, "MMM")
 	case "2-digit":
-		b.WriteString("MM")
+		b.WriteString(poll.Bounded, "MM")
 	case "numeric":
-		b.WriteByte('M')
+		b.AppendByte(poll.Bounded, 'M')
 	}
 	switch c.Day {
 	case "2-digit":
-		b.WriteString("dd")
+		b.WriteString(poll.Bounded, "dd")
 	case "numeric":
-		b.WriteByte('d')
+		b.AppendByte(poll.Bounded, 'd')
 	}
 	switch c.DayPeriod {
 	case "narrow":
-		b.WriteString("BBBBB")
+		b.WriteString(poll.Bounded, "BBBBB")
 	case "long":
-		b.WriteString("BBBB")
+		b.WriteString(poll.Bounded, "BBBB")
 	case "short":
-		b.WriteByte('B')
+		b.AppendByte(poll.Bounded, 'B')
 	}
 	if h := hourLetters[hc]; h != 0 {
 		switch c.Hour {
 		case "2-digit":
-			b.WriteByte(h)
-			b.WriteByte(h)
+			b.AppendByte(poll.Bounded, h)
+			b.AppendByte(poll.Bounded, h)
 		case "numeric":
-			b.WriteByte(h)
+			b.AppendByte(poll.Bounded, h)
 		}
 	}
 	switch c.Minute {
 	case "2-digit":
-		b.WriteString("mm")
+		b.WriteString(poll.Bounded, "mm")
 	case "numeric":
-		b.WriteByte('m')
+		b.AppendByte(poll.Bounded, 'm')
 	}
 	switch c.Second {
 	case "2-digit":
-		b.WriteString("ss")
+		b.WriteString(poll.Bounded, "ss")
 	case "numeric":
-		b.WriteByte('s')
+		b.AppendByte(poll.Bounded, 's')
 	}
 	//ekuma:bounded-loop emits FractionalSecondDigits 'S' letters (<= 3)
 	for range c.FractionalSecondDigits {
-		b.WriteByte('S')
+		b.AppendByte(poll.Bounded, 'S')
 	}
 	switch c.TimeZoneName {
 	case "long":
-		b.WriteString("zzzz")
+		b.WriteString(poll.Bounded, "zzzz")
 	case "short":
-		b.WriteByte('z')
+		b.AppendByte(poll.Bounded, 'z')
 	case "longOffset":
-		b.WriteString("OOOO")
+		b.WriteString(poll.Bounded, "OOOO")
 	case "shortOffset":
-		b.WriteByte('O')
+		b.AppendByte(poll.Bounded, 'O')
 	case "longGeneric":
-		b.WriteString("vvvv")
+		b.WriteString(poll.Bounded, "vvvv")
 	case "shortGeneric":
-		b.WriteByte('v')
+		b.AppendByte(poll.Bounded, 'v')
 	}
 	return b.String()
 }
@@ -398,16 +398,16 @@ func (g *generator) timeStylePattern(style, hc string) pattern {
 	}
 	s := newSkeletonItems(p).String()
 	c := hourLetters[hc]
-	var b strings.Builder
+	var b poll.StringBuilder
 	//ekuma:bounded-loop rewrites hour letters in a fixed CLDR time-style skeleton
 	for i := range len(s) {
 		m := metaOf(s[i])
 		switch {
 		case m.calField == calAmPm:
 		case m.hourCycle != "":
-			b.WriteByte(c)
+			b.AppendByte(poll.Bounded, c)
 		default:
-			b.WriteByte(s[i])
+			b.AppendByte(poll.Bounded, s[i])
 		}
 	}
 	return replaceHourCycle(g.bestPattern(b.String(), matchOptions{

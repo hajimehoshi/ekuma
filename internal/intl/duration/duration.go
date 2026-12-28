@@ -334,7 +334,7 @@ func (f *Formatter) formatNumericUnits(d *Duration, first int, signDisplayed boo
 		return number.FromFloat(v)
 	}
 	if hoursFormatted {
-		out = append(out, f.formatNumeric(Hours, value(hours), "", signDisplayed)...)
+		out = poll.AppendSlice(poll.Bounded, out, f.formatNumeric(Hours, value(hours), "", signDisplayed)...)
 		signDisplayed = false
 	}
 	if minutesFormatted {
@@ -342,7 +342,7 @@ func (f *Formatter) formatNumericUnits(d *Duration, first int, signDisplayed boo
 		if hoursFormatted {
 			sep = o.HourMinuteSeparator
 		}
-		out = append(out, f.formatNumeric(Minutes, value(minutes), sep, signDisplayed)...)
+		out = poll.AppendSlice(poll.Bounded, out, f.formatNumeric(Minutes, value(minutes), sep, signDisplayed)...)
 		signDisplayed = false
 	}
 	if secondsFormatted {
@@ -350,7 +350,7 @@ func (f *Formatter) formatNumericUnits(d *Duration, first int, signDisplayed boo
 		if minutesFormatted {
 			sep = o.MinuteSecondSeparator
 		}
-		out = append(out, f.formatNumeric(Seconds, secondsDec, sep, signDisplayed)...)
+		out = poll.AppendSlice(poll.Bounded, out, f.formatNumeric(Seconds, secondsDec, sep, signDisplayed)...)
 	}
 	return out
 }
@@ -452,11 +452,10 @@ func (f *Formatter) listParts(partitioned [][]part) []part {
 	strs := make([]wtf8.String, len(partitioned))
 	//ekuma:bounded-loop formats list of at most 10 duration units
 	for i, parts := range partitioned {
-		var b strings.Builder
+		var b poll.StringBuilder
 		//ekuma:bounded-loop formats list of at most 10 duration units
 		for _, p := range parts {
-			//ekuma:bounded-stdlib concatenates formatted parts of at most 10 duration units
-			b.WriteString(p.Value)
+			b.WriteString(poll.Bounded, p.Value)
 		}
 		//ekuma:bounded-wtf8 valid UTF-8 formatted duration part
 		strs[i] = wtf8.String(b.String())
@@ -466,7 +465,7 @@ func (f *Formatter) listParts(partitioned [][]part) []part {
 	//ekuma:bounded-loop formats list of at most 10 duration units
 	for _, lp := range f.listFmt.Format(poll.Bounded, strs) {
 		if lp.Type == "element" {
-			out = append(out, partitioned[j]...)
+			out = poll.AppendSlice(poll.Bounded, out, partitioned[j]...)
 			j++
 			continue
 		}

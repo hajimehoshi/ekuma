@@ -1222,7 +1222,7 @@ func (c *compiler) stripLeadingChars(n *node, count int) (*node, int) {
 			}
 			rest := poll.MakeSliceCap[*node](c.poller, 0, len(n.subs)-i)
 			rest = append(rest, tail)
-			rest = append(rest, n.subs[i+1:]...)
+			rest = poll.AppendSlice(c.poller, rest, n.subs[i+1:]...)
 			return &node{
 				op:    opSeq,
 				flags: n.flags,

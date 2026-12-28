@@ -5,6 +5,8 @@ package number
 
 import (
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // tokenKind is the kind of a token of the affix of a number pattern of CLDR.
@@ -165,7 +167,7 @@ func parseSubpattern(s string) (subpattern, string) {
 // parseAffix parses the affix s of a pattern into tokens.
 func parseAffix(s string) []token {
 	var tokens []token
-	var lit strings.Builder
+	var lit poll.StringBuilder
 	flush := func() {
 		if lit.Len() > 0 {
 			tokens = append(tokens, token{
@@ -187,20 +189,18 @@ func parseAffix(s string) []token {
 		switch {
 		case c == '\'':
 			if i+1 < len(s) && s[i+1] == '\'' {
-				lit.WriteByte('\'')
+				lit.AppendByte(poll.Bounded, '\'')
 				i++
 				continue
 			}
 			//ekuma:bounded-stdlib scans short CLDR number affix
 			j := strings.IndexByte(s[i+1:], '\'')
 			if j < 0 {
-				//ekuma:bounded-stdlib scans short CLDR number affix
-				lit.WriteString(s[i+1:])
+				lit.WriteString(poll.Bounded, s[i+1:])
 				i = len(s)
 				continue
 			}
-			//ekuma:bounded-stdlib scans short CLDR number affix
-			lit.WriteString(s[i+1 : i+1+j])
+			lit.WriteString(poll.Bounded, s[i+1:i+1+j])
 			i += j + 1
 		case c == '-':
 			add(tokenMinus)
@@ -222,7 +222,7 @@ func parseAffix(s string) []token {
 			}
 			i += len("¤") - 1
 		default:
-			lit.WriteByte(c)
+			lit.AppendByte(poll.Bounded, c)
 		}
 	}
 	flush()
@@ -257,7 +257,7 @@ func (p *pattern) affix(prefix bool, sign signType, approximately bool) []token 
 		out = append(out, token{
 			kind: tokenApproximately,
 		})
-		return append(out, tokens...)
+		return poll.AppendSlice(poll.Bounded, out, tokens...)
 	}
 	prependSign := prefix && !useNegative && (sign == signMinus || plusReplacesMinus || approximately)
 	if !prependSign {

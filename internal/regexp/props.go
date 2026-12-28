@@ -273,7 +273,7 @@ func script(ver unicodeversion.Version, value string, extensions bool) (charSet,
 		var all charSet
 		//ekuma:bounded-loop iterates fixed static Unicode script table
 		for _, t := range d.scripts {
-			all = append(all, t...)
+			all = poll.AppendSlice(poll.Bounded, all, t...)
 		}
 		s = all.normalize(poll.Bounded).complement(maxRune, poll.Bounded)
 	case "Katakana_Or_Hiragana":

@@ -111,7 +111,7 @@ func (s charSet) normalizeInto(poller poll.Poller, scratch *[]charRange) charSet
 			out[k-1] = max(out[k-1], p.hi)
 			continue
 		}
-		out = append(out, p.lo, p.hi)
+		out = poll.AppendSlice(poller, out, p.lo, p.hi)
 	}
 	pacer.Flush(poller)
 	return out
@@ -120,8 +120,8 @@ func (s charSet) normalizeInto(poller poll.Poller, scratch *[]charRange) charSet
 func (s charSet) union(t charSet) charSet {
 	//ekuma:bounded-alloc builds static Unicode property charSet tables
 	out := make(charSet, 0, len(s)+len(t))
-	out = append(out, s...)
-	out = append(out, t...)
+	out = poll.AppendSlice(poll.Bounded, out, s...)
+	out = poll.AppendSlice(poll.Bounded, out, t...)
 	return out.normalize(poll.Bounded)
 }
 
@@ -340,7 +340,7 @@ func foldClosure(poller poll.Poller, ver unicodeversion.Version, s charSet, unic
 	}
 	merged := poll.MakeSliceCap[rune](poller, len(s), len(s)+len(added))
 	poll.Copy(poller, merged, s)
-	merged = append(merged, added...)
+	merged = poll.AppendSlice(poller, merged, added...)
 	var scratch []charRange
 	merged = charSet(merged).normalizeInto(poller, &scratch)
 	out := poll.MakeSlice[rune](poller, len(merged))

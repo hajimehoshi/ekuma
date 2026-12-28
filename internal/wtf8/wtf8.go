@@ -711,10 +711,16 @@ func AppendJoinedPair(poller poll.Poller, dst []byte, lo String) []byte {
 		if poller != nil && len(lo) >= poll.WorkThreshold {
 			poll.Work(poller, len(lo))
 		}
+		if cap(dst)-len(dst) < len(rest) {
+			poll.BeforeAllocBytes(poller, int64(max(len(dst)+len(rest), cap(dst)*2)))
+		}
 		return append(dst, rest...)
 	}
 	for len(rest) > 0 {
 		n := min(len(rest), pollChunk)
+		if cap(dst)-len(dst) < n {
+			poll.BeforeAllocBytes(poller, int64(max(len(dst)+n, cap(dst)*2)))
+		}
 		dst = append(dst, rest[:n]...)
 		rest = rest[n:]
 		if len(rest) > 0 {
@@ -752,6 +758,7 @@ func Concat(poller poll.Poller, a, b String) String {
 		buf := poll.MakeSliceCap[byte](poller, 0, len(prefix)+4+len(suffix))
 		buf = append(buf, prefix...)
 		buf = utf8.AppendRune(buf, combine(hi, lo))
+		//ekuma:bounded-alloc buf pre-allocated to exact len(prefix)+4+len(suffix) via poll.MakeSliceCap
 		buf = append(buf, suffix...)
 		res := String(buf)
 		checkCanonical(res)

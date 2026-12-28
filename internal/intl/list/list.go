@@ -947,9 +947,9 @@ func deconstruct(p string, first, second []part) []part {
 			})
 		}
 		if which == '0' {
-			out = append(out, first...)
+			out = poll.AppendSlice(poll.Bounded, out, first...)
 		} else {
-			out = append(out, second...)
+			out = poll.AppendSlice(poll.Bounded, out, second...)
 		}
 		p = p[i+3:]
 	}

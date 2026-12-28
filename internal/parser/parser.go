@@ -1008,7 +1008,7 @@ func (p *parser) popScope() {
 				} else {
 					s.names[i].flags |= nAnnexB
 				}
-				s.ast.Decls = append(s.ast.Decls, ast.Decl{
+				s.ast.Decls = poll.Append(p.opts.Poll, s.ast.Decls, ast.Decl{
 					Name: id.Name,
 					Kind: ast.DeclAnnexBVar,
 					Pos:  id.StartOff,

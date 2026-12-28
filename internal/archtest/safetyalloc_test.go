@@ -4,8 +4,10 @@
 package archtest_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"maps"
@@ -177,7 +179,11 @@ func TestLimitedWTF8Builders(t *testing.T) {
 // rawStringBuilderAllowlist lists non-test functions and struct fields in checked packages
 // that intentionally instantiate a raw strings.Builder instead of poll.StringBuilder.
 var rawStringBuilderAllowlist = map[string]string{
-	"wtf8.Builder.sb": "backing builder wrapped by LimitedBuilder with explicit chargeGrowth",
+	"runtime/engine.ExecutionContext.ConcatStrings":          "pre-charged with poll.BeforeAllocBytes and handed directly to RealmNewConcatenatedBuilderString",
+	"runtime/engine.ExecutionContext.concatASCIIBytesString": "pre-charged with poll.BeforeAllocBytes and handed directly to RealmNewConcatenatedBuilderString",
+	"runtime/engine.ExecutionContext.concatStringASCIIBytes": "pre-charged with poll.BeforeAllocBytes and handed directly to RealmNewConcatenatedBuilderString",
+	"runtime/quiet.replaceOnce":                              "bounded to maxRegExpKernelBytes (64 KiB) and handed directly to newStdBuilderString",
+	"wtf8.Builder.sb":                                        "backing builder wrapped by LimitedBuilder with explicit chargeGrowth",
 }
 
 func isRawStringBuilderType(t types.Type, rawBld types.Object) bool {
@@ -198,10 +204,9 @@ func isRawStringBuilderType(t types.Type, rawBld types.Object) bool {
 	}
 }
 
-// TestChargedStringBuilders checks that functions and types in internal/builtin/...,
-// internal/runtime/internal/heap, and internal/wtf8 do not instantiate raw strings.Builder
-// outside an explicit allowlist, ensuring string construction uses poll.StringBuilder so
-// capacity-doubling growth is charged to the active poller.
+// TestChargedStringBuilders checks that functions and types across JS-input-facing packages
+// do not instantiate raw strings.Builder outside an explicit allowlist, ensuring string
+// construction uses poll.StringBuilder so capacity-doubling growth is charged to the active poller.
 func TestChargedStringBuilders(t *testing.T) {
 	t.Parallel()
 	checkAllPrograms(t, func(t *testing.T, prog *program) {
@@ -231,11 +236,10 @@ func TestChargedStringBuilders(t *testing.T) {
 		}
 
 		for _, p := range prog.pkgs {
-			pkgRel := strings.TrimPrefix(p.path, modulePath+"/internal/")
-			if pkgRel != "builtin" && !strings.HasPrefix(pkgRel, "builtin/") &&
-				pkgRel != "runtime/internal/heap" && pkgRel != "wtf8" {
+			if !isBulkStdlibTargetPkg(p.path) && !isLoopPollingTargetPkg(p.path) {
 				continue
 			}
+			pkgRel := strings.TrimPrefix(p.path, modulePath+"/internal/")
 			for _, file := range p.files {
 				for _, decl := range file.Decls {
 					switch d := decl.(type) {
@@ -1434,7 +1438,21 @@ func TestOwnedStringBoundary(t *testing.T) {
 	})
 }
 
-// checkedSlice reports whether a slice requires an audited allocation or variadic append.
+// isWidenedAppendTargetPkg reports whether path is subject to the widened variadic-append
+// and unbounded-loop single-element append checks.
+func isWidenedAppendTargetPkg(path string) bool {
+	if !isLoopPollingTargetPkg(path) {
+		return false
+	}
+	switch path {
+	case modulePath, modulePath + "/internal/compiler", modulePath + "/internal/bytecode":
+		return false
+	}
+	return true
+}
+
+// checkedSlice reports whether a slice requires an audited variadic append in packages
+// outside isWidenedAppendTargetPkg.
 func checkedSlice(path string, typ types.Type, valueObj types.Object) bool {
 	sl, ok := typ.Underlying().(*types.Slice)
 	if !ok {
@@ -1444,15 +1462,7 @@ func checkedSlice(path string, typ types.Type, valueObj types.Object) bool {
 	if named, ok := elem.(*types.Named); ok && named.Obj() == valueObj {
 		return true
 	}
-	if path != storagePath && path != modulePath+"/internal/json" {
-		return false
-	}
-	// A generic allocation can instantiate any of the audited element types.
-	if _, ok := elem.(*types.TypeParam); ok {
-		return true
-	}
-	basic, ok := elem.Underlying().(*types.Basic)
-	return ok && (basic.Kind() == types.Int32 || basic.Kind() == types.Float64 || basic.Kind() == types.Uint8)
+	return false
 }
 
 // hasUnboundedTypeParam reports whether the memory size of t depends on an
@@ -1525,6 +1535,109 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			t.Fatal("runtime/internal/heap.Value not found")
 		}
 
+		// Collect polling primitives so unbounded (polled) loops can be identified.
+		pollFuncs := map[types.Object]bool{}
+		for _, name := range []string{
+			"agent.Poll",
+			"Poller.Poll",
+			"agent.PollAt",
+			"agent.PollStep",
+			"PollerPollAtIndex",
+			"ExecutionContext.proxyEnter",
+		} {
+			for _, obj := range prog.function(t, name) {
+				pollFuncs[used(obj)] = true
+			}
+		}
+		for _, fn := range pollPacerMethods(t, prog) {
+			pollFuncs[used(fn)] = true
+		}
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if p.path == modulePath+"/internal/poll" {
+				for _, name := range []string{"Step", "Steps", "Ranges", "Copy", "CopyString", "Clear", "BeforeAllocFor", "BeforeAllocBytes", "Work"} {
+					if obj := p.pkg.Scope().Lookup(name); obj != nil {
+						pollFuncs[used(obj)] = true
+					}
+				}
+				if iface, ok := p.pkg.Scope().Lookup("Poller").(*types.TypeName); ok {
+					if it, ok := iface.Type().Underlying().(*types.Interface); ok {
+						for m := range it.Methods() {
+							pollFuncs[used(m)] = true
+						}
+					}
+				}
+				if iface, ok := p.pkg.Scope().Lookup("Mode").(*types.TypeName); ok {
+					if it, ok := iface.Type().Underlying().(*types.Interface); ok {
+						for m := range it.Methods() {
+							pollFuncs[used(m)] = true
+						}
+					}
+				}
+			}
+			if p.path == modulePath+"/internal/wtf8" {
+				if obj := p.pkg.Scope().Lookup("Chunks"); obj != nil {
+					pollFuncs[used(obj)] = true
+				}
+			}
+			if !strings.HasPrefix(p.path, modulePath) {
+				continue
+			}
+			for _, file := range p.files {
+				if p.isValidationFile(file) {
+					continue
+				}
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || fn.Body == nil {
+						continue
+					}
+					if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok {
+						if packageLocalPollStepNames[shortOwner(p, fn)] {
+							pollFuncs[used(fobj)] = true
+						}
+					}
+				}
+			}
+		}
+
+		isPollCall := func(p *checkedPackage, call *ast.CallExpr) bool {
+			var id *ast.Ident
+			switch fun := ast.Unparen(call.Fun).(type) {
+			case *ast.Ident:
+				id = fun
+			case *ast.SelectorExpr:
+				id = fun.Sel
+			case *ast.IndexExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					id = x
+				case *ast.SelectorExpr:
+					id = x.Sel
+				}
+			case *ast.IndexListExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					id = x
+				case *ast.SelectorExpr:
+					id = x.Sel
+				}
+			}
+			if id == nil {
+				return false
+			}
+			obj := used(p.info.Uses[id])
+			if pollFuncs[obj] {
+				return true
+			}
+			if v, ok := obj.(*types.Var); ok && v.Name() == "poll" {
+				if sig, ok := v.Type().Underlying().(*types.Signature); ok && sig.Params().Len() == 0 && sig.Results().Len() == 0 {
+					return true
+				}
+			}
+			return false
+		}
+
 		constInt := func(p *checkedPackage, expr ast.Expr) (int64, bool) {
 			if expr == nil {
 				return 0, false
@@ -1534,6 +1647,44 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 				return 0, false
 			}
 			return constant.Int64Val(tv.Value)
+		}
+
+		loopPolls := func(p *checkedPackage, loop ast.Node) bool {
+			if rs, ok := loop.(*ast.RangeStmt); ok {
+				if n, ok := constInt(p, rs.X); ok && n >= 0 && n <= int64(poll.Interval) {
+					return false
+				}
+			}
+			var roots []ast.Node
+			switch l := loop.(type) {
+			case *ast.ForStmt:
+				roots = []ast.Node{l.Cond, l.Post, l.Body}
+			case *ast.RangeStmt:
+				roots = []ast.Node{l.X, l.Body}
+			}
+			polled := false
+			for _, root := range roots {
+				if root == nil || polled {
+					continue
+				}
+				ast.Inspect(root, func(n ast.Node) bool {
+					if polled {
+						return false
+					}
+					if n != root {
+						switch n.(type) {
+						case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt:
+							return false
+						}
+					}
+					if call, ok := n.(*ast.CallExpr); ok && isPollCall(p, call) {
+						polled = true
+						return false
+					}
+					return true
+				})
+			}
+			return polled
 		}
 
 		isFixedSmallArg := func(p *checkedPackage, expr ast.Expr, roTables map[*types.Var]int64, smallVars map[*types.Var]bool) bool {
@@ -1852,7 +2003,169 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						return false
 					}
 
-					checkExpr := func(root ast.Node, varBounds map[*types.Var]int64, smallVars map[*types.Var]bool) {
+					// Identify a slice target (either a local var or a struct field x.field) so
+					// pre-sized allocations and capacity guards work for both locals and struct fields.
+					type sliceTarget struct {
+						base  *types.Var
+						field *types.Var
+					}
+					targetOf := func(expr ast.Expr) (sliceTarget, bool) {
+						expr = ast.Unparen(expr)
+						switch e := expr.(type) {
+						case *ast.Ident:
+							if v, ok := p.info.Uses[e].(*types.Var); ok {
+								return sliceTarget{base: v}, true
+							}
+							if v, ok := p.info.Defs[e].(*types.Var); ok {
+								return sliceTarget{base: v}, true
+							}
+						case *ast.SelectorExpr:
+							if f, ok := p.info.Uses[e.Sel].(*types.Var); ok {
+								if xid, ok := ast.Unparen(e.X).(*ast.Ident); ok {
+									if base, ok := p.info.Uses[xid].(*types.Var); ok {
+										return sliceTarget{base: base, field: f}, true
+									}
+								}
+							}
+						}
+						return sliceTarget{}, false
+					}
+
+					// Track slice targets pre-allocated with MakeSliceCap/MakeSlice/make or fixed arrays,
+					// and slice targets that have a len(s) == cap(s) / cap(s)-len(s) capacity guard.
+					preSizedTargets := map[sliceTarget]bool{}
+					isPreSizedInit := func(expr ast.Expr) bool {
+						expr = ast.Unparen(expr)
+						if se, ok := expr.(*ast.SliceExpr); ok {
+							if t := p.info.TypeOf(se.X); t != nil {
+								t = types.Unalias(t)
+								if ptr, ok := t.(*types.Pointer); ok {
+									t = types.Unalias(ptr.Elem())
+								}
+								if _, ok := t.(*types.Array); ok {
+									return true
+								}
+							}
+						}
+						call, ok := expr.(*ast.CallExpr)
+						if !ok {
+							return false
+						}
+						var id *ast.Ident
+						switch fun := ast.Unparen(call.Fun).(type) {
+						case *ast.Ident:
+							id = fun
+						case *ast.SelectorExpr:
+							id = fun.Sel
+						case *ast.IndexExpr:
+							if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+								id = sel.Sel
+							}
+						case *ast.IndexListExpr:
+							if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+								id = sel.Sel
+							}
+						}
+						if id == nil {
+							return false
+						}
+						if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "make" {
+							return true
+						}
+						if fnObj, ok := used(p.info.Uses[id]).(*types.Func); ok && fnObj.Pkg() != nil && fnObj.Pkg().Path() == modulePath+"/internal/poll" {
+							switch fnObj.Name() {
+							case "MakeSlice", "MakeSliceCap":
+								return true
+							}
+						}
+						return false
+					}
+					recordPreSizedStructLit := func(base *types.Var, rhs ast.Expr) {
+						if base == nil {
+							return
+						}
+						rhs = ast.Unparen(rhs)
+						if ue, ok := rhs.(*ast.UnaryExpr); ok && ue.Op == token.AND {
+							rhs = ast.Unparen(ue.X)
+						}
+						lit, ok := rhs.(*ast.CompositeLit)
+						if !ok {
+							return
+						}
+						for _, elt := range lit.Elts {
+							kv, ok := elt.(*ast.KeyValueExpr)
+							if !ok || !isPreSizedInit(kv.Value) {
+								continue
+							}
+							if kid, ok := ast.Unparen(kv.Key).(*ast.Ident); ok {
+								if f, ok := p.info.Uses[kid].(*types.Var); ok {
+									preSizedTargets[sliceTarget{base: base, field: f}] = true
+								}
+							}
+						}
+					}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						switch s := n.(type) {
+						case *ast.AssignStmt:
+							if (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) && len(s.Lhs) == len(s.Rhs) {
+								for i, lhs := range s.Lhs {
+									if tgt, ok := targetOf(lhs); ok {
+										if isPreSizedInit(s.Rhs[i]) {
+											preSizedTargets[tgt] = true
+										} else if tgt.field == nil {
+											recordPreSizedStructLit(tgt.base, s.Rhs[i])
+										}
+									}
+								}
+							}
+						case *ast.ValueSpec:
+							for i, name := range s.Names {
+								if i < len(s.Values) {
+									if v, ok := p.info.Defs[name].(*types.Var); ok {
+										if isPreSizedInit(s.Values[i]) {
+											preSizedTargets[sliceTarget{base: v}] = true
+										} else {
+											recordPreSizedStructLit(v, s.Values[i])
+										}
+									}
+								}
+							}
+						}
+						return true
+					})
+
+					// Collect slice targets guarded by a capacity check (e.g. len(s) == cap(s) or cap(s)-len(s) < ...)
+					// inside the function.
+					capGuardedTargets := map[sliceTarget]bool{}
+					ast.Inspect(fn.Body, func(n ast.Node) bool {
+						ifStmt, ok := n.(*ast.IfStmt)
+						if !ok {
+							return true
+						}
+						ast.Inspect(ifStmt.Cond, func(cn ast.Node) bool {
+							call, ok := cn.(*ast.CallExpr)
+							if !ok || len(call.Args) != 1 {
+								return true
+							}
+							id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+							if !ok {
+								return true
+							}
+							bi, ok := p.info.Uses[id].(*types.Builtin)
+							if !ok || bi.Name() != "cap" {
+								return true
+							}
+							if tgt, ok := targetOf(call.Args[0]); ok {
+								capGuardedTargets[tgt] = true
+							}
+							return true
+						})
+						return true
+					})
+
+					widenedAppend := isWidenedAppendTargetPkg(p.path)
+
+					checkExpr := func(root ast.Node, varBounds map[*types.Var]int64, smallVars map[*types.Var]bool, inUnboundedLoop bool, loopLocalVars map[*types.Var]bool) {
 						if root == nil {
 							return
 						}
@@ -1881,6 +2194,20 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 								return true
 							}
 							if bi.Name() == "append" && !call.Ellipsis.IsValid() {
+								if !widenedAppend || !inUnboundedLoop {
+									return true
+								}
+								// Check if the destination slice is local to the loop, pre-sized, or capacity-guarded.
+								if tgt, ok := targetOf(call.Args[0]); ok {
+									if (tgt.field == nil && loopLocalVars[tgt.base]) || preSizedTargets[tgt] || capGuardedTargets[tgt] {
+										return true
+									}
+								}
+								if dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, call) {
+									return true
+								}
+								allocCount++
+								t.Errorf("%v: %s calls append on %s inside unbounded loop without poll.Append/AppendCap/MakeSliceCap or //ekuma:bounded-alloc", p.fset.Position(call.Pos()), owner, p.info.TypeOf(call))
 								return true
 							}
 							// An audited operation must still use an element-aware bound.
@@ -1911,14 +2238,20 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 								allocCount++
 								t.Errorf("%v: %s calls make on %s without poll.MakeSlice/MakeSliceCap/MakeMap or //ekuma:bounded-alloc", p.fset.Position(call.Pos()), owner, typ)
 							case "append":
-								if !checkedSlice(p.path, p.info.TypeOf(call), storageValueObj) {
+								if !widenedAppend && !checkedSlice(p.path, p.info.TypeOf(call), storageValueObj) {
+									return true
+								}
+								if len(call.Args) == 2 && isFixedSmallArg(p, call.Args[1], roTables, smallVars) {
+									return true
+								}
+								if tgt, ok := targetOf(call.Args[0]); ok && capGuardedTargets[tgt] {
 									return true
 								}
 								if dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, call) {
 									return true
 								}
 								allocCount++
-								t.Errorf("%v: %s calls %s on %s without checked allocation and copy helpers or //ekuma:bounded-alloc", p.fset.Position(call.Pos()), owner, bi.Name(), p.info.TypeOf(call))
+								t.Errorf("%v: %s calls variadic append on %s without poll.AppendSlice or //ekuma:bounded-alloc", p.fset.Position(call.Pos()), owner, p.info.TypeOf(call))
 							case "copy":
 								if len(call.Args) == 2 && (isFixedSmallArg(p, call.Args[0], roTables, smallVars) || isFixedSmallArg(p, call.Args[1], roTables, smallVars)) {
 									return true
@@ -1942,8 +2275,8 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						})
 					}
 
-					var walkBlock func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool)
-					walkBlock = func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool) {
+					var walkBlock func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool, inUnboundedLoop bool, parentLoopLocals map[*types.Var]bool)
+					walkBlock = func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool, inUnboundedLoop bool, parentLoopLocals map[*types.Var]bool) {
 						varBounds := maps.Clone(parentBounds)
 						if varBounds == nil {
 							varBounds = map[*types.Var]int64{}
@@ -1952,72 +2285,135 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						if smallVars == nil {
 							smallVars = map[*types.Var]bool{}
 						}
+						loopLocals := maps.Clone(parentLoopLocals)
+						if loopLocals == nil {
+							loopLocals = map[*types.Var]bool{}
+						}
+						recordLocalDefs := func(st ast.Stmt) {
+							if !inUnboundedLoop {
+								return
+							}
+							switch d := st.(type) {
+							case *ast.AssignStmt:
+								if d.Tok == token.DEFINE {
+									for _, lhs := range d.Lhs {
+										if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+											if v, ok := p.info.Defs[id].(*types.Var); ok {
+												loopLocals[v] = true
+											}
+										}
+									}
+								}
+							case *ast.DeclStmt:
+								if gd, ok := d.Decl.(*ast.GenDecl); ok && gd.Tok == token.VAR {
+									for _, spec := range gd.Specs {
+										if vs, ok := spec.(*ast.ValueSpec); ok {
+											for _, name := range vs.Names {
+												if v, ok := p.info.Defs[name].(*types.Var); ok {
+													loopLocals[v] = true
+												}
+											}
+										}
+									}
+								}
+							}
+						}
 						for _, stmt := range stmts {
+							recordLocalDefs(stmt)
 							switch s := stmt.(type) {
 							case *ast.IfStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
 								}
-								checkExpr(s.Cond, varBounds, smallVars)
+								checkExpr(s.Cond, varBounds, smallVars, inUnboundedLoop, loopLocals)
 								thenBounds := maps.Clone(varBounds)
 								thenSmall := maps.Clone(smallVars)
 								extractVarBounds(s.Cond, true, thenBounds, thenSmall)
-								walkBlock(s.Body.List, thenBounds, thenSmall)
+								walkBlock(s.Body.List, thenBounds, thenSmall, inUnboundedLoop, loopLocals)
 								if s.Else != nil {
 									elseBounds := maps.Clone(varBounds)
 									elseSmall := maps.Clone(smallVars)
 									extractVarBounds(s.Cond, false, elseBounds, elseSmall)
 									if blk, ok := s.Else.(*ast.BlockStmt); ok {
-										walkBlock(blk.List, elseBounds, elseSmall)
+										walkBlock(blk.List, elseBounds, elseSmall, inUnboundedLoop, loopLocals)
 									} else {
-										walkBlock([]ast.Stmt{s.Else}, elseBounds, elseSmall)
+										walkBlock([]ast.Stmt{s.Else}, elseBounds, elseSmall, inUnboundedLoop, loopLocals)
 									}
 								}
 								if bodyExits(s.Body) {
 									extractVarBounds(s.Cond, false, varBounds, smallVars)
 								}
 							case *ast.BlockStmt:
-								walkBlock(s.List, varBounds, smallVars)
+								walkBlock(s.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
 							case *ast.ForStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
 								}
-								checkExpr(s.Cond, varBounds, smallVars)
-								checkExpr(s.Post, varBounds, smallVars)
-								walkBlock(s.Body.List, varBounds, smallVars)
+								nextInLoop := inUnboundedLoop || loopPolls(p, s)
+								var nextLocals map[*types.Var]bool
+								if !loopPolls(p, s) {
+									nextLocals = loopLocals
+								}
+								checkExpr(s.Cond, varBounds, smallVars, nextInLoop, nextLocals)
+								checkExpr(s.Post, varBounds, smallVars, nextInLoop, nextLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, nextInLoop, nextLocals)
 							case *ast.RangeStmt:
-								checkExpr(s.X, varBounds, smallVars)
-								walkBlock(s.Body.List, varBounds, smallVars)
+								checkExpr(s.X, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								nextInLoop := inUnboundedLoop || loopPolls(p, s)
+								var nextLocals map[*types.Var]bool
+								if !loopPolls(p, s) {
+									nextLocals = loopLocals
+								}
+								walkBlock(s.Body.List, varBounds, smallVars, nextInLoop, nextLocals)
 							case *ast.SwitchStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
 								}
-								checkExpr(s.Tag, varBounds, smallVars)
-								walkBlock(s.Body.List, varBounds, smallVars)
+								checkExpr(s.Tag, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
 							case *ast.TypeSwitchStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
 								}
-								checkExpr(s.Assign, varBounds, smallVars)
-								walkBlock(s.Body.List, varBounds, smallVars)
+								checkExpr(s.Assign, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
 							case *ast.CaseClause:
 								for _, e := range s.List {
-									checkExpr(e, varBounds, smallVars)
+									checkExpr(e, varBounds, smallVars, inUnboundedLoop, loopLocals)
 								}
-								walkBlock(s.Body, varBounds, smallVars)
+								walkBlock(s.Body, varBounds, smallVars, inUnboundedLoop, loopLocals)
 							case *ast.SelectStmt:
-								walkBlock(s.Body.List, varBounds, smallVars)
+								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
 							case *ast.CommClause:
-								checkExpr(s.Comm, varBounds, smallVars)
-								walkBlock(s.Body, varBounds, smallVars)
+								checkExpr(s.Comm, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								walkBlock(s.Body, varBounds, smallVars, inUnboundedLoop, loopLocals)
 							case *ast.LabeledStmt:
-								walkBlock([]ast.Stmt{s.Stmt}, varBounds, smallVars)
+								walkBlock([]ast.Stmt{s.Stmt}, varBounds, smallVars, inUnboundedLoop, loopLocals)
 							default:
-								checkExpr(stmt, varBounds, smallVars)
+								checkExpr(stmt, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								if as, ok := stmt.(*ast.AssignStmt); ok && (as.Tok == token.DEFINE || as.Tok == token.ASSIGN) && len(as.Lhs) == len(as.Rhs) {
+									for j, lhs := range as.Lhs {
+										if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+											var v *types.Var
+											if def, ok := p.info.Defs[id].(*types.Var); ok {
+												v = def
+											} else if use, ok := p.info.Uses[id].(*types.Var); ok {
+												v = use
+											}
+											if v != nil {
+												if isFixedSmallArg(p, as.Rhs[j], roTables, smallVars) {
+													smallVars[v] = true
+												} else {
+													delete(smallVars, v)
+												}
+											}
+										}
+									}
+								}
 							}
 						}
 					}
-					walkBlock(fn.Body.List, nil, nil)
+					walkBlock(fn.Body.List, nil, nil, false, nil)
 					if wideBulk && byteChunk.IsValid() {
 						t.Errorf("%v: %s uses a byte chunk with non-byte slice operations; use poll.Interval or poll.ChunkFor", p.fset.Position(byteChunk), owner)
 					}
@@ -2028,7 +2424,225 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			t.Logf("flagged dynamic slice allocations: %d, bulk copy/clear: %d", allocCount, bulkCount)
 		}
 		if dirs != nil {
+			checkBoundedFixedSizeArrayAllocs(t, prog, dirs, false)
 			dirs.reportErrors(t, dirBoundedAlloc, dirBoundedBulk)
 		}
 	})
+}
+
+func checkBoundedFixedSizeArrayAllocsPkg(p *checkedPackage, sizes types.Sizes, dirs *directiveIndex) []string {
+	var errs []string
+	onceOnly := collectOnceOnlyFuncs(p)
+	for _, file := range p.files {
+		dirs.addFile(file)
+		if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+			continue
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+				continue
+			}
+			if fn.Name.Name == "init" {
+				continue
+			}
+			if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok && onceOnly[fobj] {
+				continue
+			}
+			owner := shortOwner(p, fn)
+			checkArrType := func(node ast.Node, typ types.Type) {
+				if typ == nil {
+					return
+				}
+				arr, ok := typ.Underlying().(*types.Array)
+				if !ok || hasUnboundedTypeParam(arr) {
+					return
+				}
+				sz := sizes.Sizeof(arr)
+				if sz <= int64(poll.Interval) {
+					return
+				}
+				if dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, node) {
+					return
+				}
+				errs = append(errs, fmt.Sprintf("%v: %s allocates fixed-size array %s (%d bytes > %d) without //ekuma:bounded-alloc",
+					p.fset.Position(node.Pos()), owner, typ, sz, poll.Interval))
+			}
+
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch n := n.(type) {
+				case *ast.CallExpr:
+					if isSyncOnceCall(p, n) {
+						return false
+					}
+					if len(n.Args) == 1 {
+						if id, ok := ast.Unparen(n.Fun).(*ast.Ident); ok {
+							if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "new" {
+								if ptr, ok := p.info.TypeOf(n).Underlying().(*types.Pointer); ok {
+									checkArrType(n, ptr.Elem())
+								}
+							}
+						}
+					}
+				case *ast.ValueSpec:
+					for i, name := range n.Names {
+						if i < len(n.Values) {
+							if _, isLit := ast.Unparen(n.Values[i]).(*ast.CompositeLit); isLit {
+								continue
+							}
+						}
+						if obj := p.info.Defs[name]; obj != nil {
+							checkArrType(name, obj.Type())
+						}
+					}
+				case *ast.CompositeLit:
+					checkArrType(n, p.info.TypeOf(n))
+				}
+				return true
+			})
+		}
+	}
+	return errs
+}
+
+func checkBoundedFixedSizeArrayAllocs(t *testing.T, prog *program, dirs *directiveIndex, report bool) {
+	t.Helper()
+	sizes := types.SizesFor("gc", prog.goarch)
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		errs := checkBoundedFixedSizeArrayAllocsPkg(p, sizes, dirs)
+		if report {
+			for _, msg := range errs {
+				t.Error(msg)
+			}
+		}
+	}
+}
+
+// TestBoundedFixedSizeArrayAllocs checks that functions in JS-input-facing packages do not
+// allocate local fixed-size arrays larger than poll.Interval (64 KiB) without //ekuma:bounded-alloc.
+func TestBoundedFixedSizeArrayAllocs(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var dirs *directiveIndex
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !isLoopPollingTargetPkg(p.path) {
+				continue
+			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
+		}
+		if dirs == nil {
+			return
+		}
+		checkBoundedFixedSizeArrayAllocs(t, prog, dirs, true)
+	})
+}
+
+func TestBoundedFixedSizeArrayAllocsUnit(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, goarch, src string) ([]string, *directiveIndex) {
+		t.Helper()
+		fset := token.NewFileSet()
+		file, err := parser.ParseFile(fset, "sample.go", src, parser.ParseComments)
+		if err != nil {
+			t.Fatalf("parse failed: %v", err)
+		}
+		sizes := types.SizesFor("gc", goarch)
+		info := types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Sizes: sizes,
+		}
+		pkg, err := cfg.Check(modulePath+"/internal/testpkg", fset, []*ast.File{file}, &info)
+		if err != nil {
+			t.Fatalf("typecheck failed: %v", err)
+		}
+		cp := checkedPackage{
+			path:  modulePath + "/internal/testpkg",
+			pkg:   pkg,
+			fset:  fset,
+			files: []*ast.File{file},
+			info:  info,
+		}
+		dirs := newDirectiveIndex(fset)
+		errs := checkBoundedFixedSizeArrayAllocsPkg(&cp, sizes, dirs)
+		return errs, dirs
+	}
+
+	for _, goarch := range []string{"amd64", "386"} {
+		t.Run(goarch, func(t *testing.T) {
+			t.Run("oversized_var_fails", func(t *testing.T) {
+				errs, _ := run(t, goarch, `package testpkg
+func f() {
+	var counts [65536]int
+	_ = counts
+}
+`)
+				if len(errs) != 1 {
+					t.Errorf("expected 1 error for [65536]int on %s, got %d: %v", goarch, len(errs), errs)
+				}
+			})
+
+			t.Run("oversized_composite_and_new_fail", func(t *testing.T) {
+				errs, _ := run(t, goarch, `package testpkg
+func f() {
+	a := [65536]int{}
+	b := new([65536]int)
+	_, _ = a, b
+}
+`)
+				if len(errs) != 2 {
+					t.Errorf("expected 2 errors on %s, got %d: %v", goarch, len(errs), errs)
+				}
+			})
+
+			t.Run("small_array_passes", func(t *testing.T) {
+				errs, _ := run(t, goarch, `package testpkg
+func f() {
+	var buf [4096]byte
+	_ = buf
+}
+`)
+				if len(errs) != 0 {
+					t.Errorf("expected 0 errors for [4096]byte on %s, got %v", goarch, errs)
+				}
+			})
+
+			t.Run("annotated_oversized_passes_and_stale_detected", func(t *testing.T) {
+				errs, dirs := run(t, goarch, `package testpkg
+func f() {
+	//ekuma:bounded-alloc pre-charged with BeforeAllocFor
+	var counts [65536]int
+	//ekuma:bounded-alloc stale directive on small array
+	var buf [4096]byte
+	_, _ = counts, buf
+}
+`)
+				if len(errs) != 0 {
+					t.Errorf("expected 0 alloc errors on %s, got %v", goarch, errs)
+				}
+				unused := 0
+				for _, d := range dirs.byKind[dirBoundedAlloc] {
+					if !d.used {
+						unused++
+					}
+				}
+				if unused != 1 {
+					t.Errorf("expected 1 unused/stale bounded-alloc directive on %s, got %d", goarch, unused)
+				}
+			})
+		})
+	}
 }

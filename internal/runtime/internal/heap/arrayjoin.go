@@ -306,7 +306,6 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 			dst = append(dst, ',')
 		}
 		if v-v != 0 { // NaN or ±Inf
-			//ekuma:bounded-alloc four-byte null literal with 32 bytes reserved for large buffers
 			dst = append(dst, "null"...)
 		} else {
 			dst = numconv.AppendNumber(dst, v)

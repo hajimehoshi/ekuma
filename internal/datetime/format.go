@@ -5,7 +5,6 @@ package datetime
 
 import (
 	"strconv"
-	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
@@ -54,6 +53,7 @@ func pad(b []byte, n float64, width int) []byte {
 	for i := len(s); i < width; i++ {
 		b = append(b, '0')
 	}
+	//ekuma:bounded-alloc bounded decimal digits of a finite Date field (<= 24 bytes)
 	return append(b, s...)
 }
 
@@ -72,8 +72,10 @@ func appendYear(b []byte, y float64) []byte {
 // appendDate implements DateString.
 func appendDate(b []byte, tv float64) []byte {
 	year, month, date := CalendarFromTime(tv)
+	//ekuma:bounded-alloc 3-byte weekday name from fixed table
 	b = append(b, weekdayNames[int(WeekDay(tv))]...)
 	b = append(b, ' ')
+	//ekuma:bounded-alloc 3-byte month name from fixed table
 	b = append(b, monthNames[month]...)
 	b = append(b, ' ')
 	b = append2(b, int(date))
@@ -100,6 +102,7 @@ func appendTimeZone(b []byte, off float64, name string) []byte {
 		return b
 	}
 	b = append(b, " ("...)
+	//ekuma:bounded-alloc bounded IANA/host time zone display name
 	b = append(b, name...)
 	return append(b, ')')
 }
@@ -112,6 +115,7 @@ func formatWithTimeZone(poller poll.Poller, prefix []byte, bufCap int, name stri
 	total := len(prefix) + len(name) + len(" ()")
 	if total <= bufCap {
 		b := append(prefix, " ("...)
+		//ekuma:bounded-alloc guarded by total <= bufCap (<= 96 bytes)
 		b = append(b, name...)
 		b = append(b, ')')
 		return string(b)
@@ -168,10 +172,12 @@ func UTCString(tv float64) string {
 // AppendUTCString appends the UTC Date string for the finite time value tv.
 func AppendUTCString(b []byte, tv float64) []byte {
 	year, month, date := CalendarFromTime(tv)
+	//ekuma:bounded-alloc 3-byte weekday name from fixed table
 	b = append(b, weekdayNames[int(WeekDay(tv))]...)
 	b = append(b, ", "...)
 	b = append2(b, int(date))
 	b = append(b, ' ')
+	//ekuma:bounded-alloc 3-byte month name from fixed table
 	b = append(b, monthNames[month]...)
 	b = append(b, ' ')
 	b = appendYear(b, year)
@@ -232,15 +238,12 @@ func LocaleString(tv float64, tz TimeZone) string {
 func LocaleDateString(tv float64, tz TimeZone) string {
 	t := LocalTime(tv, tz)
 	year, month, date := CalendarFromTime(t)
-	var b strings.Builder
-	//ekuma:bounded-stdlib writes formatted month, day, and year digits of a finite Date
-	b.WriteString(strconv.FormatFloat(float64(month)+1, 'f', 0, 64))
-	b.WriteByte('/')
-	//ekuma:bounded-stdlib writes formatted month, day, and year digits of a finite Date
-	b.WriteString(strconv.FormatFloat(date, 'f', 0, 64))
-	b.WriteByte('/')
-	//ekuma:bounded-stdlib writes formatted month, day, and year digits of a finite Date
-	b.WriteString(strconv.FormatFloat(year, 'f', 0, 64))
+	var b poll.StringBuilder
+	b.WriteString(poll.Bounded, strconv.FormatFloat(float64(month)+1, 'f', 0, 64))
+	b.AppendByte(poll.Bounded, '/')
+	b.WriteString(poll.Bounded, strconv.FormatFloat(date, 'f', 0, 64))
+	b.AppendByte(poll.Bounded, '/')
+	b.WriteString(poll.Bounded, strconv.FormatFloat(year, 'f', 0, 64))
 	return b.String()
 }
 

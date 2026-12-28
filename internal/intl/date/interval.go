@@ -5,6 +5,8 @@ package date
 
 import (
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // The calendar fields whose differences select interval patterns, from the largest.
@@ -262,7 +264,7 @@ scan:
 // splitSkeleton splits the skeleton s into its date and time parts, each also in the
 // normalized form of ICU's DateIntervalFormat.
 func splitSkeleton(s string) (date, normDate, time, normTime string) {
-	var d, nd, t, nt strings.Builder
+	var d, nd, t, nt poll.StringBuilder
 	var e, dd, mm, y, m, v, z int
 	var hourChar byte
 	//ekuma:bounded-loop splits a bounded ECMA-402/CLDR date skeleton
@@ -270,74 +272,74 @@ func splitSkeleton(s string) (date, normDate, time, normTime string) {
 		c := s[i]
 		switch metaOf(c).splitNorm {
 		case splitDateWeekday:
-			d.WriteByte(c)
+			d.AppendByte(poll.Bounded, c)
 			e++
 		case splitDateDay:
-			d.WriteByte(c)
+			d.AppendByte(poll.Bounded, c)
 			dd++
 		case splitDateMonth:
-			d.WriteByte(c)
+			d.AppendByte(poll.Bounded, c)
 			mm++
 		case splitDateYear:
-			d.WriteByte(c)
+			d.AppendByte(poll.Bounded, c)
 			y++
 		case splitDateDirect:
-			nd.WriteByte(c)
-			d.WriteByte(c)
+			nd.AppendByte(poll.Bounded, c)
+			d.AppendByte(poll.Bounded, c)
 		case splitTimeHour:
-			t.WriteByte(c)
+			t.AppendByte(poll.Bounded, c)
 			if hourChar == 0 {
 				hourChar = c
 			}
 		case splitTimeMinute:
-			t.WriteByte(c)
+			t.AppendByte(poll.Bounded, c)
 			m++
 		case splitZoneShort:
 			z++
-			t.WriteByte(c)
+			t.AppendByte(poll.Bounded, c)
 		case splitZoneGeneric:
 			v++
-			t.WriteByte(c)
+			t.AppendByte(poll.Bounded, c)
 		case splitTimeDayPeriod:
 			// The day period goes with the hour.
-			t.WriteByte(c)
+			t.AppendByte(poll.Bounded, c)
 		case splitTimeDirect, splitZoneDirect:
-			t.WriteByte(c)
-			nt.WriteByte(c)
+			t.AppendByte(poll.Bounded, c)
+			nt.AppendByte(poll.Bounded, c)
 		}
 	}
 	//ekuma:bounded-stdlib operates on short CLDR skeleton
-	nd.WriteString(strings.Repeat("y", y))
+	nd.WriteString(poll.Bounded, strings.Repeat("y", y))
 	switch {
 	case mm == 0:
 	case mm < 3:
-		nd.WriteByte('M')
+		nd.AppendByte(poll.Bounded, 'M')
 	default:
 		//ekuma:bounded-stdlib operates on short CLDR skeleton
-		nd.WriteString(strings.Repeat("M", min(mm, 5)))
+		nd.WriteString(poll.Bounded, strings.Repeat("M", min(mm, 5)))
 	}
 	switch {
 	case e == 0:
 	case e <= 3:
-		nd.WriteByte('E')
+		nd.AppendByte(poll.Bounded, 'E')
 	default:
 		//ekuma:bounded-stdlib operates on short CLDR skeleton
-		nd.WriteString(strings.Repeat("E", min(e, 6)))
+		nd.WriteString(poll.Bounded, strings.Repeat("E", min(e, 6)))
 	}
 	if dd > 0 {
-		nd.WriteByte('d')
+		nd.AppendByte(poll.Bounded, 'd')
 	}
 	if hourChar != 0 {
-		nt.WriteByte(hourChar)
+		nt.AppendByte(poll.Bounded, hourChar)
 	}
 	if m > 0 {
-		nt.WriteByte('m')
+		nt.AppendByte(poll.Bounded, 'm')
 	}
 	if z > 0 {
-		nt.WriteByte('z')
+		nt.AppendByte(poll.Bounded, 'z')
 	}
 	if v > 0 {
-		nt.WriteByte('v')
+		nt.AppendByte(poll.Bounded, 'v')
 	}
 	return d.String(), nd.String(), t.String(), nt.String()
 }
@@ -793,7 +795,7 @@ func (fm *Formatter) FormatRange(x, y int64, plain bool) []RangePart {
 			reversed = fallbackReversed(r.info.fallback)
 		default:
 			parts = fm.fieldParts(ip.first, x, plain)
-			parts = append(parts, fm.fieldParts(ip.second, y, plain)...)
+			parts = poll.AppendSlice(poll.Bounded, parts, fm.fieldParts(ip.second, y, plain)...)
 		}
 	}
 	return withSources(mergeLiterals(parts), reversed)
@@ -824,9 +826,9 @@ func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, s
 		for _, s := range splitMessage(r.info.fallback) {
 			switch s {
 			case "{0}":
-				out = append(out, fm.fieldParts(p, x, plain)...)
+				out = poll.AppendSlice(poll.Bounded, out, fm.fieldParts(p, x, plain)...)
 			case "{1}":
-				out = append(out, fm.fieldParts(p, y, plain)...)
+				out = poll.AppendSlice(poll.Bounded, out, fm.fieldParts(p, y, plain)...)
 			default:
 				out = append(out, fieldPart{Type: "literal", Value: s})
 			}
@@ -839,9 +841,9 @@ func (fm *Formatter) fallback(r *rangeFormat, full pattern, x, y int64, plain, s
 		for _, s := range splitMessage(r.dateTime) {
 			switch s {
 			case "{0}":
-				out = append(out, formatRange(r.timePattern)...)
+				out = poll.AppendSlice(poll.Bounded, out, formatRange(r.timePattern)...)
 			case "{1}":
-				out = append(out, fm.fieldParts(r.datePattern, x, plain)...)
+				out = poll.AppendSlice(poll.Bounded, out, fm.fieldParts(r.datePattern, x, plain)...)
 			default:
 				//ekuma:bounded-loop substitutes {0}/{1} in fixed CLDR interval fallback/dateTime pattern
 				for _, it := range parsePattern(s) {

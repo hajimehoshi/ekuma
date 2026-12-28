@@ -1184,7 +1184,6 @@ func (s Value) isASCIISlow() bool {
 func (v Value) AppendStringBytes(dst []byte) []byte {
 	if ValueIsShortString(v) {
 		data := shortstrings.Bytes(math.Float64bits(v.n))
-		//ekuma:bounded-alloc JSON and collection callers check shortstrings.MaxBytes or shortKeyBytes and reserve space
 		return append(dst, data[:len(ObjectRawString(v.o))]...)
 	}
 	//ekuma:bounded-alloc JSON and collection callers check shortstrings.MaxBytes or shortKeyBytes and reserve space

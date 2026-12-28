@@ -967,8 +967,8 @@ func surroundParts(poller poll.Poller, prefix, body, suffix []Part) []Part {
 // wrapMiddle returns body with the affix of the pattern, inserting the currency spacing.
 func (f *Formatter) wrapMiddle(poller poll.Poller, prefix, body, suffix []Part) []Part {
 	before, after := f.currencySpacing(prefix, body, suffix)
-	prefix = append(prefix[:len(prefix):len(prefix)], before...)
-	return surroundParts(poller, prefix, body, append(after, suffix...))
+	prefix = poll.AppendSlice(poller, prefix[:len(prefix):len(prefix)], before...)
+	return surroundParts(poller, prefix, body, poll.AppendSlice(poller, after, suffix...))
 }
 
 // currencySpacing returns the spacing to insert between the affixes of the pattern and body,

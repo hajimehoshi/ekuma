@@ -32,7 +32,7 @@ func appendWithSource(poller poll.Poller, dst []rangePart, parts []Part, source 
 	var pacer poll.Pacer
 	for _, p := range parts {
 		pacer.Step(poller)
-		dst = append(dst, rangePart{
+		dst = poll.Append(poller, dst, rangePart{
 			Type:   p.Type,
 			Value:  p.Value,
 			Source: source,
@@ -214,8 +214,8 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 			body = bounds[:]
 		}
 		before, after := f.currencySpacing(xf.middlePrefix, body, xf.middleSuffix)
-		prefix = append(xf.middlePrefix[:len(xf.middlePrefix):len(xf.middlePrefix)], before...)
-		suffix = append(after, xf.middleSuffix...)
+		prefix = poll.AppendSlice(poller, xf.middlePrefix[:len(xf.middlePrefix):len(xf.middlePrefix)], before...)
+		suffix = poll.AppendSlice(poller, after, xf.middleSuffix...)
 	}
 	if collapseOuter && xf.hasOuter {
 		o := &formatted{}
@@ -225,8 +225,8 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 			// A shared unit pattern needs a placeholder for the two endpoints.
 			f.setOuter(poller, o, "other")
 		}
-		prefix = append(o.outerPrefix[:len(o.outerPrefix):len(o.outerPrefix)], prefix...)
-		suffix = append(suffix, o.outerSuffix...)
+		prefix = poll.AppendSlice(poller, o.outerPrefix[:len(o.outerPrefix):len(o.outerPrefix)], prefix...)
+		suffix = poll.AppendSlice(poller, suffix, o.outerSuffix...)
 	}
 
 	totalParts := int64(len(prefix)) + int64(len(start)) + 1 + int64(len(end)) + int64(len(suffix))
@@ -313,6 +313,7 @@ func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
 			out[n-1].Value = wtf8.OwnedBackedString(out[n-1].Value.Str + p.Value.Str)
 			continue
 		}
+		//ekuma:bounded-alloc in-place compaction of parts[:0]
 		out = append(out, p)
 	}
 	pacer.Flush(poller)

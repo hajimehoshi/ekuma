@@ -287,7 +287,7 @@ func (n *Node[M]) resolveExport(poller poll.Poller, pacer *poll.Pacer, name stri
 			fr.star++
 		}
 		if fr.star < len(node.code.StarExports) {
-			frames = append(frames, frame{
+			frames = poll.Append(poller, frames, frame{
 				node: node.requested[node.code.StarExports[fr.star]],
 				name: fr.name,
 				star: -1,
@@ -339,7 +339,7 @@ func (n *Node[M]) exportedNames(poller poll.Poller, pacer *poll.Pacer) []string 
 		}
 		for _, r := range slices.Backward(node.code.StarExports) {
 			pacer.Steps(poller, pollStep)
-			stack = append(stack, node.requested[r])
+			stack = poll.Append(poller, stack, node.requested[r])
 		}
 	}
 	return names
@@ -371,7 +371,7 @@ func (n *Node[M]) Exports(poller poll.Poller) []Export[M] {
 			r = n.resolveExport(poller, &pacer, name)
 		}
 		if r.Kind == Found {
-			exports = append(exports, Export[M]{
+			exports = poll.Append(poller, exports, Export[M]{
 				Name:       name,
 				Resolution: r,
 			})
@@ -415,7 +415,7 @@ func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Re
 		node := fr.node
 		if !node.isSourceText() || fr.i == len(node.code.StarExports) {
 			state[node] = visited
-			post = append(post, node)
+			post = poll.Append(poller, post, node)
 			frames = frames[:len(frames)-1]
 			continue
 		}
@@ -427,7 +427,7 @@ func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Re
 			return nil
 		case 0:
 			state[dep] = visiting
-			frames = append(frames, frame{node: dep})
+			frames = poll.Append(poller, frames, frame{node: dep})
 		}
 	}
 

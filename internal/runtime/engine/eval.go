@@ -227,7 +227,7 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 				return maxCodeCacheGenBytes + 1
 			}
 		}
-		work = append(work, f.Protos...)
+		work = poll.AppendSlice(poller, work, f.Protos...)
 	}
 	return limits.NarrowInt(total)
 }
@@ -271,13 +271,13 @@ func (ag *agent) sweepCodeCache(poller poll.Poller, epoch uint32) {
 		if fp == nil {
 			continue
 		}
-		work = append(work[:0], fp)
+		work = poll.Append(poller, work[:0], fp)
 		for len(work) > 0 {
 			pacer.Step(poller)
 			p := work[len(work)-1]
 			work = work[:len(work)-1]
 			p.ClearInlineCaches(poller)
-			work = append(work, p.Protos()...)
+			work = poll.AppendSlice(poller, work, p.Protos()...)
 		}
 	}
 	pacer.Flush(poller)
@@ -520,7 +520,7 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 					}
 					if _, dup := seenPriv[name]; !dup {
 						seenPriv[name] = struct{}{}
-						opts.PrivateNames = append(opts.PrivateNames, name)
+						opts.PrivateNames = poll.Append(cx, opts.PrivateNames, name)
 					}
 				}
 			}
@@ -530,7 +530,7 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 		for i, v := range es.Vars {
 			cx.PollAt(int64(i))
 			if name, ok := strings.CutPrefix(v.Name, "#"); ok {
-				opts.PrivateNames = append(opts.PrivateNames, name)
+				opts.PrivateNames = poll.Append(cx, opts.PrivateNames, name)
 			}
 		}
 		cx.FinishPollAt(int64(len(es.Vars)))
@@ -608,7 +608,7 @@ func (cx *ExecutionContext) buildCallerEvalEnv(fr *frame, es *bytecode.EvalScope
 		cx.PollAt(steps)
 		steps++
 		if len(node.Vars) > 0 {
-			locals = append(locals, node)
+			locals = poll.Append(cx, locals, node)
 		}
 		if node.CrossFunc {
 			break

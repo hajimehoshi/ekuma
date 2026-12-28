@@ -26,6 +26,7 @@ func appendPad(b []byte, n int64, width int) []byte {
 	for i := len(s); i < width; i++ {
 		b = append(b, '0')
 	}
+	//ekuma:bounded-alloc bounded decimal digits of int64 (<= 24 bytes)
 	return append(b, s...)
 }
 
@@ -86,6 +87,7 @@ func appendFractionalSeconds(b []byte, subSecondNanoseconds int64, precision Pre
 		}
 	}
 	b = append(b, '.')
+	//ekuma:bounded-alloc at most 9 fractional nanosecond digits
 	return append(b, f[:end]...)
 }
 
@@ -163,6 +165,7 @@ func appendCalendarAnnotation(b []byte, id string, show ShowCalendar) []byte {
 	default:
 		b = append(b, "[u-ca="...)
 	}
+	//ekuma:bounded-alloc bounded Temporal calendar identifier
 	b = append(b, id...)
 	return append(b, ']')
 }
@@ -256,10 +259,12 @@ func TemporalZonedDateTimeToString(epochNs Int128, tz TimeZone, calendar string,
 	switch showTimeZone {
 	case ShowTimeZoneAuto:
 		b = append(b, '[')
+		//ekuma:bounded-alloc bounded Temporal time zone identifier
 		b = append(b, tz.ID()...)
 		b = append(b, ']')
 	case showTimeZoneCritical:
 		b = append(b, "[!"...)
+		//ekuma:bounded-alloc bounded Temporal time zone identifier
 		b = append(b, tz.ID()...)
 		b = append(b, ']')
 	}
@@ -274,6 +279,7 @@ func formatDecimal(b []byte, f float64) []byte {
 	if f >= 1<<126 {
 		return strconv.AppendFloat(b, f, 'f', 0, 64)
 	}
+	//ekuma:bounded-alloc int128 decimal string (<= 40 bytes)
 	return append(b, int128FromFloat(f).String()...)
 }
 
@@ -312,6 +318,7 @@ func TemporalDurationToString(d *Duration, precision Precision) string {
 			if q64, ok := q.Int64(); ok {
 				b = strconv.AppendInt(b, q64, 10)
 			} else {
+				//ekuma:bounded-alloc int128 duration seconds decimal string (<= 40 bytes)
 				b = append(b, q.String()...)
 			}
 			b = appendFractionalSeconds(b, r, precision)

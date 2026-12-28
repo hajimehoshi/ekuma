@@ -8,7 +8,6 @@ package unorm
 import (
 	"math"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -75,7 +74,7 @@ func stringLimitedBacked(poller poll.Poller, t *normTable, form Form, s string, 
 			return wtf8.BackedString{}, false
 		}
 		if len(part.Str) > 0 {
-			parts = append(parts, part)
+			parts = poll.Append(poller, parts, part)
 			totalLen += len(part.Str)
 		}
 		s = s[n:]
@@ -86,19 +85,18 @@ func stringLimitedBacked(poller poll.Poller, t *normTable, form Form, s string, 
 			if len(parts) == 1 {
 				return parts[0], true
 			}
-			poll.BeforeAllocBytes(poller, int64(totalLen))
-			var b strings.Builder
-			b.Grow(totalLen)
+			var b poll.StringBuilder
+			b.Grow(poller, totalLen)
 			if poller != nil && totalLen > poll.Interval {
 				poller.Poll()
 			}
 			var pacer poll.Pacer
 			for _, p := range parts {
 				pacer.Step(poller)
-				wtf8.WriteBackedString(poller, &b, p)
+				wtf8.WriteBacked(poller, &b, p)
 			}
 			pacer.Flush(poller)
-			return wtf8.FromBuilder(poller, &b), true
+			return wtf8.FromStringBuilder(poller, &b), true
 		}
 		if totalLen >= maxBytes {
 			return wtf8.BackedString{}, false
@@ -288,14 +286,13 @@ func normalizeRunsLimited(poller poll.Poller, t *normTable, form Form, s string,
 		}
 		totalBytes += rl
 	}
-	poll.BeforeAllocBytes(poller, int64(totalBytes))
-	var b strings.Builder
-	b.Grow(totalBytes)
+	var b poll.StringBuilder
+	b.Grow(poller, totalBytes)
 	for _, c := range chars {
 		pacer.Steps(poller, runePollWeight)
-		b.WriteRune(c.r())
+		b.WriteRune(poller, c.r())
 	}
-	return wtf8.FromBuilder(poller, &b), true
+	return wtf8.FromStringBuilder(poller, &b), true
 }
 
 func growNormChars(poller poll.Poller, chars []normChar, need int) []normChar {

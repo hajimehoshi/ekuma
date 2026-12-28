@@ -396,7 +396,6 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 			//ekuma:bounded-alloc IEEE-754 float64 in base 2..32 is at most 1080 bytes
 			out = make([]byte, total)
 		}
-		//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 		copy(out, digits)
 		//ekuma:bounded-loop formats IEEE 754 float64 mantissa (<= 53 bits) and exponent in [-1074, 1023]
 		for i := len(digits); i < total; i++ {
@@ -422,17 +421,14 @@ func formatPow2Radix(n float64, radix int) wtf8.String {
 		for i := 2; i < 2+zeros; i++ {
 			out[i] = '0'
 		}
-		//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 		copy(out[2+zeros:], digits)
 		return wtf8.FromASCII(string(out))
 	}
 	total := len(digits) + 1
 	var stack [128]byte
 	out := stack[:total]
-	//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 	copy(out, digits[:point])
 	out[point] = '.'
-	//ekuma:bounded-bulk copies from stack-allocated [64]byte mantissa digits (<= 64 bytes)
 	copy(out[point+1:], digits[point:])
 	return wtf8.FromASCII(string(out))
 }

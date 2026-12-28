@@ -220,7 +220,7 @@ func IsCanonicalNumericString(key *Object) bool {
 func AppendIndexKeys(poller poll.Poller, keys []PropKey, n int) []PropKey {
 	for i, end := range poll.Ranges(poller, n, poll.Interval) {
 		for j := i; j < end; j++ {
-			keys = append(keys, IndexKey(uint32(j)))
+			keys = poll.Append(poller, keys, IndexKey(uint32(j)))
 		}
 	}
 	return keys
@@ -237,7 +237,7 @@ func AppendElemKeys(poller poll.Poller, keys []PropKey, o *Object) []PropKey {
 	for start, end := range poll.Ranges(poller, n, poll.Interval) {
 		for i, e := range elems[start:end] {
 			if !e.IsHole() {
-				keys = append(keys, IndexKey(uint32(start+i)))
+				keys = poll.Append(poller, keys, IndexKey(uint32(start+i)))
 			}
 		}
 	}

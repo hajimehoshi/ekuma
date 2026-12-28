@@ -199,11 +199,10 @@ func FormatSkeleton(l, cal, nu, skeleton string, tz temporal.TimeZone, t int64) 
 
 // FormatLocaleText formats the instant t in Unix milliseconds with the locale's original spacing.
 func (fm *Formatter) FormatLocaleText(t int64) string {
-	var b strings.Builder
+	var b poll.StringBuilder
 	//ekuma:bounded-loop concatenates parts of a fixed CLDR date-time pattern
 	for _, part := range fm.formatItems(fm.f.items, t, false, fm.f.numbers) {
-		//ekuma:bounded-stdlib concatenates short CLDR date-time parts for a single date
-		b.WriteString(part.Value)
+		b.WriteString(poll.Bounded, part.Value)
 	}
 	return b.String()
 }

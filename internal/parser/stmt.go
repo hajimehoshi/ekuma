@@ -5,6 +5,7 @@ package parser
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // stmtCtx is the position that a statement is parsed in.
@@ -494,7 +495,7 @@ func (p *parser) parseFor() ast.Stmt {
 		exprs := []ast.Expr{init}
 		for p.eat(tComma) {
 			p.step()
-			exprs = append(exprs, p.parseAssign())
+			exprs = poll.Append(p.opts.Poll, exprs, p.parseAssign())
 		}
 		init = &ast.SequenceExpr{
 			Span:  span(exprs[0].Start(), p.prevEnd),

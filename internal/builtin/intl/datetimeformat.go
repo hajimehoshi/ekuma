@@ -59,7 +59,7 @@ func calendarsOf(l string) []string {
 		}
 	}
 	// "islamic" stands for "islamic-tbla".
-	return append(append([]string{def}, locale.Calendars...), "islamic")
+	return append(poll.AppendSlice(poll.Bounded, []string{def}, locale.Calendars...), "islamic")
 }
 
 // resolvedCalendar returns the calendar that DateTimeFormat uses for the calendar cal of its

@@ -666,11 +666,11 @@ func (it *ceCursor) compact(p poll.Poller) {
 		move(g.end)
 		for len(dst)-g.start < contextRunes+1 && g.span.HasMarks() {
 			it.pace.Step(p)
-			dst = append(dst, g.span.Mark(p))
+			dst = poll.Append(p, dst, g.span.Mark(p))
 		}
 		g.end = len(dst)
 		if g.span.HasMarks() {
-			gaps = append(gaps, g)
+			gaps = poll.Append(p, gaps, g)
 		}
 	}
 	if len(it.gaps) > 0 {
@@ -688,7 +688,7 @@ func (it *ceCursor) read(p poll.Poller) {
 		start := len(b.runes)
 		for span.HasMarks() && len(b.runes)-start < contextRunes+1 {
 			it.pace.Step(p)
-			b.runes = append(b.runes, span.Mark(p))
+			b.runes = poll.Append(p, b.runes, span.Mark(p))
 		}
 		if span.HasMarks() {
 			it.gaps = append(it.gaps, markGap{
@@ -706,7 +706,7 @@ func (it *ceCursor) read(p poll.Poller) {
 	for len(s) > 0 {
 		it.pace.Steps(p, pollWeight)
 		r, n := wtf8.DecodeRune(s)
-		b.runes = append(b.runes, r)
+		b.runes = poll.Append(p, b.runes, r)
 		s = s[n:]
 	}
 }
@@ -1069,7 +1069,7 @@ func (c *Collator) appendCEs(poller poll.Poller, buf *buffer, s wtf8.String, p *
 			r, n := wtf8.DecodeRune(s)
 			s = s[n:]
 			p.Steps(poller, pollWeight)
-			buf.runes = append(buf.runes, r)
+			buf.runes = poll.Append(poller, buf.runes, r)
 		}
 	}
 	buf.end = len(buf.runes)
@@ -1109,7 +1109,7 @@ func appendNFD(poller poll.Poller, ver unicodeversion.Version, buf *buffer, s st
 	}
 	for _, r := range s {
 		p.Steps(poller, pollWeight)
-		buf.runes = append(buf.runes, r)
+		buf.runes = poll.Append(poller, buf.runes, r)
 	}
 }
 
@@ -1170,7 +1170,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 				if c.strength >= StrengthQuaternary && c.shifted {
 					for range ces[start:] {
 						p.Steps(poller, pollWeight)
-						buf.quats = append(buf.quats, commonQuaternary)
+						buf.quats = poll.Append(poller, buf.quats, commonQuaternary)
 					}
 				}
 				i += n
@@ -1185,13 +1185,13 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 				var cs []ce
 				cs, consumed, rs = matchComplex(poller, c.ver, es, rs, i, &buf.matched, &run, p)
 				if cs != nil {
-					ces = append(ces, cs...)
+					ces = poll.AppendSlice(poller, ces, cs...)
 					handled = true
 				}
 			}
 			if !handled {
 				if cs, ok := t.single(r); ok {
-					ces = append(ces, cs...)
+					ces = poll.AppendSlice(poller, ces, cs...)
 					handled = true
 					consumed = 1
 				} else if _, ok := t.complex[r]; ok {
@@ -1228,7 +1228,7 @@ func (c *Collator) generate(poller poll.Poller, buf *buffer, p *poll.Pacer) []ce
 					} else if e.tertiary() != 0 && (e.primary() != 0 || !afterVariable) {
 						q = commonQuaternary
 					}
-					buf.quats = append(buf.quats, q)
+					buf.quats = poll.Append(poller, buf.quats, q)
 				}
 				p := e.primary()
 				switch {
@@ -1279,10 +1279,10 @@ func rootShiftedQuaternaries(s wtf8.String) []uint32 {
 		}
 		switch {
 		case afterVariable && e.primary() != 0:
-			weights = append(weights, e.primary())
+			weights = poll.Append(poll.Noop{}, weights, e.primary())
 		case !afterVariable && e.tertiary() != 0:
 			// The common quaternary weight sorts after every variable primary.
-			weights = append(weights, 0xffffffff)
+			weights = poll.Append(poll.Noop{}, weights, 0xffffffff)
 		}
 	}
 	poll.Flush(&p, poll.Noop{})
@@ -1381,7 +1381,7 @@ func (r *ccRun) ensure(poller poll.Poller, ver unicodeversion.Version, rs []rune
 			if len(r.groups) > 0 {
 				r.groups[len(r.groups)-1].end = k
 			}
-			r.groups = append(r.groups, ccGroup{
+			r.groups = poll.Append(poller, r.groups, ccGroup{
 				cc:  cc,
 				pos: k,
 				end: k + 1,
@@ -1432,8 +1432,8 @@ func extendLive(poller poll.Poller, after []rune, need int, live []rune, livePos
 	for *scanPos < len(after) && len(live) < need {
 		p.Steps(poller, pollWeight)
 		if after[*scanPos] >= 0 {
-			live = append(live, after[*scanPos])
-			livePos = append(livePos, *scanPos)
+			live = poll.Append(poller, live, after[*scanPos])
+			livePos = poll.Append(poller, livePos, *scanPos)
 		}
 		*scanPos++
 	}
@@ -1464,7 +1464,7 @@ func matchContraction[C candidates](poller poll.Poller, ver unicodeversion.Versi
 	if j >= len(rs) || unorm.CombiningClass(ver, rs[j]) == 0 {
 		return best, consumed, rs
 	}
-	matched := append((*matchedBuf)[:0], live[:bestLen]...)
+	matched := poll.AppendSlice(poller, (*matchedBuf)[:0], live[:bestLen]...)
 	maxCandCC := cs.maxNextCC(poller, ver, matched, p)
 	if maxCandCC == 0 {
 		*matchedBuf = matched[:0]
@@ -1484,7 +1484,7 @@ func matchContraction[C candidates](poller poll.Poller, ver unicodeversion.Versi
 			break
 		}
 		if !skipped || cc > skippedMax {
-			matched = append(matched, rs[j])
+			matched = poll.Append(poller, matched, rs[j])
 			if found := cs.find(matched); found >= 0 {
 				best = found
 				if skipped {

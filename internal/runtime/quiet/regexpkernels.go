@@ -423,8 +423,11 @@ func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, a
 	n := len(text) - (end - start) + len(rep)
 	if n <= maxStackReplaceBytes {
 		var buf [maxStackReplaceBytes]byte
+		//ekuma:bounded-alloc guarded by n <= maxStackReplaceBytes (256)
 		out := append(buf[:0], text[:start]...)
+		//ekuma:bounded-alloc guarded by n <= maxStackReplaceBytes (256)
 		out = append(out, rep...)
+		//ekuma:bounded-alloc guarded by n <= maxStackReplaceBytes (256)
 		out = append(out, text[end:]...)
 		return replacedString(q, out, ascii)
 	}
@@ -511,7 +514,9 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 	}
 	var buf [maxStackReplaceBytes]byte
 	if firstStart+len(rep) <= len(buf) {
+		//ekuma:bounded-alloc guarded by firstStart+len(rep) <= len(buf) (256)
 		out := append(buf[:0], text[:firstStart]...)
+		//ekuma:bounded-alloc guarded by firstStart+len(rep) <= len(buf) (256)
 		out = append(out, rep...)
 		var overflow bool
 		//ekuma:bounded-chunk bounded by maxRegExpKernelBytes (poll.Interval) subject and output length
@@ -521,7 +526,9 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 				overflow = true
 				break
 			}
+			//ekuma:bounded-alloc guarded by len(out)+(lastStart-next)+len(rep) <= len(buf) (256)
 			out = append(out, text[next:lastStart]...)
+			//ekuma:bounded-alloc guarded by len(out)+(lastStart-next)+len(rep) <= len(buf) (256)
 			out = append(out, rep...)
 			next = lastStart + len(literal)
 			if sticky {
@@ -535,6 +542,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 			}
 		}
 		if !overflow && len(out)+len(text)-next <= len(buf) {
+			//ekuma:bounded-alloc guarded by len(out)+len(text)-next <= len(buf) (256)
 			out = append(out, text[next:]...)
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			recordLiteralMatch(q, r, s, text, lastStart, next)
@@ -760,7 +768,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 				q.SetRegExpLastIndex(r, heap.Number(float64(caps[1])))
 				return heap.Undefined, UnmodifiedLengthOverflow
 			}
-			out = append(out, q.LastMatchCapture(s, caps, 0))
+			out = poll.Append(&q.realm.Space.Poller, out, q.LastMatchCapture(s, caps, 0))
 		}
 		pos = caps[1]
 		if caps[0] == pos {

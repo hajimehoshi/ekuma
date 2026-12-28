@@ -277,7 +277,7 @@ func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 				}
 				break
 			}
-			p.frames = append(p.frames, frame{
+			p.frames = poll.Append(cx, p.frames, frame{
 				array:   array,
 				base:    len(p.vals),
 				keyBase: len(p.keys),

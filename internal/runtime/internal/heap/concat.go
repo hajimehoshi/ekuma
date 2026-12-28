@@ -147,7 +147,6 @@ func (b *StringBuf) WriteString(p *Poller, s string) {
 		if len(s) >= poll.WorkThreshold {
 			p.ChargeWork(len(s))
 		}
-		//ekuma:bounded-alloc len(s) <= PollChunk bytes and fits in spare capacity
 		b.buf = append(b.buf, s...)
 		return
 	}
@@ -168,7 +167,6 @@ func (b *StringBuf) Write(poller *Poller, p []byte) {
 		if len(p) >= poll.WorkThreshold {
 			poller.ChargeWork(len(p))
 		}
-		//ekuma:bounded-alloc len(p) <= PollChunk bytes and fits in spare capacity
 		b.buf = append(b.buf, p...)
 		return
 	}

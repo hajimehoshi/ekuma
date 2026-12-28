@@ -760,7 +760,7 @@ func (t Tag) WithoutKeyword(key string) Tag {
 	if len(t.Keywords) > 1 {
 		//ekuma:bounded-alloc Unicode locale extension keyword list
 		kws = make([]Keyword, 0, len(t.Keywords)-1)
-		kws = append(kws, t.Keywords[:first]...)
+		kws = poll.AppendSlice(poll.Bounded, kws, t.Keywords[:first]...)
 		//ekuma:bounded-loop called only on canonicalized tags with unique 2-character ASCII keys (<= 1296 entries)
 		for _, k := range t.Keywords[first+1:] {
 			if k.Key != key {

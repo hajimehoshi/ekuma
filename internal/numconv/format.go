@@ -76,6 +76,7 @@ func appendHalfUp(b []byte, n float64, fmt byte, prec int) []byte {
 	if fmt == 'e' {
 		//ekuma:bounded-stdlib exponential float64 suffix with at most 101 fractional digits
 		i := bytes.IndexByte(b[start:], 'e') + start
+		//ekuma:bounded-alloc IEEE-754 float64 exponent suffix (<= 6 bytes)
 		exp = append([]byte(nil), b[i:]...)
 		b = b[:i]
 	}
@@ -115,6 +116,7 @@ func appendHalfUp(b []byte, n float64, fmt byte, prec int) []byte {
 			return appendExponent(b, e+1)
 		}
 	}
+	//ekuma:bounded-alloc IEEE-754 float64 exponent suffix (<= 6 bytes)
 	return append(b, exp...)
 }
 
@@ -488,5 +490,6 @@ func fixExponent(s []byte, start int) []byte {
 	for j < len(digits)-1 && digits[j] == '0' {
 		j++
 	}
+	//ekuma:bounded-alloc in-place exponent rewrite (<= 5 bytes)
 	return append(s[:i+2], digits[j:]...)
 }

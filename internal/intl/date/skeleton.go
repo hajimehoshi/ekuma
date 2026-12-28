@@ -5,7 +5,8 @@ package date
 
 import (
 	"math"
-	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // The fields of skeletons, in the order of ICU's DateTimePatternGenerator.
@@ -267,11 +268,11 @@ func (s *skeleton) fieldMask() int {
 // base returns the base pattern of s, which is the letters of its fields with the minimum
 // lengths of their kinds.
 func (s *skeleton) base() string {
-	var b strings.Builder
+	var b poll.StringBuilder
 	for i := range fieldCount {
 		//ekuma:bounded-loop emits base letters for fixed fieldCount (16) skeleton fields
 		for range s.baseLens[i] {
-			b.WriteByte(s.baseChars[i])
+			b.AppendByte(poll.Bounded, s.baseChars[i])
 		}
 	}
 	return b.String()
@@ -279,11 +280,11 @@ func (s *skeleton) base() string {
 
 // String returns the fields of s as a skeleton.
 func (s *skeleton) String() string {
-	var b strings.Builder
+	var b poll.StringBuilder
 	for i := range fieldCount {
 		//ekuma:bounded-loop emits letters for fixed fieldCount (16) skeleton fields
 		for range s.lens[i] {
-			b.WriteByte(s.chars[i])
+			b.AppendByte(poll.Bounded, s.chars[i])
 		}
 	}
 	return b.String()

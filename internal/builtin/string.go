@@ -1545,7 +1545,7 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 			return out, true
 		}
 		if len(out.Str) > 0 {
-			parts = append(parts, out)
+			parts = poll.Append(cx, parts, out)
 			totalLen += len(out.Str)
 		}
 		start += n
@@ -1561,7 +1561,7 @@ func mapInChunksLimited(cx *engine.ExecutionContext, s string, limit int, m stri
 			return wtf8.BackedString{}, false
 		}
 		if len(out.Str) > 0 {
-			parts = append(parts, out)
+			parts = poll.Append(cx, parts, out)
 			totalLen += len(out.Str)
 		}
 	}

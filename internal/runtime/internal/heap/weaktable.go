@@ -488,6 +488,7 @@ func (p *weakPrims) compact(poller *Poller, recent int, shrink, sweepWeak bool, 
 		}
 		if bits.Len(uint(next.count>>weakPrimBlockShift)) == len(next.blocks) {
 			block := poll.MakeSlice[weakPrimEntry](pp, max(1<<weakPrimBlockShift, next.count))
+			//ekuma:bounded-alloc at most 64 doubling block pointers
 			next.blocks = append(next.blocks, block)
 		}
 		*next.at(next.count) = entry

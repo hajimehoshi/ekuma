@@ -178,7 +178,7 @@ func radixPower(poller poll.Poller, radix, digits, k int, pows *[]*big.Int) *big
 			q := (*pows)[len(*pows)-1]
 			p = MulBigInt(poller, q, q)
 		}
-		*pows = append(*pows, p)
+		*pows = poll.Append(poller, *pows, p)
 	}
 	return (*pows)[k]
 }

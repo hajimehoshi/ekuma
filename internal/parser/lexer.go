@@ -267,6 +267,7 @@ func (p *parser) cloneBytes(buf []byte) string {
 func (p *parser) appendString(buf []byte, s string) []byte {
 	if p.opts.Poll == nil || len(s) <= pollBytes {
 		buf = p.growBuf(buf, len(s))
+		//ekuma:bounded-alloc buf pre-grown by p.growBuf(buf, len(s))
 		return append(buf, s...)
 	}
 	for i := 0; i < len(s); {
@@ -275,6 +276,7 @@ func (p *parser) appendString(buf []byte, s string) []byte {
 		}
 		end := i + min(pollBytes, len(s)-i)
 		buf = p.growBuf(buf, end-i)
+		//ekuma:bounded-alloc buf pre-grown by p.growBuf(buf, end-i)
 		buf = append(buf, s[i:end]...)
 		i = end
 	}
@@ -1119,6 +1121,7 @@ func (p *parser) scanString(start int, quote byte) {
 				end++
 			}
 			buf = p.growBuf(buf, end-pos)
+			//ekuma:bounded-alloc buf pre-grown by p.growBuf(buf, end-pos)
 			buf = append(buf, src[pos:end]...)
 			pos = end
 		}
@@ -1295,6 +1298,7 @@ func (p *parser) scanTemplate(tokStart int) {
 		if plain {
 			plain = false
 			if pos-contentStart <= pollBytes {
+				//ekuma:bounded-alloc capacity pre-allocated via poll.MakeSliceCap to pos-contentStart+16
 				buf = append(poll.MakeSliceCap[byte](p.opts.Poll, 0, pos-contentStart+16), src[contentStart:pos]...)
 			} else {
 				buf = p.appendString(nil, src[contentStart:pos])

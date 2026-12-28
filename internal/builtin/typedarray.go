@@ -1922,6 +1922,7 @@ func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *value.TypedArray, n,
 			//ekuma:bounded-loop caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns
 			for k := i; k < end; k++ {
 				if k > 0 {
+					//ekuma:bounded-alloc caller guards total output <= 256 bytes
 					buf = append(buf, sep...)
 				}
 				buf = appendIntElem(buf, b, typ, k)
@@ -1929,6 +1930,7 @@ func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *value.TypedArray, n,
 			//ekuma:bounded-loop caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns
 			for k := max(i, end); k < j; k++ {
 				if k > 0 {
+					//ekuma:bounded-alloc caller guards total output <= 256 bytes
 					buf = append(buf, sep...)
 				}
 			}
@@ -1939,6 +1941,7 @@ func joinIntTypedArrayShort(cx *engine.ExecutionContext, t *value.TypedArray, n,
 		//ekuma:bounded-loop caller guards total output <= 256 bytes (live <= 85, and n <= 257 when len(sep) > 0) inside lockedRuns
 		for k := live; k < n; k++ {
 			if k > 0 {
+				//ekuma:bounded-alloc caller guards total output <= 256 bytes
 				buf = append(buf, sep...)
 			}
 		}

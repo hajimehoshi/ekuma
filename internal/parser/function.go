@@ -5,6 +5,7 @@ package parser
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -344,7 +345,7 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 		if p.eat(tSemi) {
 			continue
 		}
-		cls.Members = append(cls.Members, ast.ClassMember{})
+		cls.Members = poll.Append(p.opts.Poll, cls.Members, ast.ClassMember{})
 		p.parseClassMember(cls, &cls.Members[len(cls.Members)-1])
 	}
 	p.class = cs.outer
