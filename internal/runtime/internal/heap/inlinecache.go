@@ -31,6 +31,10 @@ const (
 	// CacheSimpleCtor: secondary entry on an OpNew site caching a resolved simple constructor.
 	// Its shape stays nil so property cache lookups ignore it.
 	CacheSimpleCtor
+
+	// cacheInstanceof: OpInstanceof site caching a constructor's own prototype slot in c.first.
+	// holder stores the constructor; epoch guards Function.prototype[@@hasInstance] inheritance.
+	cacheInstanceof
 )
 
 // CacheEntry is what an inline cache remembers about one receiver shape.
@@ -61,7 +65,6 @@ type CacheEntry struct {
 
 func (e *CacheEntry) Shape() *Shape { return e.shape }
 func (e *CacheEntry) Kind() uint8   { return e.kind }
-func (e *CacheEntry) Epoch() uint64 { return e.epoch }
 
 // Slot returns the slot of the own property that e locates.
 func (e *CacheEntry) Slot() int32 { return e.slot }
@@ -111,13 +114,9 @@ func (e *CacheEntry) InstanceShape() *Shape {
 	return e.next
 }
 
-// InstanceofConstructor returns the non-bound function whose prototype property e locates, or nil.
-// e must be an entry of an OpInstanceof site.
-func (e *CacheEntry) InstanceofConstructor() *Object {
-	if ValidateExec && e.kind != cacheNone && e.kind != CacheOwn {
-		panic("storage: InstanceofConstructor on an entry of another site")
-	}
-	return e.holder
+// IsInstanceofFor reports whether e is an OpInstanceof cache entry for ctor.
+func (e *CacheEntry) IsInstanceofFor(ctor *Object) bool {
+	return e.kind == cacheInstanceof && e.holder == ctor
 }
 
 // SimpleConstructor returns the constructor of a CacheSimpleCtor entry.
@@ -226,12 +225,8 @@ func (r *RealmPart) canCacheReadSlot(start, holder *Object, p Prop) bool {
 
 func (e CacheEntry) stale(epoch uint64) bool {
 	switch e.kind {
-	case CacheProto, CacheGetter, CacheSetter, CacheAdd, CacheSimpleCtor:
+	case CacheProto, CacheGetter, CacheSetter, CacheAdd, CacheSimpleCtor, cacheInstanceof:
 		return e.epoch != epoch
-	case CacheOwn:
-		// OpInstanceof stores the constructor in holder (with next == nil) and relies on
-		// protoEpoch for Function.prototype[@@hasInstance] inheritance.
-		return e.holder != nil && e.next == nil && e.epoch != epoch
 	default:
 		return false
 	}
@@ -282,8 +277,8 @@ func (r *RealmPart) prunePropCache(c *PropCache) {
 	if c.reads != nil && c.reads.poly != nil {
 		p := c.reads.poly
 		n := 0
-		for j := range p.entries {
-			e := p.entries[j]
+		for j := range PolyCacheSize {
+			e := p.getSlot(j)
 			if e.kind == cacheNone {
 				continue
 			}
@@ -293,17 +288,18 @@ func (r *RealmPart) prunePropCache(c *PropCache) {
 				if !ok {
 					continue
 				}
-				p.entries[n] = e
+				p.setSlot(n, e)
 				n++
 				continue
 			}
 			if n != j {
-				p.entries[n] = e
+				p.setSlot(n, e)
 			}
 			n++
 		}
-		if n < len(p.entries) {
-			clear(p.entries[n:])
+		//ekuma:bounded-loop clears trailing entries of fixed 4-entry cacheOverflow
+		for j := n; j < PolyCacheSize; j++ {
+			p.setSlot(j, CacheEntry{})
 		}
 		if n == 0 {
 			c.reads.poly = nil
@@ -353,18 +349,19 @@ func (r *RealmPart) writeFirst(c *PropCache, e CacheEntry, mode cacheWriteMode) 
 					reads.poly = p
 				}
 				// Keep poly deduplicated and shift displaced entry to front.
-				idx := len(p.entries) - 1
-				for j := range p.entries {
-					if p.entries[j].shape == nil || p.entries[j].shape == e.shape || p.entries[j].shape == previous {
+				idx := PolyCacheSize - 1
+				for j := range PolyCacheSize {
+					s := p.getSlot(j).shape
+					if s == nil || s == e.shape || s == previous {
 						idx = j
 						break
 					}
 				}
-				//ekuma:bounded-loop shifts entries in fixed-size cacheOverflow.entries array
+				//ekuma:bounded-loop shifts entries in fixed-size 4-entry cacheOverflow
 				for j := idx; j > 0; j-- {
-					p.entries[j] = p.entries[j-1]
+					p.setSlot(j, p.getSlot(j-1))
 				}
-				p.entries[0] = c.second
+				p.setSlot(0, c.second)
 				displaced = true
 			}
 			c.second = c.first
@@ -562,7 +559,7 @@ func (r *RealmPart) cacheInstanceof(c *PropCache, s *Shape, slot int32, ctor, pr
 	}
 	r.writeFirst(c, CacheEntry{
 		shape:  s,
-		kind:   CacheOwn,
+		kind:   cacheInstanceof,
 		slot:   slot,
 		holder: ctor,
 		epoch:  r.protoEpoch,
@@ -745,51 +742,181 @@ type PropCache struct {
 	reads  *namedReads
 }
 
-func (c *PropCache) First() *CacheEntry  { return &c.first }
-func (c *PropCache) Second() *CacheEntry { return &c.second }
-
-// Entry returns the inline entry for s, or nil on a miss.
-func (c *PropCache) Entry(s *Shape) *CacheEntry {
-	if c.first.shape == s {
+// EntryAt returns the inline entry for s valid at epoch, or nil on a miss.
+func (c *PropCache) EntryAt(s *Shape, epoch uint64) *CacheEntry {
+	if s == nil {
+		return nil
+	}
+	if c.first.shape == s && c.first.epoch == epoch {
 		return &c.first
 	}
-	if c.second.shape == s {
+	if c.second.shape == s && c.second.epoch == epoch {
 		return &c.second
 	}
 	return nil
 }
 
-// EntryPoly returns the inline or polymorphic entry for s, or nil on a miss.
-func (c *PropCache) EntryPoly(s *Shape) *CacheEntry {
-	if e := c.Entry(s); e != nil {
-		return e
-	}
-	if p := c.Overflow(); p != nil {
-		return p.Entry(s)
+// FirstAt returns c's primary inline entry for non-nil s valid at epoch, or nil on a miss.
+func (c *PropCache) FirstAt(s *Shape, epoch uint64) *CacheEntry {
+	if c.first.shape == s && c.first.epoch == epoch {
+		return &c.first
 	}
 	return nil
 }
 
-// Overflow returns the additional cache entries, or nil if there are none.
-func (c *PropCache) Overflow() *cacheOverflow {
+// SecondAt returns c's secondary inline entry for non-nil s valid at epoch, or nil on a miss.
+func (c *PropCache) SecondAt(s *Shape, epoch uint64) *CacheEntry {
+	if c.second.shape == s && c.second.epoch == epoch {
+		return &c.second
+	}
+	return nil
+}
+
+// EntryPolyAt returns the inline or polymorphic entry for s valid at epoch, or nil on a miss.
+func (c *PropCache) EntryPolyAt(s *Shape, epoch uint64) *CacheEntry {
+	if e := c.EntryAt(s, epoch); e != nil {
+		return e
+	}
+	if s != nil && c.reads != nil && c.reads.poly != nil {
+		for i := range PolyCacheSize {
+			if e := c.reads.poly.At(i, epoch); e != nil && e.shape == s {
+				return e
+			}
+		}
+	}
+	return nil
+}
+
+// OwnFirstFast returns c's primary inline entry if it is CacheOwn or CacheOwnNum for s, or nil.
+// Callers must ensure the enclosing FuncProto's cross-realm epoch matches the space.
+func (c *PropCache) OwnFirstFast(s *Shape) *CacheEntry {
+	if c.first.shape == s && c.first.kind-CacheOwn <= CacheOwnNum-CacheOwn {
+		return &c.first
+	}
+	return nil
+}
+
+// OwnSecondFast returns c's secondary inline entry if it is CacheOwn or CacheOwnNum for s, or nil.
+// Callers must ensure the enclosing FuncProto's cross-realm epoch matches the space.
+func (c *PropCache) OwnSecondFast(s *Shape) *CacheEntry {
+	if c.second.shape == s && c.second.kind-CacheOwn <= CacheOwnNum-CacheOwn {
+		return &c.second
+	}
+	return nil
+}
+
+// OwnEntry is a restricted view of a PropCache inline slot for execFast, where
+// FuncProto.CrossRealmEpoch() is pre-validated against the space. It exposes only
+// shape matching and direct own data slots (CacheOwn and CacheOwnNum); epoch-dependent
+// entries (CacheProto, accessors, CacheAdd, constructors, instanceof) cannot be read
+// through it.
+type OwnEntry CacheEntry
+
+func (e *OwnEntry) Shape() *Shape  { return e.shape }
+func (e *OwnEntry) IsOwn() bool    { return e.kind == CacheOwn }
+func (e *OwnEntry) IsOwnNum() bool { return e.kind == CacheOwnNum }
+func (e *OwnEntry) Slot() int32 {
+	if ValidateExec && e.kind != CacheOwn && e.kind != CacheOwnNum {
+		panic("storage: OwnEntry.Slot on non-own entry")
+	}
+	return e.slot
+}
+
+// FirstOwnFast returns a restricted own-slot view of c's primary inline entry.
+// Callers must ensure the enclosing FuncProto's cross-realm epoch matches the space.
+func (c *PropCache) FirstOwnFast() *OwnEntry { return (*OwnEntry)(&c.first) }
+
+// SecondOwnFast returns a restricted own-slot view of c's secondary inline entry.
+// Callers must ensure the enclosing FuncProto's cross-realm epoch matches the space.
+func (c *PropCache) SecondOwnFast() *OwnEntry { return (*OwnEntry)(&c.second) }
+
+// AsOwn returns a restricted own-slot view of an already validated CacheEntry.
+func (e *CacheEntry) AsOwn() *OwnEntry { return (*OwnEntry)(e) }
+
+// Poly returns the polymorphic overflow cache for epoch-validated lookups, or nil if none exists.
+func (c *PropCache) Poly() *cacheOverflow {
 	if c.reads != nil {
 		return c.reads.poly
 	}
 	return nil
 }
 
-type cacheOverflow struct {
-	entries [4]CacheEntry
+// InstanceofEntryAt returns the cached constructor prototype entry for ctor valid at epoch, or nil.
+func (c *PropCache) InstanceofEntryAt(ctor *Object, epoch uint64) *CacheEntry {
+	if ctor != nil && c.first.kind == cacheInstanceof && c.first.holder == ctor && c.first.shape == ctor.shape && c.first.epoch == epoch {
+		return &c.first
+	}
+	return nil
 }
 
-// Entry returns the cached entry for s, or nil on a miss.
-func (p *cacheOverflow) Entry(s *Shape) (match *CacheEntry) {
+// NewSiteAt returns the cached constructor prototype entry for ctorShape valid at epoch, or nil.
+func (c *PropCache) NewSiteAt(ctorShape *Shape, epoch uint64) *CacheEntry {
+	if e := &c.first; ctorShape != nil && e.kind == CacheOwn && e.shape == ctorShape && e.epoch == epoch {
+		return e
+	}
+	return nil
+}
+
+// SimpleCtorAt returns the prototype and simple-constructor entries for ctor valid at epoch, or nil.
+func (c *PropCache) SimpleCtorAt(ctor *Object, epoch uint64) (site, simple *CacheEntry) {
+	if e2 := &c.second; e2.kind == CacheSimpleCtor && e2.holder == ctor && e2.epoch == epoch {
+		if e1 := &c.first; e1.kind == CacheOwn && e1.shape == ctor.shape && e1.epoch == epoch {
+			return e1, e2
+		}
+	}
+	return nil, nil
+}
+
+// HasSimpleCtor reports whether c holds a CacheSimpleCtor entry.
+func (c *PropCache) HasSimpleCtor() bool {
+	return c.second.kind == CacheSimpleCtor
+}
+
+// HasEntries reports whether c holds any inline cache entry.
+func (c *PropCache) HasEntries() bool {
+	return c.first.kind != cacheNone || c.second.kind != cacheNone
+}
+
+func (c *PropCache) overflow() *cacheOverflow {
+	if c.reads != nil {
+		return c.reads.poly
+	}
+	return nil
+}
+
+// PolyCacheSize is the number of entries in a PropCache's polymorphic overflow table.
+const PolyCacheSize = 4
+
+type cacheOverflow struct {
+	//ekuma:retention-policy bounded to PolyCacheSize; pruned and cleared by prunePropCache/clearPropCache on epoch and foreign-realm transitions
+	entries [PolyCacheSize]CacheEntry
+}
+
+// EntryOwnFast returns a restricted own-slot view of the polymorphic entry for s, or nil.
+// Callers must ensure the enclosing FuncProto's cross-realm epoch matches the space.
+func (p *cacheOverflow) EntryOwnFast(s *Shape) (match *OwnEntry) {
 	for i := range p.entries {
 		if p.entries[i].shape == s {
-			return &p.entries[i]
+			return (*OwnEntry)(&p.entries[i])
 		}
 	}
 	return
+}
+
+// At returns the i-th polymorphic overflow entry if valid at epoch, or nil.
+func (p *cacheOverflow) At(i int, epoch uint64) *CacheEntry {
+	if e := &p.entries[i]; e.epoch == epoch {
+		return e
+	}
+	return nil
+}
+
+func (p *cacheOverflow) getSlot(i int) CacheEntry {
+	return p.entries[i]
+}
+
+func (p *cacheOverflow) setSlot(i int, e CacheEntry) {
+	p.entries[i] = e
 }
 
 // LookupRead returns the remembered holder and property for o in sp, if any.

@@ -23,8 +23,8 @@ func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto
 		return heap.Value{}, false
 	}
 	fnCode := heap.ObjectFn(ctor).Code()
-	site := nw.Site().First()
-	if heap.ObjectShape(ctor) != site.Shape() || site.Kind() != heap.CacheOwn || site.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
+	site := nw.Site().NewSiteAt(heap.ObjectShape(ctor), heap.SpaceProtoEpoch(&ag.space))
+	if site == nil {
 		return heap.Value{}, false
 	}
 	proto := heap.ObjectRaw(ctor).Slot(int(site.Slot()))

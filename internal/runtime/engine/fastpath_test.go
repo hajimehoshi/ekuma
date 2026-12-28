@@ -134,9 +134,7 @@ var fastPathCalls = map[string]bool{
 var fastPathMethods = map[string]bool{
 	"Bits":            true,
 	"Sign":            true,
-	"Entry":           true,
 	"HasWritableNums": true,
-	"Overflow":        true,
 	"IsNullish":       true,
 	"FirstCleared":    true,
 	"top":             true,
@@ -178,14 +176,23 @@ var fastPathMethods = map[string]bool{
 	"ThisSloppy":       true,
 
 	// Inline cache accessors.
-	"First":  true,
-	"Second": true,
+	"AsOwn":           true,
+	"At":              true,
+	"EntryOwnFast":    true,
+	"FirstAt":         true,
+	"FirstOwnFast":    true,
+	"IsInstanceofFor": true,
+	"IsOwn":           true,
+	"IsOwnNum":        true,
+	"OwnFirstFast":    true,
+	"OwnSecondFast":   true,
+	"Poly":            true,
+	"SecondAt":        true,
+	"SecondOwnFast":   true,
 
-	"Holder":                true,
-	"Epoch":                 true,
-	"Getter":                true,
-	"AddedShape":            true,
-	"InstanceofConstructor": true,
+	"Holder":     true,
+	"Getter":     true,
+	"AddedShape": true,
 
 	// The property storage of an object.
 	"Kind": true,
@@ -473,7 +480,7 @@ func disassemble(t *testing.T, gocmd, bin, name string) []objdumpInstruction {
 func checkQuietLookups(t *testing.T, code []objdumpInstruction) {
 	t.Helper()
 	for _, in := range code {
-		if in.op == "CALL" && (strings.HasSuffix(in.args, ".EntryPoly(SB)") || strings.HasSuffix(in.args, ".HasElementAt(SB)")) {
+		if in.op == "CALL" && (strings.HasSuffix(in.args, ".EntryAt(SB)") || strings.HasSuffix(in.args, ".EntryPolyAt(SB)") || strings.HasSuffix(in.args, ".HasElementAt(SB)")) {
 			t.Errorf("%s: unexpected call to %s in execQuiet", in.pos, in.args)
 		}
 	}

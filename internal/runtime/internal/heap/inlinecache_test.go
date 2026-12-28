@@ -29,7 +29,7 @@ func TestPropCacheMegamorphicSettles(t *testing.T) {
 	}
 
 	read := func(c *heap.PropCache, o *heap.Object) heap.Value {
-		if e := c.EntryPoly(heap.ObjectShape(o)); e != nil {
+		if e := c.EntryPolyAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(r.Space)); e != nil {
 			return e.OwnValue(o)
 		}
 		if h, prop, ok, refill, rotate := c.LookupRead(r.Space, o); ok {
@@ -98,7 +98,7 @@ func TestPropCacheMegamorphicSettles(t *testing.T) {
 				}
 			}
 			for _, idx := range tt.active {
-				if c.EntryPoly(heap.ObjectShape(objs[idx])) == nil {
+				if c.EntryPolyAt(heap.ObjectShape(objs[idx]), heap.SpaceProtoEpoch(r.Space)) == nil {
 					t.Errorf("shape %d not promoted into inline/poly cache after settling", idx)
 				}
 			}
@@ -130,8 +130,8 @@ func TestReadNamedSlotClearsUnusedFields(t *testing.T) {
 	}
 	var want heap.PropCache
 	heap.RealmCacheOwn(r, &want, heap.ObjectShape(own), l.Prop().Slot())
-	if *c.First() != *want.First() {
-		t.Errorf("CacheOwn entry = %+v, want %+v", *c.First(), *want.First())
+	if heap.PropCacheFirstForTest(&c) != heap.PropCacheFirstForTest(&want) {
+		t.Errorf("CacheOwn entry = %+v, want %+v", heap.PropCacheFirstForTest(&c), heap.PropCacheFirstForTest(&want))
 	}
 	r.CheckPropCache(&c)
 }
@@ -194,7 +194,7 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 				name: "RealmCacheFieldAdd",
 				set:  func(c *heap.PropCache) { heap.RealmCacheFieldAdd(r, c, shapeB, shapeBAdded) },
 				ok: func(e *heap.CacheEntry) bool {
-					return e.Shape() == shapeB && e.Kind() == heap.CacheAdd && e.AddedShape() == shapeBAdded && e.Epoch() == heap.SpaceProtoEpoch(r.Space)
+					return e.Shape() == shapeB && e.Kind() == heap.CacheAdd && e.AddedShape() == shapeBAdded
 				},
 			},
 			{
@@ -223,13 +223,14 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 		} {
 			var want heap.PropCache
 			tt.set(&want)
-			if !tt.ok(want.First()) {
-				t.Errorf("%s recorded %+v", tt.name, *want.First())
+			wantFirst := heap.PropCacheFirstForTest(&want)
+			if !tt.ok(&wantFirst) {
+				t.Errorf("%s recorded %+v", tt.name, wantFirst)
 			}
 			got := makeDirty()
 			tt.set(&got)
-			if *got.First() != *want.First() {
-				t.Errorf("%s left stale fields: %+v, want %+v", tt.name, *got.First(), *want.First())
+			if heap.PropCacheFirstForTest(&got) != wantFirst {
+				t.Errorf("%s left stale fields: %+v, want %+v", tt.name, heap.PropCacheFirstForTest(&got), wantFirst)
 			}
 			r.CheckPropCache(&got)
 		}
@@ -269,8 +270,10 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 		}
 		var want heap.PropCache
 		heap.RealmCacheAbsent(r, &want, heap.ObjectShape(objB))
-		if e := c.First(); e.Ref() == nil || *e != *want.First() {
-			t.Errorf("GetVWithoutCall absent entry = %+v, want %+v", *e, *want.First())
+		gotFirst := heap.PropCacheFirstForTest(&c)
+		wantFirst := heap.PropCacheFirstForTest(&want)
+		if gotFirst.Ref() == nil || gotFirst != wantFirst {
+			t.Errorf("GetVWithoutCall absent entry = %+v, want %+v", gotFirst, wantFirst)
 		}
 		r.CheckPropCache(&c)
 	})
@@ -304,22 +307,22 @@ func TestCacheSettersClearUnusedFields(t *testing.T) {
 		if slot := heap.RealmOwnFunctionPrototypeSlot(r, ctor1, &c); slot == nil || heap.ValueRawObject(*slot) != objA {
 			t.Fatalf("OwnFunctionPrototypeSlot(ctor1) = %v, want objA", slot)
 		}
-		if e := c.First(); e.Shape() != heap.ObjectShape(ctor1) || e.Kind() != heap.CacheOwn || e.Slot() != p1.Slot() || e.InstanceofConstructor() != ctor1 || e.Epoch() != heap.SpaceProtoEpoch(r.Space) || e.InstanceShape() != nil || e.Ref() != nil {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor1) recorded %+v", *e)
+		if e := c.InstanceofEntryAt(ctor1, heap.SpaceProtoEpoch(r.Space)); e == nil || e.Shape() != heap.ObjectShape(ctor1) || e.Slot() != p1.Slot() || e.Ref() != nil {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor1) recorded %+v", heap.PropCacheFirstForTest(&c))
 		}
-		if *c.Second() != (heap.CacheEntry{}) || c.Overflow() != nil {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained unused second/overflow entries: second=%+v overflow=%v", *c.Second(), c.Overflow())
+		if heap.PropCacheSecondForTest(&c) != (heap.CacheEntry{}) || heap.PropCacheHasOverflowForTest(&c) {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor1) retained unused second/overflow entries: second=%+v overflow=%v", heap.PropCacheSecondForTest(&c), heap.PropCacheHasOverflowForTest(&c))
 		}
 		r.CheckPropCache(&c)
 
 		if slot := heap.RealmOwnFunctionPrototypeSlot(r, ctor2, &c); slot == nil || heap.ValueRawObject(*slot) != objA {
 			t.Fatalf("OwnFunctionPrototypeSlot(ctor2) = %v, want objA", slot)
 		}
-		if e := c.First(); e.Shape() != heap.ObjectShape(ctor2) || e.Kind() != heap.CacheOwn || e.Slot() != p2.Slot() || e.InstanceofConstructor() != ctor2 || e.Epoch() != heap.SpaceProtoEpoch(r.Space) || e.InstanceShape() != nil || e.Ref() != nil {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor2) recorded %+v", *e)
+		if e := c.InstanceofEntryAt(ctor2, heap.SpaceProtoEpoch(r.Space)); e == nil || e.Shape() != heap.ObjectShape(ctor2) || e.Slot() != p2.Slot() || e.Ref() != nil {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor2) recorded %+v", heap.PropCacheFirstForTest(&c))
 		}
-		if *c.Second() != (heap.CacheEntry{}) || c.Overflow() != nil {
-			t.Errorf("OwnFunctionPrototypeSlot(ctor2) rotated old constructor into second/overflow: second=%+v overflow=%v", *c.Second(), c.Overflow())
+		if heap.PropCacheSecondForTest(&c) != (heap.CacheEntry{}) || heap.PropCacheHasOverflowForTest(&c) {
+			t.Errorf("OwnFunctionPrototypeSlot(ctor2) rotated old constructor into second/overflow: second=%+v overflow=%v", heap.PropCacheSecondForTest(&c), heap.PropCacheHasOverflowForTest(&c))
 		}
 		r.CheckPropCache(&c)
 	})
@@ -354,8 +357,8 @@ func TestRealmCacheRejectsForeignRealm(t *testing.T) {
 	heap.RealmCacheSetter(a, &pc, ownObj, foreignObj, foreignObj)
 	heap.RealmCacheSetter(a, &pc, ownObj, ownProto, foreignObj)
 	heap.RealmCacheRememberRead(a, &pc, foreignObj, foreignObj, foreignProp)
-	if *pc.First() != (heap.CacheEntry{}) {
-		t.Errorf("PropCache populated with foreign-realm entry: %+v", *pc.First())
+	if heap.PropCacheFirstForTest(&pc) != (heap.CacheEntry{}) {
+		t.Errorf("PropCache populated with foreign-realm entry: %+v", heap.PropCacheFirstForTest(&pc))
 	}
 	if _, _, ok, _, _ := pc.LookupRead(a.Space, foreignObj); ok {
 		t.Errorf("PropCache.LookupRead matched foreign-realm object")
@@ -364,14 +367,14 @@ func TestRealmCacheRejectsForeignRealm(t *testing.T) {
 	heap.RealmCacheOwn(a, &pc, ownNew, 0)
 	heap.RealmCacheInstanceShape(a, &pc, foreignObj, ownNew)
 	heap.RealmCacheInstanceShape(a, &pc, ownObj, foreignNew)
-	if e := pc.First(); e.InstanceProto() != nil || e.InstanceShape() != nil {
+	if e := heap.PropCacheFirstForTest(&pc); e.InstanceProto() != nil || e.InstanceShape() != nil {
 		t.Errorf("RealmCacheInstanceShape populated foreign prototype/shape: proto=%p shape=%p", e.InstanceProto(), e.InstanceShape())
 	}
 
 	heap.RealmCacheSimpleCtor(a, &pc, foreignObj, ownNew, heap.SpaceProtoEpoch(a.Space), 1)
 	heap.RealmCacheSimpleCtor(a, &pc, ownObj, foreignNew, heap.SpaceProtoEpoch(a.Space), 1)
-	if *pc.Second() != (heap.CacheEntry{}) {
-		t.Errorf("RealmCacheSimpleCtor populated foreign constructor/shape: %+v", *pc.Second())
+	if heap.PropCacheSecondForTest(&pc) != (heap.CacheEntry{}) {
+		t.Errorf("RealmCacheSimpleCtor populated foreign constructor/shape: %+v", heap.PropCacheSecondForTest(&pc))
 	}
 	a.CheckPropCache(&pc)
 
@@ -383,8 +386,8 @@ func TestRealmCacheRejectsForeignRealm(t *testing.T) {
 	if slot := heap.RealmOwnFunctionPrototypeSlot(a, ctorWithForeignProto, &ioCache); slot == nil || heap.ValueRawObject(*slot) != foreignObj {
 		t.Fatalf("RealmOwnFunctionPrototypeSlot = %v, want foreignObj", slot)
 	}
-	if *ioCache.First() != (heap.CacheEntry{}) {
-		t.Errorf("RealmOwnFunctionPrototypeSlot cached constructor with foreign prototype: %+v", *ioCache.First())
+	if heap.PropCacheFirstForTest(&ioCache) != (heap.CacheEntry{}) {
+		t.Errorf("RealmOwnFunctionPrototypeSlot cached constructor with foreign prototype: %+v", heap.PropCacheFirstForTest(&ioCache))
 	}
 	a.CheckPropCache(&ioCache)
 
@@ -417,8 +420,8 @@ func TestPropCacheClearsDependentSimpleCtor(t *testing.T) {
 	// CacheSimpleCtor must not be stored when c.first is not CacheOwn.
 	var empty heap.PropCache
 	heap.RealmCacheSimpleCtor(r, &empty, ctor, finalShape, epoch, 1)
-	if *empty.Second() != (heap.CacheEntry{}) {
-		t.Errorf("RealmCacheSimpleCtor populated second without CacheOwn first: %+v", *empty.Second())
+	if heap.PropCacheSecondForTest(&empty) != (heap.CacheEntry{}) {
+		t.Errorf("RealmCacheSimpleCtor populated second without CacheOwn first: %+v", heap.PropCacheSecondForTest(&empty))
 	}
 
 	seedWithSimpleCtor := func() heap.PropCache {
@@ -426,8 +429,8 @@ func TestPropCacheClearsDependentSimpleCtor(t *testing.T) {
 		heap.RealmCacheOwn(r, &c, heap.ObjectShape(ctor), 0)
 		heap.RealmCacheInstanceShape(r, &c, proto, emptyShape)
 		heap.RealmCacheSimpleCtor(r, &c, ctor, finalShape, epoch, 1)
-		if c.Second().Kind() != heap.CacheSimpleCtor {
-			t.Fatalf("failed to seed CacheSimpleCtor: %+v", *c.Second())
+		if !c.HasSimpleCtor() {
+			t.Fatalf("failed to seed CacheSimpleCtor: %+v", heap.PropCacheSecondForTest(&c))
 		}
 		return c
 	}
@@ -478,8 +481,8 @@ func TestPropCacheClearsDependentSimpleCtor(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			c := seedWithSimpleCtor()
 			tt.mutate(&c)
-			if c.Second().Kind() == heap.CacheSimpleCtor {
-				t.Errorf("%s left stale CacheSimpleCtor in second: %+v", tt.name, *c.Second())
+			if c.HasSimpleCtor() {
+				t.Errorf("%s left stale CacheSimpleCtor in second: %+v", tt.name, heap.PropCacheSecondForTest(&c))
 			}
 			r.CheckPropCache(&c)
 		})
@@ -518,11 +521,11 @@ func TestOpNewPropCacheDoesNotRotateOrRetainStaleEntries(t *testing.T) {
 		lastProto = proto
 	}
 
-	if e := c.First(); e.Shape() != heap.ObjectShape(lastCtor) || e.Kind() != heap.CacheOwn || e.InstanceProto() != lastProto {
-		t.Errorf("c.First() = %+v, want lastCtor/lastProto", *e)
+	if e := heap.PropCacheFirstForTest(&c); e.Shape() != heap.ObjectShape(lastCtor) || e.Kind() != heap.CacheOwn || e.InstanceProto() != lastProto {
+		t.Errorf("c.first = %+v, want lastCtor/lastProto", e)
 	}
-	if c.Overflow() != nil {
-		t.Errorf("OpNew cache populated overflow: %+v", c.Overflow())
+	if heap.PropCacheHasOverflowForTest(&c) {
+		t.Errorf("OpNew cache populated overflow")
 	}
 	a.CheckPropCache(&c)
 
@@ -530,10 +533,10 @@ func TestOpNewPropCacheDoesNotRotateOrRetainStaleEntries(t *testing.T) {
 	foreignProto := heap.NewObject(emptyShapeB)
 	foreignInstShape := heap.RealmShapeFor(b, foreignProto)
 	heap.RealmCacheInstanceShape(a, &c, foreignProto, foreignInstShape)
-	if *c.Second() != (heap.CacheEntry{}) {
-		t.Errorf("foreign writeInstanceShape left stale second: %+v", *c.Second())
+	if heap.PropCacheSecondForTest(&c) != (heap.CacheEntry{}) {
+		t.Errorf("foreign writeInstanceShape left stale second: %+v", heap.PropCacheSecondForTest(&c))
 	}
-	if e := c.First(); e.InstanceProto() != nil || e.InstanceShape() != nil {
+	if e := heap.PropCacheFirstForTest(&c); e.InstanceProto() != nil || e.InstanceShape() != nil {
 		t.Errorf("foreign writeInstanceShape left stale instance proto/shape: proto=%p shape=%p", e.InstanceProto(), e.InstanceShape())
 	}
 	a.CheckPropCache(&c)
@@ -543,8 +546,8 @@ func TestOpNewPropCacheDoesNotRotateOrRetainStaleEntries(t *testing.T) {
 	heap.RealmCacheSimpleCtor(a, &c, lastCtor, heap.RealmShapeFor(a, lastProto), heap.SpaceProtoEpoch(a.Space), 0)
 	foreignCtor := makeCtor(b, emptyShapeB, "foreign", foreignProto)
 	heap.RealmCacheNewPrototype(a, &c, foreignCtor)
-	if *c.First() != (heap.CacheEntry{}) || *c.Second() != (heap.CacheEntry{}) || c.Overflow() != nil {
-		t.Errorf("foreign RealmCacheNewPrototype did not clear cache: first=%+v second=%+v overflow=%v", *c.First(), *c.Second(), c.Overflow())
+	if heap.PropCacheFirstForTest(&c) != (heap.CacheEntry{}) || heap.PropCacheSecondForTest(&c) != (heap.CacheEntry{}) || heap.PropCacheHasOverflowForTest(&c) {
+		t.Errorf("foreign RealmCacheNewPrototype did not clear cache: first=%+v second=%+v overflow=%v", heap.PropCacheFirstForTest(&c), heap.PropCacheSecondForTest(&c), heap.PropCacheHasOverflowForTest(&c))
 	}
 	a.CheckPropCache(&c)
 }
@@ -732,21 +735,23 @@ func TestPropCacheWriteFirstDropsStaleEntries(t *testing.T) {
 			heap.RealmCacheOwn(r, &c, ownShape, 0)
 			s3 := tc.write(&c)
 
-			if c.EntryPoly(s1) == nil || c.EntryPoly(s2) == nil || c.EntryPoly(s3) == nil || c.EntryPoly(ownShape) == nil {
+			epoch := heap.SpaceProtoEpoch(r.Space)
+			if c.EntryPolyAt(s1, epoch) == nil || c.EntryPolyAt(s2, epoch) == nil || c.EntryPolyAt(s3, epoch) == nil || c.EntryPolyAt(ownShape, epoch) == nil {
 				t.Fatalf("expected all 4 seeded shapes in cache before epoch bump")
 			}
 
 			// Advance protoEpoch so s1, s2, s3 become stale while ownShape stays valid.
 			bumpEpoch()
 			sFresh := tc.write(&c)
+			newEpoch := heap.SpaceProtoEpoch(r.Space)
 
-			if c.First().Shape() != sFresh {
-				t.Errorf("First().Shape() = %p, want %p", c.First().Shape(), sFresh)
+			if e := heap.PropCacheFirstForTest(&c); e.Shape() != sFresh {
+				t.Errorf("c.first.Shape() = %p, want %p", e.Shape(), sFresh)
 			}
-			if c.EntryPoly(s1) != nil || c.EntryPoly(s2) != nil || c.EntryPoly(s3) != nil {
+			if c.EntryPolyAt(s1, newEpoch) != nil || c.EntryPolyAt(s2, newEpoch) != nil || c.EntryPolyAt(s3, newEpoch) != nil {
 				t.Errorf("stale %s entries remained in PropCache after epoch bump and writeFirst", tc.name)
 			}
-			if c.EntryPoly(ownShape) == nil {
+			if c.EntryPolyAt(ownShape, newEpoch) == nil {
 				t.Errorf("non-stale CacheOwn entry was unexpectedly dropped from PropCache")
 			}
 			r.CheckPropCache(&c)
@@ -770,7 +775,7 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 
 		var c heap.PropCache
 		heap.RealmCacheOwn(a, &c, heap.ObjectShape(o), 0)
-		if c.First().Shape() != heap.ObjectShape(o) {
+		if e := heap.PropCacheFirstForTest(&c); e.Shape() != heap.ObjectShape(o) {
 			t.Fatalf("failed to seed CacheOwn entry")
 		}
 
@@ -779,8 +784,8 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 
 		// Incoming foreign-realm write must still evict the now-foreign c.first before returning.
 		heap.RealmCacheOwn(a, &c, heap.ObjectShape(o), 0)
-		if c.First().Shape() != nil {
-			t.Errorf("writeFirst retained mutated foreign-realm CacheOwn entry on rejected write: %+v", *c.First())
+		if e := heap.PropCacheFirstForTest(&c); e.Shape() != nil {
+			t.Errorf("writeFirst retained mutated foreign-realm CacheOwn entry on rejected write: %+v", e)
 		}
 		a.CheckPropCache(&c)
 
@@ -794,8 +799,8 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 
 		local := a.NewObjectFromProperties([]heap.PropKey{heap.NamedKey(keyX)}, []heap.Value{heap.Number(3)})
 		heap.RealmCacheOwn(a, &c, heap.ObjectShape(local), 0)
-		if c.Second().Shape() != nil {
-			t.Errorf("writeFirst rotated mutated foreign-realm CacheOwn into second: %+v", *c.Second())
+		if e := heap.PropCacheSecondForTest(&c); e.Shape() != nil {
+			t.Errorf("writeFirst rotated mutated foreign-realm CacheOwn into second: %+v", e)
 		}
 		a.CheckPropCache(&c)
 	})
@@ -818,8 +823,8 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 
 		// clearSimpleCtor must evict both c.second and the now-foreign c.first.
 		heap.RealmClearSimpleCtor(a, &c)
-		if c.First().Shape() != nil || c.Second().Kind() != 0 {
-			t.Errorf("clearSimpleCtor left foreign entry: first=%+v second=%+v", *c.First(), *c.Second())
+		if e1, e2 := heap.PropCacheFirstForTest(&c), heap.PropCacheSecondForTest(&c); e1.Shape() != nil || e2.Kind() != 0 {
+			t.Errorf("clearSimpleCtor left foreign entry: first=%+v second=%+v", e1, e2)
 		}
 		a.CheckPropCache(&c)
 
@@ -829,8 +834,8 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 		heap.RealmCacheOwn(a, &c, heap.ObjectShape(ctor2), 0)
 		heap.SpaceSetProto(sp, ctorProto2, foreignObj)
 		heap.RealmCacheInstanceShape(a, &c, instProto, instShape)
-		if c.First().Shape() != nil {
-			t.Errorf("writeInstanceShape left foreign c.first: %+v", *c.First())
+		if e := heap.PropCacheFirstForTest(&c); e.Shape() != nil {
+			t.Errorf("writeInstanceShape left foreign c.first: %+v", e)
 		}
 		a.CheckPropCache(&c)
 	})
@@ -849,8 +854,8 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 		// RealmCacheSetter with nil setter must still prune c.
 		local := a.NewObjectFromProperties(nil, nil)
 		heap.RealmCacheSetter(a, &c, local, local, nil)
-		if c.First().Shape() != nil {
-			t.Errorf("RealmCacheSetter rejection left foreign c.first: %+v", *c.First())
+		if e := heap.PropCacheFirstForTest(&c); e.Shape() != nil {
+			t.Errorf("RealmCacheSetter rejection left foreign c.first: %+v", e)
 		}
 		a.CheckPropCache(&c)
 
@@ -864,8 +869,8 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 		priv := a.NewObjectFromProperties(nil, nil)
 		heap.ObjectMakePrivate(priv)
 		heap.RealmCacheAdd(a, &c, heap.ObjectShape(priv), heap.ObjectShape(priv))
-		if c.First().Shape() != nil {
-			t.Errorf("RealmCacheAdd rejection left foreign c.first: %+v", *c.First())
+		if e := heap.PropCacheFirstForTest(&c); e.Shape() != nil {
+			t.Errorf("RealmCacheAdd rejection left foreign c.first: %+v", e)
 		}
 		a.CheckPropCache(&c)
 
@@ -888,4 +893,80 @@ func TestPropCacheEvictsMutatedForeignRealmEntries(t *testing.T) {
 		}
 		a.CheckGlobalCache(&gc)
 	})
+}
+
+func TestPropCacheEpochEncapsulation(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	sp := r.Space
+	emptyShape := heap.ObjectShape(r.NewObjectFromProperties(nil, nil))
+	heap.SpaceInitMissHolder(sp, emptyShape)
+	keyX := r.Intern("x")
+
+	proto := r.NewObjectFromProperties(nil, nil)
+	heap.SpaceAdd(sp, proto, keyX, heap.Number(7), heap.FlagsData)
+	child := heap.NewObject(heap.RealmShapeFor(r, proto))
+	childShape := heap.ObjectShape(child)
+
+	own := r.NewObjectFromProperties([]heap.PropKey{heap.NamedKey(keyX)}, []heap.Value{heap.Number(1)})
+	ownShape := heap.ObjectShape(own)
+
+	epoch := heap.SpaceProtoEpoch(sp)
+	staleEpoch := epoch + 1
+
+	// EntryAt / EntryPolyAt / FirstAt / SecondAt reject stale epochs; OwnFirstFast / OwnSecondFast
+	// reject non-own kinds.
+	var c heap.PropCache
+	l := heap.RealmLookup(r, child, keyX)
+	heap.RealmReadNamedSlot(r, child, l.Holder(), l.Prop(), &c)
+	if c.FirstAt(childShape, epoch) == nil || c.EntryAt(childShape, epoch) == nil || c.EntryPolyAt(childShape, epoch) == nil {
+		t.Fatal("expected CacheProto hit at current epoch")
+	}
+	if c.FirstAt(childShape, staleEpoch) != nil || c.EntryAt(childShape, staleEpoch) != nil || c.EntryPolyAt(childShape, staleEpoch) != nil {
+		t.Error("CacheProto entry matched stale epoch")
+	}
+	if c.OwnFirstFast(childShape) != nil || c.OwnSecondFast(childShape) != nil {
+		t.Error("OwnFirstFast/OwnSecondFast returned non-own CacheProto entry")
+	}
+
+	// CacheOwn is visible to OwnFirstFast regardless of epoch, while EntryAt requires matching epoch.
+	heap.RealmCacheOwn(r, &c, ownShape, 0)
+	if c.OwnFirstFast(ownShape) == nil {
+		t.Error("OwnFirstFast missed CacheOwn entry")
+	}
+	if c.EntryAt(ownShape, staleEpoch) != nil {
+		t.Error("EntryAt returned CacheOwn entry for stale epoch")
+	}
+
+	// InstanceofEntryAt and NewSiteAt / SimpleCtorAt reject stale epochs and OwnFirstFast rejects instanceof.
+	ctor := heap.NewFunctionObject(emptyShape, &heap.Function{})
+	heap.ObjectStartMaterialized(ctor, emptyShape)
+	heap.SpaceAdd(sp, ctor, r.Key(heap.KeyPrototype), heap.ObjectValue(proto), heap.FlagsData)
+	var ioCache heap.PropCache
+	heap.RealmOwnFunctionPrototypeSlot(r, ctor, &ioCache)
+	if ioCache.InstanceofEntryAt(ctor, epoch) == nil {
+		t.Error("InstanceofEntryAt missed at current epoch")
+	}
+	if ioCache.InstanceofEntryAt(ctor, staleEpoch) != nil {
+		t.Error("InstanceofEntryAt matched stale epoch")
+	}
+	if ioCache.OwnFirstFast(heap.ObjectShape(ctor)) != nil {
+		t.Error("OwnFirstFast returned cacheInstanceof entry")
+	}
+
+	var newCache heap.PropCache
+	heap.RealmCacheNewPrototype(r, &newCache, ctor)
+	heap.RealmCacheInstanceShape(r, &newCache, proto, childShape)
+	heap.RealmCacheSimpleCtor(r, &newCache, ctor, childShape, epoch, 0)
+	if newCache.NewSiteAt(heap.ObjectShape(ctor), epoch) == nil {
+		t.Error("NewSiteAt missed at current epoch")
+	}
+	if newCache.NewSiteAt(heap.ObjectShape(ctor), staleEpoch) != nil {
+		t.Error("NewSiteAt matched stale epoch")
+	}
+	if s, sc := newCache.SimpleCtorAt(ctor, epoch); s == nil || sc == nil {
+		t.Error("SimpleCtorAt missed at current epoch")
+	}
+	if s, sc := newCache.SimpleCtorAt(ctor, staleEpoch); s != nil || sc != nil {
+		t.Error("SimpleCtorAt matched stale epoch")
+	}
 }

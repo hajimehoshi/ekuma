@@ -60,20 +60,24 @@ func (cx *ExecutionContext) checkReadHit(fp *heap.FuncProto, pc int, v heap.Valu
 // heap.CacheProto for the shape of o, where reading key from v starts at o.
 func (cx *ExecutionContext) checkEntryRead(fp *heap.FuncProto, pc int, v heap.Value, o, key *heap.Object, e *heap.CacheEntry) {
 	if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
-		if heap.ObjectHasPackedNumSlots(o) {
-			p := heap.RealmPeek(cx.realmPart, v, key)
-			if p.Kind() == peekData && p.Holder() == o && p.Prop().Slot() == e.Slot() {
-				got := heap.Number(heap.ObjectRaw(o).NumSlot(int(e.Slot())))
-				if sameBits(got, p.Value()) {
-					return
-				}
-			}
-			panic(cx.cacheFailure(fp, pc, "the read cache", key, fmt.Sprintf("the packed slot %d of %p", e.Slot(), o), p.String()))
-		}
-		cx.checkReadHit(fp, pc, v, key, heap.ObjectRaw(o).SlotRef(int(e.Slot())))
+		cx.checkOwnRead(fp, pc, v, o, key, e.Slot())
 		return
 	}
 	cx.checkReadHit(fp, pc, v, key, e.Ref())
+}
+
+func (cx *ExecutionContext) checkOwnRead(fp *heap.FuncProto, pc int, v heap.Value, o, key *heap.Object, slot int32) {
+	if heap.ObjectHasPackedNumSlots(o) {
+		p := heap.RealmPeek(cx.realmPart, v, key)
+		if p.Kind() == peekData && p.Holder() == o && p.Prop().Slot() == slot {
+			got := heap.Number(heap.ObjectRaw(o).NumSlot(int(slot)))
+			if sameBits(got, p.Value()) {
+				return
+			}
+		}
+		panic(cx.cacheFailure(fp, pc, "the read cache", key, fmt.Sprintf("the packed slot %d of %p", slot, o), p.String()))
+	}
+	cx.checkReadHit(fp, pc, v, key, heap.ObjectRaw(o).SlotRef(int(slot)))
 }
 
 // checkRememberedRead checks that the property key of v is the property q of holder.
@@ -408,7 +412,11 @@ func (cx *ExecutionContext) checkSimpleNewWrapper(c *heap.FuncProto, ctor, proto
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkGlobalHit(c, 0, c.Keys()[c.Code()[0].B], nw.Global(), false)
 	newPC := 1 + len(nw.Params())
-	rcx.checkReadHit(c, newPC, heap.RawObjectValue(ctor), cx.Key(heap.KeyPrototype), heap.ObjectRaw(ctor).SlotRef(int(nw.Site().First().Slot())))
+	site := nw.Site().NewSiteAt(heap.ObjectShape(ctor), heap.SpaceProtoEpoch(cx.space))
+	if site == nil {
+		panic(validationFailure(c, newPC, "SimpleNewWrapper prototype cache entry missing or stale"))
+	}
+	rcx.checkReadHit(c, newPC, heap.RawObjectValue(ctor), cx.Key(heap.KeyPrototype), heap.ObjectRaw(ctor).SlotRef(int(site.Slot())))
 	rcx.checkSimpleCtorInstance(c, newPC, fnCode, ctor, root, proto, finalShape, inst)
 }
 

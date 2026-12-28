@@ -50,6 +50,9 @@ func (c *execChecks) observeSteps(func(*heap.FuncProto, int)) {}
 func (cx *ExecutionContext) checkEntryRead(*heap.FuncProto, int, heap.Value, *heap.Object, *heap.Object, *heap.CacheEntry) {
 }
 
+func (cx *ExecutionContext) checkOwnRead(*heap.FuncProto, int, heap.Value, *heap.Object, *heap.Object, int32) {
+}
+
 func (cx *ExecutionContext) checkRememberedRead(heap.Value, *heap.Object, *heap.Object, heap.Prop) {
 }
 

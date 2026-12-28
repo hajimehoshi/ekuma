@@ -304,7 +304,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				// getNamed starts at Number.prototype for a number. Its own slot
 				// stays valid for its shape, and the method receives v as this.
 				o = heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicNumberPrototype)
-				if e := c.First(); (e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum) && e.Shape() == heap.ObjectShape(o) && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+				if e := c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(&ag.space)); e != nil && (e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum) {
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc-1, v, o, fp.Keys()[i.C], e)
 					}
@@ -313,7 +313,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 			}
 			if o != nil {
-				if e := c.Entry(heap.ObjectShape(o)); e != nil && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+				if e := c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(&ag.space)); e != nil {
 					if e.Kind() == heap.CacheGetter {
 						if validateExec {
 							ag.active.checkGetterHit(fp, pc-1, v, fp.Keys()[i.C], e.Getter())
@@ -341,10 +341,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			v := regs[i.A]
 			c := &fp.Caches()[i.B]
 			if o := heap.ValueRawObject(v); o != nil {
-				if e := c.Entry(heap.ObjectShape(o)); e != nil {
+				if e := c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(&ag.space)); e != nil {
 					switch e.Kind() {
 					case heap.CacheAdd:
-						if heap.ObjectHasProperties(o) && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && !heap.ObjectIsProto(o) {
+						if heap.ObjectHasProperties(o) && !heap.ObjectIsProto(o) {
 							if validateExec {
 								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
 							}
@@ -352,13 +352,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 							continue
 						}
 					case heap.CacheSetter:
-						if e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
-							if validateExec {
-								ag.active.checkSetterHit(fp, pc-1, v, fp.Keys()[i.B], e.Setter())
-							}
-							setter, receiver, rhs = e.Setter(), v, regs[i.C]
-							goto writeProperty
+						if validateExec {
+							ag.active.checkSetterHit(fp, pc-1, v, fp.Keys()[i.B], e.Setter())
 						}
+						setter, receiver, rhs = e.Setter(), v, regs[i.C]
+						goto writeProperty
 					}
 				}
 				// A store to the length of a plain array of a number that is a length no
@@ -1497,9 +1495,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			f, argc, ret = heap.ValueRawObject(regs[b]), int(i.C), i.A
 			c := &fp.Caches()[site]
 			if f != nil {
-				e := c.First()
-				if e2 := c.Second(); e2.Kind() == heap.CacheSimpleCtor && e2.SimpleConstructor() == f &&
-					heap.ObjectShape(f) == e.Shape() && e2.Epoch() == heap.SpaceProtoEpoch(&ag.space) &&
+				if e, e2 := c.SimpleCtorAt(f, heap.SpaceProtoEpoch(&ag.space)); e != nil &&
 					!heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len() < maxFrames &&
 					heap.ValueRawObject(heap.ObjectRaw(f).Slot(int(e.Slot()))) == e.InstanceProto() {
 					finalShape := e2.FinalShape()
@@ -1523,15 +1519,15 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					goto afterSimpleNew
 				}
 			}
-			if c.Second().Kind() == heap.CacheSimpleCtor {
+			if c.HasSimpleCtor() {
 				heap.RealmClearSimpleCtor(fp.Realm(), c)
 			}
 			if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && !heap.ObjectFn(f).IsDerived() {
 				// The common case: a plain constructor function, whose prototype property is cached.
 				fnCode := heap.ObjectFn(f).Code()
-				e := c.First()
+				e := c.NewSiteAt(heap.ObjectShape(f), heap.SpaceProtoEpoch(&ag.space))
 				var proto heap.Value
-				if heap.ObjectShape(f) == e.Shape() && e.Kind() == heap.CacheOwn && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+				if e != nil {
 					if validateExec {
 						ag.active.checkEntryRead(fp, pc-2, heap.RawObjectValue(f), f, ag.Key(heap.KeyPrototype), e)
 					}
@@ -1545,7 +1541,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					proto = heap.RawObjectValue(heap.RealmIntrinsic(fnCode.Realm(), heap.IntrinsicObjectPrototype))
 				}
 				var shape *heap.Shape
-				if e.Kind() == heap.CacheOwn && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && heap.ValueRawObject(proto) == e.InstanceProto() && e.InstanceShape() != nil && e.InstanceShape().Realm() == fnCode.Realm() {
+				if e != nil && heap.ValueRawObject(proto) == e.InstanceProto() && e.InstanceShape() != nil && e.InstanceShape().Realm() == fnCode.Realm() {
 					if validateExec {
 						ag.active.checkInstanceShape(fp, pc-2, heap.ValueRawObject(proto), fnCode.Realm(), e.InstanceShape())
 					}
@@ -1563,7 +1559,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						finalShape = heap.ResolveSimpleCtor(sc, shape, heap.ValueRawObject(proto), heap.SpaceProtoEpoch(&ag.space))
 					}
 					if finalShape != nil {
-						if heap.ObjectShape(f) == e.Shape() && e.Kind() == heap.CacheOwn && heap.ValueRawObject(proto) == e.InstanceProto() {
+						if e := c.NewSiteAt(heap.ObjectShape(f), heap.SpaceProtoEpoch(&ag.space)); e != nil && heap.ValueRawObject(proto) == e.InstanceProto() {
 							heap.RealmCacheSimpleCtor(fp.Realm(), c, f, finalShape, heap.SpaceProtoEpoch(&ag.space), sc.DirectArity(finalShape))
 						}
 						inst := heap.NewSimpleInstance(finalShape, sc, regs[b+2:b+2+argc])
@@ -1605,7 +1601,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				isNew, newTarget = true, f
 				goto call
 			}
-			if c.First().Kind() != 0 || c.Second().Kind() != 0 {
+			if c.HasEntries() {
 				heap.RealmClearPropCache(fp.Realm(), c)
 			}
 			if f != nil && heap.ObjectFn(f) != nil && heap.ObjectFn(f).Code() != nil && heap.ObjectFn(f).IsConstructor() && heap.ObjectFn(f).IsDerived() {
@@ -1896,12 +1892,14 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpDefineFieldK:
 			o := heap.ValueRawObject(regs[i.A])
 			c := &fp.Caches()[i.B]
-			if e := c.First(); heap.ObjectIsPlainFieldTarget(o) && heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
-				if validateExec {
-					ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
+			if heap.ObjectIsPlainFieldTarget(o) {
+				if e := c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(&ag.space)); e != nil && e.Kind() == heap.CacheAdd {
+					if validateExec {
+						ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
+					}
+					e.AddTo(o, regs[i.C])
+					continue
 				}
-				e.AddTo(o, regs[i.C])
-				continue
 			}
 			ag.active.defineFieldK(o, fp.Keys()[i.B], regs[i.C], c)
 			regs = ag.reload(regs, curFr.base, fp)
@@ -2412,13 +2410,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 				if site := c.ReturnedProperty(); site != nil && !isNew && newTarget == nil && c.Realm() == fp.Realm() && callThis.IsObject() {
 					s := heap.ObjectShape(heap.ValueRawObject(callThis))
-					e := site.Entry(s)
-					if e == nil {
-						if p := site.Overflow(); p != nil {
-							e = p.Entry(s)
-						}
-					}
-					if e != nil && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+					if e := site.EntryPolyAt(s, heap.SpaceProtoEpoch(&ag.space)); e != nil {
 						if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
 							if validateExec {
 								ag.active.checkReturnedProperty(c, callThis, e)

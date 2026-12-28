@@ -261,11 +261,7 @@ func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.Pro
 	start := cx.protoStart(v, heap.NamedKey(key))
 	if heap.ObjectClass(start) == heap.ClassTypedArray && key == cx.Key(heap.KeyLength) && c != nil {
 		// The cache says that the length is the original getter, whose result needs no call.
-		e := c.First()
-		if e.Shape() != heap.ObjectShape(start) {
-			e = c.Second()
-		}
-		if e.Shape() == heap.ObjectShape(start) && e.Kind() == heap.CacheGetter && e.Epoch() == heap.SpaceProtoEpoch(cx.space) && e.Getter() == heap.RealmIntrinsic(cx.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
+		if e := c.EntryAt(heap.ObjectShape(start), heap.SpaceProtoEpoch(cx.space)); e != nil && e.Kind() == heap.CacheGetter && e.Getter() == heap.RealmIntrinsic(cx.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
 			n := float64(heap.TypedArrayLength(start))
 			if validateExec {
 				cx.checkTypedArrayLengthHit(nil, 0, v, n)
@@ -347,11 +343,7 @@ func (cx *ExecutionContext) GetVCached(v heap.Value, k heap.PropKey, c *Property
 		}
 	}
 	if o := heap.ValueRawObject(v); o != nil {
-		e := c.c.First()
-		if heap.ObjectShape(o) != e.Shape() {
-			e = c.c.Second()
-		}
-		if heap.ObjectShape(o) == e.Shape() && e.Epoch() == heap.SpaceProtoEpoch(cx.space) {
+		if e := c.c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(cx.space)); e != nil {
 			if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
 				if validateExec {
 					cx.checkEntryRead(nil, 0, v, o, k.Key(), e)

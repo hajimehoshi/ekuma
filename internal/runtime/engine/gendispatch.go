@@ -1509,9 +1509,25 @@ cachedRead:
 if v.IsNumber() {
 	o = heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicNumberPrototype)
 }
-e := fp.Caches()[i.C].EntryPoly(heap.ObjectShape(o))
-if e == nil || e.Epoch() != heap.SpaceProtoEpoch(cx.space) {
-	goto retry
+c := &fp.Caches()[i.C]
+s := heap.ObjectShape(o)
+epoch := heap.SpaceProtoEpoch(cx.space)
+e := c.FirstAt(s, epoch)
+if e == nil {
+	e = c.SecondAt(s, epoch)
+	if e == nil {
+		if p := c.Poly(); p != nil {
+			for idx := range heap.PolyCacheSize {
+				if cand := p.At(idx, epoch); cand != nil && cand.Shape() == s {
+					e = cand
+					break
+				}
+			}
+		}
+		if e == nil {
+			goto retry
+		}
+	}
 }
 var value heap.Value
 switch {
@@ -1562,20 +1578,28 @@ if i.Op == bytecode.OpGetMethod {
 if i.Op == bytecode.OpGetLength {
 	// The fast length read checks only the first two cache entries.
 	c := &fp.Caches()[i.C]
-	if v.IsNumber() || e != c.First() && e != c.Second() {
+	if v.IsNumber() || (c.FirstAt(s, epoch) != e && c.SecondAt(s, epoch) != e) {
 		quietOp = true
 	}
 }
 if i.Op == bytecode.OpGetPropAdd && !quietOp {
 	// execFast needs writable own slot(s) and numeric operands for the compound update.
-	write := fp.Caches()[code[pc+1].B].Entry(heap.ObjectShape(o))
+	wc := &fp.Caches()[code[pc+1].B]
+	write := wc.FirstAt(s, epoch)
+	if write == nil {
+		write = wc.SecondAt(s, epoch)
+	}
 	read := write
 	if i.Flags&bytecode.FlagSameProp == 0 {
-		read = fp.Caches()[i.C].Entry(heap.ObjectShape(o))
+		rc := &fp.Caches()[i.C]
+		read = rc.FirstAt(s, epoch)
+		if read == nil {
+			read = rc.SecondAt(s, epoch)
+		}
 	}
 	next := &code[pc]
-	quietOp = v.IsNumber() || read == nil || read.Epoch() != heap.SpaceProtoEpoch(cx.space) || (read.Kind() != heap.CacheOwn && read.Kind() != heap.CacheOwnNum) ||
-		write == nil || write.Epoch() != heap.SpaceProtoEpoch(cx.space) || (write.Kind() != heap.CacheOwn && write.Kind() != heap.CacheOwnNum) || !value.IsNumber() ||
+	quietOp = v.IsNumber() || read == nil || (read.Kind() != heap.CacheOwn && read.Kind() != heap.CacheOwnNum) ||
+		write == nil || (write.Kind() != heap.CacheOwn && write.Kind() != heap.CacheOwnNum) || !value.IsNumber() ||
 		next.Op == bytecode.OpAdd && !regs[next.C].IsNumber()
 }
 regs[i.A] = value`,

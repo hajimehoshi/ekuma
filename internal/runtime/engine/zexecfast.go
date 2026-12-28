@@ -136,9 +136,36 @@ outer:
 					ag.active.checkGlobalHit(fp, int(i.C-1), fp.Keys()[code[i.C-1].B], g, true)
 				}
 				regs[i.A] = heap.Value{}
-				e := fp.Caches()[code[pc].C].First()
 				o := heap.ValueRawObject(regs[i.B])
-				if o == nil || e.Shape() != heap.ObjectShape(o) {
+				if o == nil {
+					continue
+				}
+				c := &fp.Caches()[code[pc].C]
+				s := heap.ObjectShape(o)
+				if oe := c.FirstOwnFast(); oe.Shape() == s {
+					if oe.IsOwn() {
+						if validateExec {
+							ag.active.checkOwnRead(fp, pc, regs[i.B], o, fp.Keys()[code[pc].C], oe.Slot())
+						}
+						v := heap.ObjectRaw(o).Slot(int(oe.Slot()))
+						regs[i.A+1] = v
+						*g.Ref() = v
+						pc = int(i.C)
+						continue
+					}
+					if oe.IsOwnNum() {
+						if validateExec {
+							ag.active.checkOwnRead(fp, pc, regs[i.B], o, fp.Keys()[code[pc].C], oe.Slot())
+						}
+						v := heap.Number(heap.ObjectRaw(o).NumSlot(int(oe.Slot())))
+						regs[i.A+1] = v
+						*g.Ref() = v
+						pc = int(i.C)
+						continue
+					}
+				}
+				e := c.FirstAt(s, heap.SpaceProtoEpoch(&ag.space))
+				if e == nil {
 					continue
 				}
 				if e.Kind() == heap.CacheOwnGetter || e.Kind() == heap.CacheGetter {
@@ -146,20 +173,10 @@ outer:
 					pc++
 					break
 				}
-				var v heap.Value
-				switch e.Kind() {
-				case heap.CacheOwn:
-					v = heap.ObjectRaw(o).Slot(int(e.Slot()))
-				case heap.CacheOwnNum:
-					v = heap.Number(heap.ObjectRaw(o).NumSlot(int(e.Slot())))
-				case heap.CacheProto:
-					if e.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
-						continue
-					}
-					v = *e.Ref()
-				default:
+				if e.Kind() != heap.CacheProto {
 					continue
 				}
+				v := *e.Ref()
 				if validateExec {
 					ag.active.checkEntryRead(fp, pc, regs[i.B], o, fp.Keys()[code[pc].C], e)
 				}
@@ -178,13 +195,14 @@ outer:
 				regs[i.A] = heap.Value{}
 				// A named read may supply the value of the assignment.
 				if n := &code[pc]; n.Op == bytecode.OpGetProp {
-					e := fp.Caches()[n.C].First()
-					if o := heap.ValueRawObject(regs[n.B]); o != nil && e.Kind() == heap.CacheOwn && e.Shape() == heap.ObjectShape(o) {
-						if validateExec {
-							ag.active.checkEntryRead(fp, pc, regs[n.B], o, fp.Keys()[n.C], e)
+					if o := heap.ValueRawObject(regs[n.B]); o != nil {
+						if e := fp.Caches()[n.C].FirstOwnFast(); e.Shape() == heap.ObjectShape(o) && e.IsOwn() {
+							if validateExec {
+								ag.active.checkOwnRead(fp, pc, regs[n.B], o, fp.Keys()[n.C], e.Slot())
+							}
+							regs[n.A] = heap.ObjectRaw(o).Slot(int(e.Slot()))
+							pc++
 						}
-						regs[n.A] = heap.ObjectRaw(o).Slot(int(e.Slot()))
-						pc++
 					}
 				}
 				continue
@@ -194,19 +212,19 @@ outer:
 				if a, c, fuse, o := i.A, &fp.Caches()[i.C], i.FuseNext(), heap.ValueRawObject(regs[i.B]); o != nil {
 				getProp:
 					{
-						e := c.First()
+						e := c.FirstOwnFast()
 						if heap.ObjectShape(o) != e.Shape() {
-							e = c.Second()
+							e = c.SecondOwnFast()
 							if heap.ObjectShape(o) != e.Shape() {
 								goto getPropPoly
 							}
 						}
 					getPropHit:
-						if e.Kind() != heap.CacheOwn {
-							if e.Kind() == heap.CacheOwnNum {
+						if !e.IsOwn() {
+							if e.IsOwnNum() {
 								if validateExec {
 									cur := &code[pc-1]
-									ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], e)
+									ag.active.checkOwnRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], e.Slot())
 								}
 								heap.SetNumber(&regs[a], heap.ObjectRaw(o).NumSlot(int(e.Slot())))
 								if fuse {
@@ -214,32 +232,65 @@ outer:
 								}
 								continue
 							}
-							if e.Kind() != heap.CacheProto || e.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
-								goto getPropMiss
-							}
-							if validateExec {
-								cur := &code[pc-1]
-								ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], e)
-							}
-							regs[a] = *e.Ref()
-							if fuse {
-								goto addLoaded
-							}
-							continue
+							goto getPropProto
 						}
 						if validateExec {
 							cur := &code[pc-1]
-							ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], e)
+							ag.active.checkOwnRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], e.Slot())
 						}
 						regs[a] = heap.ObjectRaw(o).Slot(int(e.Slot()))
 						if fuse {
 							goto addLoaded
 						}
 						continue
+					getPropProto:
+						{
+							s := heap.ObjectShape(o)
+							epoch := heap.SpaceProtoEpoch(&ag.space)
+							ec := c.FirstAt(s, epoch)
+							if ec == nil {
+								ec = c.SecondAt(s, epoch)
+							}
+							if ec != nil && ec.Kind() == heap.CacheProto {
+								if validateExec {
+									cur := &code[pc-1]
+									ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], ec)
+								}
+								regs[a] = *ec.Ref()
+								if fuse {
+									goto addLoaded
+								}
+								continue
+							}
+						}
+						goto getPropMiss
 					getPropPoly:
-						if p := c.Overflow(); p != nil {
-							if e = p.Entry(heap.ObjectShape(o)); e != nil {
-								goto getPropHit
+						if p := c.Poly(); p != nil {
+							s := heap.ObjectShape(o)
+							if oe := p.EntryOwnFast(s); oe != nil {
+								if oe.IsOwn() || oe.IsOwnNum() {
+									e = oe
+									goto getPropHit
+								}
+								epoch := heap.SpaceProtoEpoch(&ag.space)
+								var ec *heap.CacheEntry
+								for idx := range heap.PolyCacheSize {
+									if cand := p.At(idx, epoch); cand != nil && cand.Shape() == s {
+										ec = cand
+										break
+									}
+								}
+								if ec != nil && ec.Kind() == heap.CacheProto {
+									if validateExec {
+										cur := &code[pc-1]
+										ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], ec)
+									}
+									regs[a] = *ec.Ref()
+									if fuse {
+										goto addLoaded
+									}
+									continue
+								}
 							}
 						}
 						goto getPropMiss
@@ -256,73 +307,102 @@ outer:
 				getPropChain:
 					{
 						var w heap.Value
-						e := c.First()
-						if heap.ObjectShape(o) != e.Shape() {
-							e = c.Second()
-							if heap.ObjectShape(o) != e.Shape() {
-								goto getPropChainPoly
+						s := heap.ObjectShape(o)
+						e := c.FirstOwnFast()
+						if s != e.Shape() {
+							e = c.SecondOwnFast()
+							if s != e.Shape() {
+								goto getPropChainSlow
 							}
 						}
 					getPropChainHit:
-						if e.Kind() != heap.CacheOwn {
-							if e.Kind() == heap.CacheOwnNum {
+						if !e.IsOwn() {
+							if e.IsOwnNum() {
 								w = heap.Number(heap.ObjectRaw(o).NumSlot(int(e.Slot())))
 							} else {
-								if e.Kind() != heap.CacheProto || e.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
-									goto getPropChainMiss
-								}
-								w = *e.Ref()
+								goto getPropChainSlow
 							}
 						} else {
 							w = heap.ObjectRaw(o).Slot(int(e.Slot()))
 						}
 						if validateExec {
 							cur := &code[pc-1]
-							ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], e)
+							ag.active.checkOwnRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], e.Slot())
 						}
+					getPropChainNext:
 						regs[a] = w
 						// Consume the next named read of w if its cache supplies a data property.
 						// The next instruction reads a number on its own.
 						if o := heap.ValueRawObject(w); o != nil {
 							n := &code[pc]
 							c := &fp.Caches()[n.C]
-							e := c.First()
-							if heap.ObjectShape(o) != e.Shape() {
-								e = c.Second()
-								if heap.ObjectShape(o) != e.Shape() {
+							s := heap.ObjectShape(o)
+							e := c.FirstOwnFast()
+							if s != e.Shape() {
+								e = c.SecondOwnFast()
+							}
+							if s == e.Shape() {
+								if e.IsOwn() {
+									if validateExec {
+										ag.active.checkOwnRead(fp, pc, w, o, fp.Keys()[n.C], e.Slot())
+									}
+									regs[n.A] = heap.ObjectRaw(o).Slot(int(e.Slot()))
+									pc++
+									continue
+								}
+								if e.IsOwnNum() {
+									if validateExec {
+										ag.active.checkOwnRead(fp, pc, w, o, fp.Keys()[n.C], e.Slot())
+									}
+									heap.SetNumber(&regs[n.A], heap.ObjectRaw(o).NumSlot(int(e.Slot())))
+									pc++
 									continue
 								}
 							}
-							if e.Kind() != heap.CacheOwn {
-								if e.Kind() == heap.CacheOwnNum {
-									if validateExec {
-										ag.active.checkEntryRead(fp, pc, w, o, fp.Keys()[n.C], e)
-									}
-									heap.SetNumber(&regs[n.A], heap.ObjectRaw(o).NumSlot(int(e.Slot())))
-								} else {
-									if e.Kind() != heap.CacheProto || e.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
-										continue
-									}
-									if validateExec {
-										ag.active.checkEntryRead(fp, pc, w, o, fp.Keys()[n.C], e)
-									}
-									regs[n.A] = *e.Ref()
-								}
-							} else {
-								if validateExec {
-									ag.active.checkEntryRead(fp, pc, w, o, fp.Keys()[n.C], e)
-								}
-								regs[n.A] = heap.ObjectRaw(o).Slot(int(e.Slot()))
+							epoch := heap.SpaceProtoEpoch(&ag.space)
+							ec := c.FirstAt(s, epoch)
+							if ec == nil {
+								ec = c.SecondAt(s, epoch)
 							}
-							pc++
+							if ec != nil && ec.Kind() == heap.CacheProto {
+								if validateExec {
+									ag.active.checkEntryRead(fp, pc, w, o, fp.Keys()[n.C], ec)
+								}
+								regs[n.A] = *ec.Ref()
+								pc++
+							}
 						}
 						continue
-					getPropChainPoly:
-						if p := c.Overflow(); p != nil {
-							if e = p.Entry(heap.ObjectShape(o)); e != nil {
-								goto getPropChainHit
+					getPropChainSlow:
+						epoch := heap.SpaceProtoEpoch(&ag.space)
+						ec := c.FirstAt(s, epoch)
+						if ec == nil {
+							if ec = c.SecondAt(s, epoch); ec == nil {
+								if p := c.Poly(); p != nil {
+									for idx := range heap.PolyCacheSize {
+										if cand := p.At(idx, epoch); cand != nil && cand.Shape() == s {
+											ec = cand
+											break
+										}
+									}
+								}
 							}
 						}
+						if ec != nil {
+							if ec.Kind() == heap.CacheOwn || ec.Kind() == heap.CacheOwnNum {
+								e = ec.AsOwn()
+								goto getPropChainHit
+							}
+							if ec.Kind() == heap.CacheProto {
+								if validateExec {
+									cur := &code[pc-1]
+									ag.active.checkEntryRead(fp, pc-1, regs[cur.B], o, fp.Keys()[cur.C], ec)
+								}
+								w = *ec.Ref()
+								goto getPropChainNext
+							}
+						}
+						goto getPropChainMiss
 					}
 				getPropChainMiss:
 					if heap.ObjectIsNumber(o) {
@@ -378,20 +458,20 @@ outer:
 				if keyIdx, rhsReg, fuse, o := i.B, i.C, i.FuseNext(), heap.ValueRawObject(regs[i.A]); o != nil {
 					s := heap.ObjectShape(o)
 					c := &fp.Caches()[keyIdx]
-					e := c.First()
+					e := c.FirstOwnFast()
 					if s != e.Shape() {
-						e = c.Second()
+						e = c.SecondOwnFast()
 						if s != e.Shape() {
-							p := c.Overflow()
+							p := c.Poly()
 							if p != nil {
-								e = p.Entry(s)
+								e = p.EntryOwnFast(s)
 							}
 							if p == nil || e == nil {
 								break
 							}
 						}
 					}
-					if e.Kind() == heap.CacheOwn {
+					if e.IsOwn() {
 						if validateExec {
 							ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys()[keyIdx], o, e.Slot())
 						}
@@ -402,8 +482,8 @@ outer:
 						}
 						if fuse {
 							n := &code[pc]
-							if e2 := fp.Caches()[n.B].First(); s == e2.Shape() {
-								if e2.Kind() == heap.CacheOwn {
+							if e2 := fp.Caches()[n.B].FirstOwnFast(); s == e2.Shape() {
+								if e2.IsOwn() {
 									if validateExec {
 										ag.checkStep(fp, pc, slices.Clip(regs))
 										ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
@@ -414,7 +494,7 @@ outer:
 										heap.ObjectRaw(o).SetSlot(int(e2.Slot()), v)
 									}
 									pc++
-								} else if e2.Kind() == heap.CacheOwnNum {
+								} else if e2.IsOwnNum() {
 									if v := regs[n.C]; v.IsNumber() {
 										if validateExec {
 											ag.checkStep(fp, pc, slices.Clip(regs))
@@ -428,7 +508,7 @@ outer:
 						}
 						continue
 					}
-					if e.Kind() == heap.CacheOwnNum {
+					if e.IsOwnNum() {
 						if !regs[rhsReg].IsNumber() {
 							break
 						}
@@ -438,8 +518,8 @@ outer:
 						heap.ObjectRaw(o).SetNumSlot(int(e.Slot()), regs[rhsReg].Number())
 						if fuse {
 							n := &code[pc]
-							if e2 := fp.Caches()[n.B].First(); s == e2.Shape() {
-								if e2.Kind() == heap.CacheOwnNum {
+							if e2 := fp.Caches()[n.B].FirstOwnFast(); s == e2.Shape() {
+								if e2.IsOwnNum() {
 									if v := regs[n.C]; v.IsNumber() {
 										if validateExec {
 											ag.checkStep(fp, pc, slices.Clip(regs))
@@ -448,7 +528,7 @@ outer:
 										heap.ObjectRaw(o).SetNumSlot(int(e2.Slot()), v.Number())
 										pc++
 									}
-								} else if e2.Kind() == heap.CacheOwn {
+								} else if e2.IsOwn() {
 									if validateExec {
 										ag.checkStep(fp, pc, slices.Clip(regs))
 										ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
@@ -464,15 +544,22 @@ outer:
 						}
 						continue
 					}
-					if e.Kind() == heap.CacheAdd && heap.ObjectHasProperties(o) && heap.ObjectKind(o) != heap.KindArray && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && !heap.ObjectIsProto(o) {
-						if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectFastSlotRoom(o) {
-							if validateExec {
-								ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], e.AddedShape())
+					if heap.ObjectHasProperties(o) && heap.ObjectKind(o) != heap.KindArray && !heap.ObjectIsProto(o) {
+						epoch := heap.SpaceProtoEpoch(&ag.space)
+						ec := c.FirstAt(s, epoch)
+						if ec == nil {
+							ec = c.SecondAt(s, epoch)
+						}
+						if ec != nil && ec.Kind() == heap.CacheAdd {
+							if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectFastSlotRoom(o) {
+								if validateExec {
+									ag.active.checkAddHit(fp, pc-1, o, fp.Keys()[keyIdx], ec.AddedShape())
+								}
+								heap.ObjectRaw(o).SetShape(ec.AddedShape())
+								heap.ObjectRaw(o).ExtendSlots(n + 1)
+								heap.ObjectRaw(o).SetSlot(n, regs[rhsReg])
+								continue
 							}
-							heap.ObjectRaw(o).SetShape(e.AddedShape())
-							heap.ObjectRaw(o).ExtendSlots(n + 1)
-							heap.ObjectRaw(o).SetSlot(n, regs[rhsReg])
-							continue
 						}
 					}
 				}
@@ -550,7 +637,7 @@ outer:
 					// shared or detached buffer is empty, so only an empty view of one passes the
 					// bounds check.
 					if t, ok := heap.ObjectRaw(o).Ext().(*heap.TypedArray); ok && !t.IsLengthTracking() && t.ByteOffset()+heap.TypedArrayFixedLength(t)*t.ElementType().Size() <= len(t.ArrayBuffer().Bytes()) {
-						if e := c.First(); heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheGetter && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && e.Getter() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
+						if e := c.FirstAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(&ag.space)); e != nil && e.Kind() == heap.CacheGetter && e.Getter() == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicTypedArrayPrototypeLengthGetter) {
 							if validateExec {
 								ag.active.checkTypedArrayLengthHit(fp, pc-1, regs[b], float64(heap.TypedArrayFixedLength(t)))
 							}
@@ -562,41 +649,47 @@ outer:
 						}
 					}
 					// A length data property that the cache locates, as in OpGetProp.
-					e := c.First()
-					if heap.ObjectShape(o) != e.Shape() {
-						e = c.Second()
+					s := heap.ObjectShape(o)
+					oe := c.FirstOwnFast()
+					if s != oe.Shape() {
+						oe = c.SecondOwnFast()
 					}
-					if heap.ObjectShape(o) == e.Shape() {
-						if e.Kind() == heap.CacheOwn {
+					if s == oe.Shape() {
+						if oe.IsOwn() {
 							if validateExec {
-								ag.active.checkEntryRead(fp, pc-1, regs[b], o, ag.Key(heap.KeyLength), e)
+								ag.active.checkOwnRead(fp, pc-1, regs[b], o, ag.Key(heap.KeyLength), oe.Slot())
 							}
-							regs[a] = heap.ObjectRaw(o).Slot(int(e.Slot()))
+							regs[a] = heap.ObjectRaw(o).Slot(int(oe.Slot()))
 							if fuse {
 								goto addLoaded
 							}
 							continue
 						}
-						if e.Kind() == heap.CacheOwnNum {
+						if oe.IsOwnNum() {
 							if validateExec {
-								ag.active.checkEntryRead(fp, pc-1, regs[b], o, ag.Key(heap.KeyLength), e)
+								ag.active.checkOwnRead(fp, pc-1, regs[b], o, ag.Key(heap.KeyLength), oe.Slot())
 							}
-							heap.SetNumber(&regs[a], heap.ObjectRaw(o).NumSlot(int(e.Slot())))
+							heap.SetNumber(&regs[a], heap.ObjectRaw(o).NumSlot(int(oe.Slot())))
 							if fuse {
 								goto addLoaded
 							}
 							continue
 						}
-						if e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
-							if validateExec {
-								ag.active.checkEntryRead(fp, pc-1, regs[b], o, ag.Key(heap.KeyLength), e)
-							}
-							regs[a] = *e.Ref()
-							if fuse {
-								goto addLoaded
-							}
-							continue
+					}
+					epoch := heap.SpaceProtoEpoch(&ag.space)
+					e := c.FirstAt(s, epoch)
+					if e == nil {
+						e = c.SecondAt(s, epoch)
+					}
+					if e != nil && e.Kind() == heap.CacheProto {
+						if validateExec {
+							ag.active.checkEntryRead(fp, pc-1, regs[b], o, ag.Key(heap.KeyLength), e)
 						}
+						regs[a] = *e.Ref()
+						if fuse {
+							goto addLoaded
+						}
+						continue
 					}
 				}
 			case bytecode.OpGetIndex:
@@ -2951,8 +3044,7 @@ outer:
 					co = heap.ValueRawObject(regs[i.C])
 				}
 				if co != nil && !heap.PollerInterrupted(&ag.space.Poller) {
-					e := fp.Caches()[code[pc].A].First()
-					if co == e.InstanceofConstructor() && heap.ObjectShape(co) == e.Shape() && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+					if e := fp.Caches()[code[pc].A].FirstAt(heap.ObjectShape(co), heap.SpaceProtoEpoch(&ag.space)); e != nil && e.IsInstanceofFor(co) {
 						if p := heap.ObjectRaw(co).Slot(int(e.Slot())); p.IsObject() {
 							r, known := false, true
 							if o := regs[i.B]; o.IsObject() {
@@ -3034,7 +3126,7 @@ outer:
 				}
 			case bytecode.OpDefineFieldK:
 				o := heap.ValueRawObject(regs[i.A])
-				if e := fp.Caches()[i.B].First(); heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) && heap.ObjectKind(o) != heap.KindArray && heap.ObjectIsPlainFieldTarget(o) {
+				if e := fp.Caches()[i.B].FirstAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(&ag.space)); e != nil && e.Kind() == heap.CacheAdd && heap.ObjectKind(o) != heap.KindArray && heap.ObjectIsPlainFieldTarget(o) {
 					if n := heap.ObjectRaw(o).SlotCount(); n < heap.ObjectFastSlotRoom(o) {
 						if validateExec {
 							ag.active.checkDefineHit(fp, pc-1, o, fp.Keys()[i.B], e.AddedShape())
@@ -3090,27 +3182,36 @@ outer:
 					}
 					c := &fp.Caches()[cArg]
 				getMethod:
-					e := c.First()
-					if heap.ObjectShape(o) != e.Shape() {
-						e = c.Second()
-						if heap.ObjectShape(o) != e.Shape() {
-							p := c.Overflow()
-							if p != nil {
-								e = p.Entry(heap.ObjectShape(o))
-							}
-							if p == nil || e == nil {
-								// A number reads through the cache as Number.prototype, as in OpGetProp.
-								if !heap.ObjectIsNumber(o) {
-									break
+					s := heap.ObjectShape(o)
+					epoch := heap.SpaceProtoEpoch(&ag.space)
+					e := c.FirstAt(s, epoch)
+					if e == nil {
+						if e = c.SecondAt(s, epoch); e == nil {
+							if e = c.OwnFirstFast(s); e == nil {
+								if e = c.OwnSecondFast(s); e == nil {
+									if p := c.Poly(); p != nil {
+										for idx := range heap.PolyCacheSize {
+											if cand := p.At(idx, epoch); cand != nil && cand.Shape() == s {
+												e = cand
+												break
+											}
+										}
+									}
+									if e == nil {
+										// A number reads through the cache as Number.prototype, as in OpGetProp.
+										if !heap.ObjectIsNumber(o) {
+											break
+										}
+										o = heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicNumberPrototype)
+										goto getMethod
+									}
 								}
-								o = heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicNumberPrototype)
-								goto getMethod
 							}
 						}
 					}
 					var m heap.Value
 					if e.Kind() != heap.CacheOwn {
-						if e.Kind() != heap.CacheProto || e.Epoch() != heap.SpaceProtoEpoch(&ag.space) {
+						if e.Kind() != heap.CacheProto {
 							if !heap.ObjectIsNumber(o) {
 								break
 							}
@@ -3230,7 +3331,17 @@ outer:
 											if int(leaf.Index()) < argc {
 												if pv := regs[first+int(leaf.Index())]; pv.IsObject() {
 													po := heap.ValueRawObject(pv)
-													if e := leaf.Cache().Entry(heap.ObjectShape(po)); e != nil {
+													ps, pcCache := heap.ObjectShape(po), leaf.Cache()
+													e := pcCache.OwnFirstFast(ps)
+													if e == nil {
+														if e = pcCache.OwnSecondFast(ps); e == nil {
+															epoch := heap.SpaceProtoEpoch(&ag.space)
+															if e = pcCache.FirstAt(ps, epoch); e == nil {
+																e = pcCache.SecondAt(ps, epoch)
+															}
+														}
+													}
+													if e != nil {
 														if e.Kind() == heap.CacheOwn {
 															if validateExec {
 																ag.active.checkLeafParamProp(c, f, pv, po, e)
@@ -3250,7 +3361,7 @@ outer:
 																goto addLoaded
 															}
 															continue
-														} else if e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+														} else if e.Kind() == heap.CacheProto {
 															if validateExec {
 																ag.active.checkLeafParamProp(c, f, pv, po, e)
 															}
@@ -3276,12 +3387,28 @@ outer:
 													// method takes over here if it has a shortcut on its own this value that
 													// does not forward again. Otherwise, the callee gets its frame below, and
 													// a method that needs a frame ends the attempts for the callee.
-													if e := leaf.Cache().Entry(heap.ObjectShape(to)); e != nil && e.Kind() == heap.CacheOwn {
+													ts := heap.ObjectShape(to)
+													e := leaf.Cache().OwnFirstFast(ts)
+													if e == nil {
+														e = leaf.Cache().OwnSecondFast(ts)
+													}
+													if e != nil && e.Kind() == heap.CacheOwn {
 														if pv := heap.ObjectRaw(to).Slot(int(e.Slot())); pv.IsObject() {
 															po := heap.ValueRawObject(pv)
-															if e2 := leaf.Cache2().Entry(heap.ObjectShape(po)); e2 != nil {
+															ps, pc2 := heap.ObjectShape(po), leaf.Cache2()
+															e2 := pc2.FirstAt(ps, heap.SpaceProtoEpoch(&ag.space))
+															if e2 == nil {
+																e2 = pc2.SecondAt(ps, heap.SpaceProtoEpoch(&ag.space))
+																if e2 == nil {
+																	e2 = pc2.OwnFirstFast(ps)
+																	if e2 == nil {
+																		e2 = pc2.OwnSecondFast(ps)
+																	}
+																}
+															}
+															if e2 != nil {
 																var m *heap.Object
-																if e2.Kind() == heap.CacheProto && e2.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+																if e2.Kind() == heap.CacheProto {
 																	m = heap.ValueRawObject(*e2.Ref())
 																} else if e2.Kind() == heap.CacheOwn {
 																	m = heap.ValueRawObject(heap.ObjectRaw(po).Slot(int(e2.Slot())))
@@ -3310,14 +3437,52 @@ outer:
 												switch lk {
 												case heap.LeafThisProp:
 													s, site := heap.ObjectShape(to), leaf.Cache()
-													e := site.Entry(s)
-													if e == nil {
-														p := site.Overflow()
-														if p == nil {
-															break
+													oe := site.FirstOwnFast()
+													if s != oe.Shape() {
+														oe = site.SecondOwnFast()
+													}
+													if s == oe.Shape() {
+														if oe.IsOwn() {
+															if validateExec {
+																ve := site.OwnFirstFast(s)
+																if ve == nil {
+																	ve = site.OwnSecondFast(s)
+																}
+																ag.active.checkReturnedProperty(lc, tv, ve)
+															}
+															regs[a] = heap.ObjectRaw(to).Slot(int(oe.Slot()))
+															continue
 														}
-														if e = p.Entry(s); e == nil {
-															break
+														if oe.IsOwnNum() {
+															if validateExec {
+																ve := site.OwnFirstFast(s)
+																if ve == nil {
+																	ve = site.OwnSecondFast(s)
+																}
+																ag.active.checkReturnedProperty(lc, tv, ve)
+															}
+															heap.SetNumber(&regs[a], heap.ObjectRaw(to).NumSlot(int(oe.Slot())))
+															if flags&bytecode.FlagFuseNext != 0 {
+																goto addLoaded
+															}
+															continue
+														}
+													}
+													epoch := heap.SpaceProtoEpoch(&ag.space)
+													e := site.FirstAt(s, epoch)
+													if e == nil {
+														if e = site.SecondAt(s, epoch); e == nil {
+															if p := site.Poly(); p != nil {
+																for idx := range heap.PolyCacheSize {
+																	if cand := p.At(idx, epoch); cand != nil && cand.Shape() == s {
+																		e = cand
+																		break
+																	}
+																}
+															}
+															if e == nil {
+																break
+															}
 														}
 													}
 													if e.Kind() == heap.CacheOwn {
@@ -3335,7 +3500,7 @@ outer:
 															goto addLoaded
 														}
 														continue
-													} else if e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(&ag.space) {
+													} else if e.Kind() == heap.CacheProto {
 														if validateExec {
 															ag.active.checkReturnedProperty(lc, tv, e)
 														}
@@ -3343,10 +3508,19 @@ outer:
 														continue
 													}
 												case heap.LeafThisPropLength:
-													if e := leaf.Cache().Entry(heap.ObjectShape(to)); e != nil && e.Kind() == heap.CacheOwn {
+													s := heap.ObjectShape(to)
+													e := leaf.Cache().FirstOwnFast()
+													if s != e.Shape() {
+														e = leaf.Cache().SecondOwnFast()
+													}
+													if s == e.Shape() && e.IsOwn() {
 														if ao := heap.ValueRawObject(heap.ObjectRaw(to).Slot(int(e.Slot()))); ao != nil && heap.ObjectKind(ao) == heap.KindArray {
 															if validateExec {
-																ag.active.checkLeafThisPropLength(lc, lf, tv, to, e, ao)
+																ve := leaf.Cache().OwnFirstFast(s)
+																if ve == nil {
+																	ve = leaf.Cache().OwnSecondFast(s)
+																}
+																ag.active.checkLeafThisPropLength(lc, lf, tv, to, ve, ao)
 															}
 															heap.SetNumber(&regs[a], float64(heap.ObjectLength(ao)))
 															if flags&bytecode.FlagFuseNext != 0 {
@@ -3357,7 +3531,12 @@ outer:
 													}
 												case heap.LeafThisPropIndex:
 													if int(leaf.Index()) < argc {
-														if e := leaf.Cache().Entry(heap.ObjectShape(to)); e != nil && e.Kind() == heap.CacheOwn {
+														s := heap.ObjectShape(to)
+														e := leaf.Cache().FirstOwnFast()
+														if s != e.Shape() {
+															e = leaf.Cache().SecondOwnFast()
+														}
+														if s == e.Shape() && e.IsOwn() {
 															if ao := heap.ValueRawObject(heap.ObjectRaw(to).Slot(int(e.Slot()))); ao != nil && heap.ObjectKind(ao) == heap.KindArray {
 																if kv := regs[first+int(leaf.Index())]; kv.IsNumber() {
 																	if j := int(kv.Number()); float64(j) == kv.Number() {
@@ -3373,7 +3552,11 @@ outer:
 																			}
 																			if ok {
 																				if validateExec {
-																					ag.active.checkLeafThisPropIndex(lc, lf, tv, to, e)
+																					ve := leaf.Cache().OwnFirstFast(s)
+																					if ve == nil {
+																						ve = leaf.Cache().OwnSecondFast(s)
+																					}
+																					ag.active.checkLeafThisPropIndex(lc, lf, tv, to, ve)
 																				}
 																				heap.SetNumber(&regs[a], num)
 																				if flags&bytecode.FlagFuseNext != 0 {
@@ -3384,7 +3567,11 @@ outer:
 																		} else if heap.ObjectHasBoxedElem(ao, uint(j)) {
 																			if ev := heap.ObjectRaw(ao).Elem(j); !ev.IsHole() {
 																				if validateExec {
-																					ag.active.checkLeafThisPropIndex(lc, lf, tv, to, e)
+																					ve := leaf.Cache().OwnFirstFast(s)
+																					if ve == nil {
+																						ve = leaf.Cache().OwnSecondFast(s)
+																					}
+																					ag.active.checkLeafThisPropIndex(lc, lf, tv, to, ve)
 																				}
 																				regs[a] = ev
 																				if flags&bytecode.FlagFuseNext != 0 && ev.IsNumber() {
@@ -3401,9 +3588,18 @@ outer:
 												case heap.LeafThisPropSetGlobal:
 													gc := leaf.Global()
 													if h := gc.Holder(); h != nil && heap.ObjectShape(h) == gc.Shape() {
-														if e := leaf.Cache().Entry(heap.ObjectShape(to)); e != nil && e.Kind() == heap.CacheOwn {
+														s := heap.ObjectShape(to)
+														e := leaf.Cache().FirstOwnFast()
+														if s != e.Shape() {
+															e = leaf.Cache().SecondOwnFast()
+														}
+														if s == e.Shape() && e.IsOwn() {
 															if validateExec {
-																ag.active.checkLeafThisPropSetGlobal(lc, lf, tv, to, e)
+																ve := leaf.Cache().OwnFirstFast(s)
+																if ve == nil {
+																	ve = leaf.Cache().OwnSecondFast(s)
+																}
+																ag.active.checkLeafThisPropSetGlobal(lc, lf, tv, to, ve)
 															}
 															heap.ObjectRaw(to).SetSlot(int(e.Slot()), *gc.Ref())
 															regs[a] = heap.Undefined
@@ -3412,13 +3608,29 @@ outer:
 													}
 												case heap.LeafThisPropBitGlobal:
 													s := heap.ObjectShape(to)
-													if e := leaf.Cache().Entry(s); e != nil && e.Kind() == heap.CacheOwn {
+													e := leaf.Cache().FirstOwnFast()
+													if s != e.Shape() {
+														e = leaf.Cache().SecondOwnFast()
+													}
+													if s == e.Shape() && e.IsOwn() {
 														if x := heap.ObjectRaw(to).Slot(int(e.Slot())); x.IsNumber() && numconv.InInt64Range(x.Number()) {
 															if gc := leaf.Global(); gc.Holder() != nil && heap.ObjectShape(gc.Holder()) == gc.Shape() {
 																if y := *gc.Ref(); y.IsNumber() && numconv.InInt64Range(y.Number()) {
-																	if e2 := leaf.Cache2().Entry(s); e2 != nil && e2.Kind() == heap.CacheOwn {
+																	e2 := leaf.Cache2().FirstOwnFast()
+																	if s != e2.Shape() {
+																		e2 = leaf.Cache2().SecondOwnFast()
+																	}
+																	if s == e2.Shape() && e2.IsOwn() {
 																		if validateExec {
-																			ag.active.checkLeafThisPropBitGlobal(lc, lf, tv, to, e, e2)
+																			ve := leaf.Cache().OwnFirstFast(s)
+																			if ve == nil {
+																				ve = leaf.Cache().OwnSecondFast(s)
+																			}
+																			ve2 := leaf.Cache2().OwnFirstFast(s)
+																			if ve2 == nil {
+																				ve2 = leaf.Cache2().OwnSecondFast(s)
+																			}
+																			ag.active.checkLeafThisPropBitGlobal(lc, lf, tv, to, ve, ve2)
 																		}
 																		xi, yi := int32(int64(x.Number())), int32(int64(y.Number()))
 																		var res int32
@@ -3444,23 +3656,41 @@ outer:
 														}
 													}
 												case heap.LeafThisPropSetConst:
-													if e := leaf.Cache().Entry(heap.ObjectShape(to)); e != nil && e.Kind() == heap.CacheOwn {
+													s := heap.ObjectShape(to)
+													e := leaf.Cache().FirstOwnFast()
+													if s != e.Shape() {
+														e = leaf.Cache().SecondOwnFast()
+													}
+													if s == e.Shape() && e.IsOwn() {
 														if validateExec {
-															ag.active.checkLeafThisPropSetConst(lc, lf, tv, to, e)
+															ve := leaf.Cache().OwnFirstFast(s)
+															if ve == nil {
+																ve = leaf.Cache().OwnSecondFast(s)
+															}
+															ag.active.checkLeafThisPropSetConst(lc, lf, tv, to, ve)
 														}
 														heap.ObjectRaw(to).SetSlot(int(e.Slot()), leaf.Value())
 														regs[a] = heap.Undefined
 														continue
 													}
 												case heap.LeafThisPropBitOrEqGlobal:
-													if e := leaf.Cache().Entry(heap.ObjectShape(to)); e != nil && e.Kind() == heap.CacheOwn {
+													s := heap.ObjectShape(to)
+													e := leaf.Cache().FirstOwnFast()
+													if s != e.Shape() {
+														e = leaf.Cache().SecondOwnFast()
+													}
+													if s == e.Shape() && e.IsOwn() {
 														if x := heap.ObjectRaw(to).Slot(int(e.Slot())); x.IsNumber() && numconv.InInt64Range(x.Number()) {
 															if gc1 := leaf.Global(); gc1.Holder() != nil && heap.ObjectShape(gc1.Holder()) == gc1.Shape() {
 																if y1 := *gc1.Ref(); y1.IsNumber() && numconv.InInt64Range(y1.Number()) {
 																	if gc2 := leaf.Global2(); gc2.Holder() != nil && heap.ObjectShape(gc2.Holder()) == gc2.Shape() {
 																		if y2 := *gc2.Ref(); y2.IsNumber() {
 																			if validateExec {
-																				ag.active.checkLeafThisPropBitOrEqGlobal(lc, lf, tv, to, e)
+																				ve := leaf.Cache().OwnFirstFast(s)
+																				if ve == nil {
+																					ve = leaf.Cache().OwnSecondFast(s)
+																				}
+																				ag.active.checkLeafThisPropBitOrEqGlobal(lc, lf, tv, to, ve)
 																			}
 																			regs[a] = heap.Bool((int32(int64(x.Number()))&int32(int64(y1.Number()))) != 0 || x.Number() == y2.Number())
 																			continue
@@ -3471,15 +3701,33 @@ outer:
 														}
 													}
 												case heap.LeafThisPropCmpGlobalProp:
-													if e1 := leaf.Cache().Entry(heap.ObjectShape(to)); e1 != nil && e1.Kind() == heap.CacheOwn {
+													s := heap.ObjectShape(to)
+													e1 := leaf.Cache().FirstOwnFast()
+													if s != e1.Shape() {
+														e1 = leaf.Cache().SecondOwnFast()
+													}
+													if s == e1.Shape() && e1.IsOwn() {
 														if v1 := heap.ObjectRaw(to).Slot(int(e1.Slot())); v1.IsNumber() {
 															if gc := leaf.Global(); gc.Holder() != nil && heap.ObjectShape(gc.Holder()) == gc.Shape() {
 																if gv := *gc.Ref(); gv.IsObject() {
 																	goObj := heap.ValueRawObject(gv)
-																	if e2 := leaf.Cache2().Entry(heap.ObjectShape(goObj)); e2 != nil && e2.Kind() == heap.CacheOwn {
+																	gs := heap.ObjectShape(goObj)
+																	e2 := leaf.Cache2().FirstOwnFast()
+																	if gs != e2.Shape() {
+																		e2 = leaf.Cache2().SecondOwnFast()
+																	}
+																	if gs == e2.Shape() && e2.IsOwn() {
 																		if v2 := heap.ObjectRaw(goObj).Slot(int(e2.Slot())); v2.IsNumber() {
 																			if validateExec {
-																				ag.active.checkLeafThisPropCmpGlobalProp(lc, lf, tv, to, e1, gv, goObj, e2)
+																				ve1 := leaf.Cache().OwnFirstFast(s)
+																				if ve1 == nil {
+																					ve1 = leaf.Cache().OwnSecondFast(s)
+																				}
+																				ve2 := leaf.Cache2().OwnFirstFast(gs)
+																				if ve2 == nil {
+																					ve2 = leaf.Cache2().OwnSecondFast(gs)
+																				}
+																				ag.active.checkLeafThisPropCmpGlobalProp(lc, lf, tv, to, ve1, gv, goObj, ve2)
 																			}
 																			cond := v1.Number() == v2.Number()
 																			if leaf.Op() == bytecode.OpNe || leaf.Op() == bytecode.OpStrictNe {
@@ -3494,20 +3742,46 @@ outer:
 														}
 													}
 												case heap.LeafThisPropSelect:
-													if e1 := leaf.Cache().Entry(heap.ObjectShape(to)); e1 != nil && e1.Kind() == heap.CacheOwn {
+													s := heap.ObjectShape(to)
+													e1 := leaf.Cache().FirstOwnFast()
+													if s != e1.Shape() {
+														e1 = leaf.Cache().SecondOwnFast()
+													}
+													if s == e1.Shape() && e1.IsOwn() {
 														if v1 := heap.ObjectRaw(to).Slot(int(e1.Slot())); v1.IsNumber() {
 															if gc := leaf.Global(); gc.Holder() != nil && heap.ObjectShape(gc.Holder()) == gc.Shape() {
 																if gv := *gc.Ref(); gv.IsObject() {
 																	goObj := heap.ValueRawObject(gv)
-																	if e2 := leaf.Cache2().Entry(heap.ObjectShape(goObj)); e2 != nil && e2.Kind() == heap.CacheOwn {
+																	gs := heap.ObjectShape(goObj)
+																	e2 := leaf.Cache2().FirstOwnFast()
+																	if gs != e2.Shape() {
+																		e2 = leaf.Cache2().SecondOwnFast()
+																	}
+																	if gs == e2.Shape() && e2.IsOwn() {
 																		if v2 := heap.ObjectRaw(goObj).Slot(int(e2.Slot())); v2.IsNumber() {
 																			ec := leaf.Cache4()
 																			if v1.Number() == v2.Number() {
 																				ec = leaf.Cache3()
 																			}
-																			if e3 := ec.Entry(heap.ObjectShape(to)); e3 != nil && e3.Kind() == heap.CacheOwn {
+																			e3 := ec.FirstOwnFast()
+																			if s != e3.Shape() {
+																				e3 = ec.SecondOwnFast()
+																			}
+																			if s == e3.Shape() && e3.IsOwn() {
 																				if validateExec {
-																					ag.active.checkLeafThisPropSelect(lc, lf, tv, to, e1, gv, goObj, e2, v1.Number() == v2.Number(), e3)
+																					ve1 := leaf.Cache().OwnFirstFast(s)
+																					if ve1 == nil {
+																						ve1 = leaf.Cache().OwnSecondFast(s)
+																					}
+																					ve2 := leaf.Cache2().OwnFirstFast(gs)
+																					if ve2 == nil {
+																						ve2 = leaf.Cache2().OwnSecondFast(gs)
+																					}
+																					ve3 := ec.OwnFirstFast(s)
+																					if ve3 == nil {
+																						ve3 = ec.OwnSecondFast(s)
+																					}
+																					ag.active.checkLeafThisPropSelect(lc, lf, tv, to, ve1, gv, goObj, ve2, v1.Number() == v2.Number(), ve3)
 																				}
 																				regs[a] = heap.ObjectRaw(to).Slot(int(e3.Slot()))
 																				continue
@@ -4613,18 +4887,33 @@ outer:
 				n2B := code[pc+1].B
 				if o := heap.ValueRawObject(regs[b]); o != nil {
 					s := heap.ObjectShape(o)
-					e2 := fp.Caches()[n2B].Entry(s)
-					if e2 == nil {
+					c2 := &fp.Caches()[n2B]
+					e2 := c2.FirstOwnFast()
+					if s != e2.Shape() {
+						e2 = c2.SecondOwnFast()
+						if s != e2.Shape() {
+							break
+						}
+					}
+					isNum := e2.IsOwnNum()
+					if !isNum && !e2.IsOwn() {
 						break
 					}
 					e := e2
 					if !sameProp {
-						e = fp.Caches()[keyIdx].Entry(s)
-						if e == nil || e.Kind() != e2.Kind() {
+						c1 := &fp.Caches()[keyIdx]
+						e = c1.FirstOwnFast()
+						if s != e.Shape() {
+							e = c1.SecondOwnFast()
+							if s != e.Shape() {
+								break
+							}
+						}
+						if e.IsOwnNum() != isNum || (!isNum && !e.IsOwn()) {
 							break
 						}
 					}
-					kind, slot, dst := e.Kind(), int(e.Slot()), int(e2.Slot())
+					slot, dst := int(e.Slot()), int(e2.Slot())
 					dy := 1.0
 					if nOp == bytecode.OpAdd {
 						y := regs[nC]
@@ -4638,21 +4927,21 @@ outer:
 						dy = -1
 					}
 					var x, res float64
-					if kind == heap.CacheOwnNum {
+					if isNum {
 						if validateExec {
-							ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e)
+							ag.active.checkOwnRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e.Slot())
 							ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, int32(dst))
 						}
 						x = heap.ObjectRaw(o).NumSlot(slot)
 						res = x + dy
 						heap.ObjectRaw(o).SetNumSlot(dst, res)
-					} else if kind == heap.CacheOwn {
+					} else {
 						ref := heap.ObjectRaw(o).SlotRef(slot)
 						if !ref.IsNumber() {
 							break
 						}
 						if validateExec {
-							ag.active.checkEntryRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e)
+							ag.active.checkOwnRead(fp, pc-1, regs[b], o, fp.Keys()[keyIdx], e.Slot())
 							ag.active.checkStoreHit(fp, pc+1, regs[b], fp.Keys()[n2B], o, int32(dst))
 						}
 						x = ref.Number()
@@ -4662,8 +4951,6 @@ outer:
 						} else {
 							heap.SetNumber(heap.ObjectRaw(o).SlotRef(dst), res)
 						}
-					} else {
-						break
 					}
 					if a == nA {
 						if r := &regs[nA]; r.IsNumber() {
@@ -4693,27 +4980,27 @@ outer:
 					if y := regs[rhsReg]; y.IsNumber() {
 						s := heap.ObjectShape(o)
 						c := &fp.Caches()[keyIdx]
-						e := c.First()
+						e := c.FirstOwnFast()
 						if s != e.Shape() {
-							e = c.Second()
+							e = c.SecondOwnFast()
 							if s != e.Shape() {
 								break
 							}
 						}
-						if e.Kind() == heap.CacheOwnNum {
+						if e.IsOwnNum() {
 							if validateExec {
-								ag.active.checkEntryRead(fp, pc-1, regs[code[pc-1].A], o, fp.Keys()[keyIdx], e)
+								ag.active.checkOwnRead(fp, pc-1, regs[code[pc-1].A], o, fp.Keys()[keyIdx], e.Slot())
 								ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys()[keyIdx], o, e.Slot())
 							}
 							slot := int(e.Slot())
 							heap.ObjectRaw(o).SetNumSlot(slot, heap.ObjectRaw(o).NumSlot(slot)+y.Number())
 							if fuse {
 								n := &code[pc]
-								if e2 := fp.Caches()[n.B].First(); s == e2.Shape() && e2.Kind() == heap.CacheOwnNum {
+								if e2 := fp.Caches()[n.B].FirstOwnFast(); s == e2.Shape() && e2.IsOwnNum() {
 									if y2 := regs[n.C]; y2.IsNumber() {
 										if validateExec {
 											ag.checkStep(fp, pc, slices.Clip(regs))
-											ag.active.checkEntryRead(fp, pc, regs[n.A], o, fp.Keys()[n.B], e2)
+											ag.active.checkOwnRead(fp, pc, regs[n.A], o, fp.Keys()[n.B], e2.Slot())
 											ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
 										}
 										slot2 := int(e2.Slot())
@@ -4724,24 +5011,24 @@ outer:
 							}
 							continue
 						}
-						if e.Kind() == heap.CacheOwn {
+						if e.IsOwn() {
 							ref := heap.ObjectRaw(o).SlotRef(int(e.Slot()))
 							if !ref.IsNumber() {
 								break
 							}
 							if validateExec {
-								ag.active.checkEntryRead(fp, pc-1, regs[code[pc-1].A], o, fp.Keys()[keyIdx], e)
+								ag.active.checkOwnRead(fp, pc-1, regs[code[pc-1].A], o, fp.Keys()[keyIdx], e.Slot())
 								ag.active.checkStoreHit(fp, pc-1, regs[code[pc-1].A], fp.Keys()[keyIdx], o, e.Slot())
 							}
 							heap.ValueUpdateNumber(ref, ref.Number()+y.Number())
 							if fuse {
 								n := &code[pc]
-								if e2 := fp.Caches()[n.B].First(); s == e2.Shape() && e2.Kind() == heap.CacheOwn {
+								if e2 := fp.Caches()[n.B].FirstOwnFast(); s == e2.Shape() && e2.IsOwn() {
 									if y2 := regs[n.C]; y2.IsNumber() {
 										if ref2 := heap.ObjectRaw(o).SlotRef(int(e2.Slot())); ref2.IsNumber() {
 											if validateExec {
 												ag.checkStep(fp, pc, slices.Clip(regs))
-												ag.active.checkEntryRead(fp, pc, regs[n.A], o, fp.Keys()[n.B], e2)
+												ag.active.checkOwnRead(fp, pc, regs[n.A], o, fp.Keys()[n.B], e2.Slot())
 												ag.active.checkStoreHit(fp, pc, regs[n.A], fp.Keys()[n.B], o, e2.Slot())
 											}
 											heap.ValueUpdateNumber(ref2, ref2.Number()+y2.Number())

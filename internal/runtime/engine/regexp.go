@@ -193,11 +193,7 @@ func (cx *ExecutionContext) resetLentRegExp(site *heap.RegExpSite) *heap.Object 
 // regExpLiteralMethodFast looks up a literal's method without running JavaScript.
 func (cx *ExecutionContext) regExpLiteralMethodFast(site *heap.RegExpSite, key *heap.Object, c *heap.PropCache) (heap.Value, *heap.Object, bool) {
 	o := cx.resetLentRegExp(site)
-	e := c.First()
-	if heap.ObjectShape(o) != e.Shape() {
-		e = c.Second()
-	}
-	if heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheProto && e.Epoch() == heap.SpaceProtoEpoch(cx.space) {
+	if e := c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(cx.space)); e != nil && e.Kind() == heap.CacheProto {
 		if validateExec {
 			cx.checkEntryRead(nil, 0, heap.RawObjectValue(o), o, key, e)
 		}

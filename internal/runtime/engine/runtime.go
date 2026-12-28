@@ -1197,12 +1197,14 @@ func (cx *ExecutionContext) defineFieldK(o *heap.Object, key *heap.Object, val h
 // definePublicField implements CreateDataPropertyOrThrow for the public class field k of o.
 // c caches the shape transition of the field, whose key is always k.
 func (cx *ExecutionContext) definePublicField(o *heap.Object, k, val heap.Value, c *heap.PropCache) {
-	if e := c.First(); heap.ObjectIsPlainFieldTarget(o) && heap.ObjectShape(o) == e.Shape() && e.Kind() == heap.CacheAdd && e.Epoch() == heap.SpaceProtoEpoch(cx.space) {
-		if validateExec {
-			cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key(), e.AddedShape())
+	if heap.ObjectIsPlainFieldTarget(o) {
+		if e := c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(cx.space)); e != nil && e.Kind() == heap.CacheAdd {
+			if validateExec {
+				cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key(), e.AddedShape())
+			}
+			e.AddTo(o, val)
+			return
 		}
-		e.AddTo(o, val)
-		return
 	}
 	if pk := cx.ToPropertyKey(k); pk.Key() != nil {
 		cx.defineFieldK(o, pk.Key(), val, c)

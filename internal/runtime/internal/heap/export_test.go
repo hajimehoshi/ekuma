@@ -634,3 +634,18 @@ func ArrayStorageConsistentForTest(o *Object) error {
 func ObjectShareShapeForTest(o *Object) {
 	o.shareShape()
 }
+
+// PropCacheFirstForTest returns a copy of c.first for white-box cache-slot tests.
+func PropCacheFirstForTest(c *PropCache) CacheEntry {
+	return c.first
+}
+
+// PropCacheSecondForTest returns a copy of c.second for white-box cache-slot tests.
+func PropCacheSecondForTest(c *PropCache) CacheEntry {
+	return c.second
+}
+
+// PropCacheHasOverflowForTest reports whether c has a polymorphic overflow table.
+func PropCacheHasOverflowForTest(c *PropCache) bool {
+	return c.overflow() != nil
+}

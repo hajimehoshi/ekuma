@@ -471,7 +471,7 @@ func (r *RealmPart) CheckPropCache(c *PropCache) {
 			panic("storage: PropCache retains reads alongside CacheSimpleCtor")
 		}
 	}
-	if c.first.kind == CacheOwn && (c.first.holder != nil || c.first.next != nil) {
+	if c.first.kind == cacheInstanceof || (c.first.kind == CacheOwn && (c.first.holder != nil || c.first.next != nil)) {
 		if c.reads != nil {
 			panic("storage: PropCache retains reads alongside OpNew/OpInstanceof entry")
 		}
@@ -479,9 +479,9 @@ func (r *RealmPart) CheckPropCache(c *PropCache) {
 			panic(fmt.Sprintf("storage: PropCache retains unused second entry (kind=%d) alongside OpNew/OpInstanceof entry", c.second.kind))
 		}
 	}
-	if p := c.Overflow(); p != nil {
-		for i := range p.entries {
-			r.checkCacheEntry(p.entries[i])
+	if p := c.overflow(); p != nil {
+		for i := range PolyCacheSize {
+			r.checkCacheEntry(p.getSlot(i))
 		}
 	}
 }
