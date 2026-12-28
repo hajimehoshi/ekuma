@@ -71,7 +71,7 @@ func ArraySliceKernel0(q Context, this heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	n := int64(heap.ObjectLength(o))
-	if n > poll.Interval {
+	if n > int64(poll.AllocLimit[heap.Value]()) {
 		return heap.Undefined, false
 	}
 	a, ok := q.CopyElementRange(o, 0, n)
@@ -102,7 +102,7 @@ func ArraySliceKernel2(q Context, this, start, end heap.Value) (heap.Value, bool
 		}
 		j = numconv.ClampRelativeIndex(numconv.ToIntegerOrInfinity(end.Number()), n)
 	}
-	if j-i > poll.Interval {
+	if j-i > int64(poll.AllocLimit[heap.Value]()) {
 		return heap.Undefined, false
 	}
 	a, ok := q.CopyElementRange(o, i, j)

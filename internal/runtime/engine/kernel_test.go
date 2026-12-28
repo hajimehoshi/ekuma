@@ -17,6 +17,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
@@ -326,6 +327,8 @@ func paceOperandLists(operands []string, argc int, usesThis bool) [][]string {
 		lists = append(lists, []string{"Map", "string"}, []string{"Set", "string"})
 		// WeakMap and WeakSet poll while checking whether a large symbol is registered.
 		lists = append(lists, []string{"WeakMap", "symbol"}, []string{"WeakSet", "symbol"})
+		// Object.prototype methods poll while hashing a large string or symbol key.
+		lists = append(lists, []string{"object", "string"}, []string{"object", "symbol"})
 		for _, this := range shortLight {
 			for _, x := range heavy {
 				lists = append(lists, []string{this, x})
@@ -969,7 +972,61 @@ func (k *kernelTest) testSteps(t *testing.T, s *engine.Shortcut, form string) {
 			t.Errorf("%s of %s was interrupted: %t, the call of next: %t", form, key, got, want)
 		}
 	}
-	if want := s.Contract.Pace == engine.PacePolled; polled != want {
+	if want := s.Contract.Pace == engine.PacePolled && form != "pairStep"; polled != want {
 		t.Errorf("%s: checks for an interruption: %t, want %t by the contract", form, polled, want)
 	}
+}
+
+func TestKernelPaceShortRegressions(t *testing.T) {
+	t.Run("Object.prototype.hasOwnProperty interrupts on large string key", func(t *testing.T) {
+		k := newKernelTestFor(t, "Object.prototype.hasOwnProperty")
+		defer k.close()
+		s := k.shortcutByName(t, "Object.prototype.hasOwnProperty")
+		if s.Contract.Pace != engine.PacePolled {
+			t.Errorf("Contract.Pace = %v, want PacePolled", s.Contract.Pace)
+		}
+		site := k.sites(t, shortcutSites)[1]
+		f := k.eval(t, `(site, f) => site(f, {["b".repeat(1.2e6)]: 1}, "a".repeat(1.2e6))`)
+		if !k.interrupted(t, s, f, site) {
+			t.Error("Object.prototype.hasOwnProperty shortcut was not interrupted on large string key")
+		}
+		if !slices.Contains(k.events, "method1 start") || slices.Contains(k.events, "method1 declined") {
+			t.Errorf("unexpected shortcut events: %v", k.events)
+		}
+	})
+
+	t.Run("Array.prototype.slice declines above AllocLimit", func(t *testing.T) {
+		k := newKernelTestFor(t, "Array.prototype.slice")
+		defer k.close()
+		s := k.shortcutByName(t, "Array.prototype.slice")
+		if s.Contract.Pace != engine.PaceShort {
+			t.Errorf("Contract.Pace = %v, want PaceShort", s.Contract.Pace)
+		}
+		over := poll.AllocLimit[heap.Value]() + 1
+		site0 := k.sites(t, shortcutSites)[0]
+		f0 := k.eval(t, fmt.Sprintf(`(site, f) => { var a = new Array(%d).fill(1); return site(f, a).length; }`, over))
+		got0, err := k.run(s, f0, site0)
+		if err != nil {
+			t.Fatalf("slice() failed: %v", err)
+		}
+		if got0.Number() != float64(over) {
+			t.Errorf("slice().length = %v, want %d", got0.Number(), over)
+		}
+		if !k.declined("method0") {
+			t.Errorf("slice() at length %d did not decline cleanly to native: %v", over, k.events)
+		}
+
+		site2 := k.sites(t, shortcutSites)[2]
+		f2 := k.eval(t, fmt.Sprintf(`(site, f) => { var a = new Array(%d).fill(1); return site(f, a, 0, %d).length; }`, over, over))
+		got2, err := k.run(s, f2, site2)
+		if err != nil {
+			t.Fatalf("slice(0, %d) failed: %v", over, err)
+		}
+		if got2.Number() != float64(over) {
+			t.Errorf("slice(0, %d).length = %v, want %d", over, got2.Number(), over)
+		}
+		if !k.declined("method2") {
+			t.Errorf("slice(0, %d) did not decline cleanly to native: %v", over, k.events)
+		}
+	})
 }

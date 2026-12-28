@@ -146,7 +146,7 @@ var (
 	nativeMapKeys         = engine.RegisterNative(mapIterationNative("keys", quiet.IterateKeys))
 	nativeMapValues       = engine.RegisterNative(mapIterationNative("values", quiet.IterateValues))
 	nativeMapEntries      = engine.RegisterNative(mapIterationNative("entries", quiet.IterateEntries))
-	nativeMapIteratorNext = engine.RegisterPlainIteratorNext(engine.IteratorClosureRealm, "next method called on an object that is not a Map Iterator", quiet.MapIteratorStep, quiet.MapIteratorPairStep)
+	nativeMapIteratorNext = engine.RegisterPlainIteratorNext(engine.IteratorClosureRealm, engine.PacePolled, "next method called on an object that is not a Map Iterator", quiet.MapIteratorStep, quiet.MapIteratorPairStep)
 )
 
 func initMap(cx *engine.ExecutionContext) {
@@ -431,7 +431,7 @@ var (
 	nativeSetIsDisjointFrom      = engine.RegisterNative(setIsDisjointFrom)
 	nativeSetEntries             = engine.RegisterNative(setIterationNative("entries", quiet.IterateEntries))
 	nativeSetValues              = engine.RegisterNative(setIterationNative("values", quiet.IterateValues))
-	nativeSetIteratorNext        = engine.RegisterPlainIteratorNext(engine.IteratorClosureRealm, "next method called on an object that is not a Set Iterator", quiet.SetIteratorStep, quiet.SetIteratorPairStep)
+	nativeSetIteratorNext        = engine.RegisterPlainIteratorNext(engine.IteratorClosureRealm, engine.PacePolled, "next method called on an object that is not a Set Iterator", quiet.SetIteratorStep, quiet.SetIteratorPairStep)
 )
 
 func initSet(cx *engine.ExecutionContext) {

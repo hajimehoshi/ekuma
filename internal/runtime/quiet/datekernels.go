@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -28,13 +29,13 @@ func DateParseKernel(q Context, this, text heap.Value) (heap.Value, bool) {
 		if len(s) > 0 && s[len(s)-1] == ')' {
 			return heap.Undefined, false
 		}
-		t, parsed := datetime.ParseUTCOnly(q.realm, string(s))
+		t, parsed := datetime.ParseUTCOnly(poll.Bounded, string(s))
 		if !parsed {
 			return heap.Undefined, false
 		}
 		return heap.Number(t), true
 	}
-	return heap.Number(datetime.Parse(q.realm, string(text.String()), tz)), true
+	return heap.Number(datetime.Parse(poll.Bounded, string(text.String()), tz)), true
 }
 
 func DateToISOStringKernel(q Context, this heap.Value) (heap.Value, bool) {
@@ -84,5 +85,5 @@ func DateToStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 	if wtf8.IsASCII(wtf8.String(b)) {
 		return q.newASCIIStringBytes(b), true
 	}
-	return q.newString(wtf8.FromValidUTF8(q.realm, string(b))), true
+	return q.newString(wtf8.FromValidUTF8(poll.Bounded, string(b))), true
 }

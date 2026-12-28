@@ -223,7 +223,10 @@ function hasMethod(key, f, name) {
 
 // The operands that a built-in function may take long to work through.
 var largeOperands = {
-  "string": () => "a".repeat(1.2e6),
+  "string": () => {
+    ({["b".repeat(1.2e6)]: 1});
+    return "a".repeat(1.2e6);
+  },
   "string of other text": () => "é".repeat(1.2e6),
   "middle index": () => 6e5,
   "array": () => range(1.5e5),
@@ -251,6 +254,7 @@ var largeOperands = {
   },
   "absent long string": () => "a".repeat(40) + "b",
   "low surrogate": () => "\udf06",
+  "object": () => ({a: 1}),
   "1e9": () => 1e9,
   "undefined": () => undefined,
 };
@@ -324,8 +328,22 @@ var largeIterators = {
   "array values": () => range(10).values(),
   "values of an array with a hole": () => [,].values(),
   "string": () => "ab"[Symbol.iterator](),
-  "Map entries": () => new Map(pairs()).entries(),
-  "Set entries": () => new Set([1]).entries(),
+  "Map entries": () => {
+    var m = new Map();
+    for (var i = 0; i <= 140000; i++) m.set(i, i);
+    var it = m.entries();
+    it.next();
+    for (var i = 1; i <= 70000; i++) m.delete(i);
+    return it;
+  },
+  "Set entries": () => {
+    var s = new Set();
+    for (var i = 0; i <= 140000; i++) s.add(i);
+    var it = s.entries();
+    it.next();
+    for (var i = 1; i <= 70000; i++) s.delete(i);
+    return it;
+  },
 };
 
 function quote(s) {

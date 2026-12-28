@@ -163,7 +163,7 @@ func RegisterIteratorNext[T releasableIteratorState](yieldRealm iteratorYieldRea
 // For a compatible receiver, step must neither throw nor run JavaScript. pairStep is the pair step
 // of the method, for which the same contract holds, or nil. RegisterPlainIteratorNext must be
 // called only in the initialization of a package.
-func RegisterPlainIteratorNext[T releasableIteratorState](yieldRealm iteratorYieldRealm, receiverError string, step func(quiet.Context, *heap.Object, T) (heap.Value, bool), pairStep iteratorPairStepFunc) heap.Native {
+func RegisterPlainIteratorNext[T releasableIteratorState](yieldRealm iteratorYieldRealm, pace shortcutPace, receiverError string, step func(quiet.Context, *heap.Object, T) (heap.Value, bool), pairStep iteratorPairStepFunc) heap.Native {
 	code := func(cx *ExecutionContext, this heap.Value, args []heap.Value) heap.Value {
 		state, ok := heap.IteratorState(this).(T)
 		if !ok {
@@ -204,7 +204,7 @@ func RegisterPlainIteratorNext[T releasableIteratorState](yieldRealm iteratorYie
 		pairStep: wrappedPairStep,
 		contract: ShortcutContract{
 			Frame: FrameUnobservable,
-			Pace:  PaceShort,
+			Pace:  pace,
 		},
 	})
 }

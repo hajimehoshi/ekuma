@@ -622,7 +622,7 @@ func mathHypot(cx *engine.ExecutionContext, this value.Value, args []value.Value
 }
 
 // nativeStringIteratorNext is %StringIteratorPrototype%.next.
-var nativeStringIteratorNext = engine.RegisterPlainIteratorNext(engine.IteratorClosureRealm, "next method called on an object that is not a string iterator", quiet.StringIteratorStep, nil)
+var nativeStringIteratorNext = engine.RegisterPlainIteratorNext(engine.IteratorClosureRealm, engine.PaceShort, "next method called on an object that is not a string iterator", quiet.StringIteratorStep, nil)
 
 var nativeGeneratorFunctionConstructor = engine.RegisterNative(generatorFunctionConstructor)
 

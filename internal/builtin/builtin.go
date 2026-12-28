@@ -439,7 +439,7 @@ var (
 	nativeObjectConstructor    = engine.RegisterNative(objectConstructor)
 	nativeObjectHasOwnProperty = engine.RegisterNativeWithKernels(objectHasOwnProperty, engine.Kernels{
 		Method1:  quiet.ObjectHasOwnPropertyKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeObjectIsPrototypeOf             = engine.RegisterNative(objectIsPrototypeOf)
 	nativeObjectPropertyIsEnumerable      = engine.RegisterNative(objectPropertyIsEnumerable)
