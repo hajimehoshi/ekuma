@@ -399,7 +399,7 @@ func (p *FuncProto) PruneInlineCaches() {
 	for i := range p.globals {
 		PollerPollAtIndex(&r.Poller, int64(i))
 		g := &p.globals[i]
-		if g.shape != nil && (g.holder == nil || g.holder.shape != g.shape || !r.canCacheShape(&r.Poller, g.shape) || !r.canCacheObject(&r.Poller, g.holder)) {
+		if g.ref != nil || g.shape != nil && (g.holder == nil || g.holder.shape != g.shape || !r.canCacheShape(&r.Poller, g.shape) || !r.canCacheObject(&r.Poller, g.holder)) {
 			r.clearGlobalCache(g)
 		}
 	}

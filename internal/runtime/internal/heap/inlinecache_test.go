@@ -1043,7 +1043,48 @@ func TestSlotReallocBackingCollected(t *testing.T) {
 	fp.PruneInlineCaches()
 	waitValueNil(t, protoBacking, "CacheProto shrunk slot backing")
 	waitValueNil(t, globalBacking, "GlobalCache shrunk slot backing")
+
+	// Re-seed GlobalCache pointing to globalLex (whose holder in GlobalCache is global) and
+	// reallocate globalLex's slots without changing global.shape. PruneInlineCaches must still
+	// release the discarded globalLex slot backing array.
+	globalLex := heap.NewGlobalObject(heap.RealmObjectShape(r), 0)
+	lexHit := r.Intern("lexHit")
+	heap.SpaceAdd(sp, globalLex, lexHit, heap.Number(88), heap.FlagsData)
+	ll := heap.RealmLookup(r, globalLex, lexHit)
+	heap.RealmCacheGlobalSlot(r, &fp.Globals()[0], global, ll.Holder(), ll.Prop())
+
+	lexBacking := heap.ObjectSlotsWeakForTest(globalLex)
+	epochBefore = heap.SpaceCrossRealmProtoEpoch(sp)
+	for i := range 32 {
+		k := r.Intern(wtf8.String("lexGrow" + strconv.Itoa(i)))
+		heap.SpaceAdd(sp, globalLex, k, heap.Number(float64(i)), heap.FlagsData)
+	}
+	if heap.SpaceCrossRealmProtoEpoch(sp) == epochBefore {
+		t.Error("expected crossRealmProtoEpoch to advance on globalLex slot growth")
+	}
+	if fp.Globals()[0].Shape() != heap.ObjectShape(global) {
+		t.Fatal("expected global.shape to remain unchanged during globalLex growth")
+	}
+
+	// Re-seed CacheProto and grow proto's slots via SpaceAdd.
+	l = heap.RealmLookup(r, child, hitKey)
+	heap.RealmReadNamedSlot(r, child, l.Holder(), l.Prop(), &fp.Caches()[0])
+	protoGrowBacking := heap.ObjectSlotsWeakForTest(proto)
+	epochBefore = heap.SpaceCrossRealmProtoEpoch(sp)
+	for i := range 64 {
+		k := r.Intern(wtf8.String("pg" + strconv.Itoa(i)))
+		heap.SpaceAdd(sp, proto, k, heap.Number(float64(i)), heap.FlagsData)
+	}
+	if heap.SpaceCrossRealmProtoEpoch(sp) == epochBefore {
+		t.Error("expected crossRealmProtoEpoch to advance on prototype slot growth")
+	}
+
+	fp.PruneInlineCaches()
+	waitValueNil(t, lexBacking, "GlobalCache same-shape globalLex reallocated slot backing")
+	waitValueNil(t, protoGrowBacking, "CacheProto grown slot backing")
 	runtime.KeepAlive(fp)
 	runtime.KeepAlive(proto)
 	runtime.KeepAlive(child)
+	runtime.KeepAlive(global)
+	runtime.KeepAlive(globalLex)
 }
