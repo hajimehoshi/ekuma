@@ -4,6 +4,7 @@
 package quiet
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/collection"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -17,12 +18,13 @@ type mapIterator struct {
 }
 
 // NewMapIterator returns a map iterator over table.
-func NewMapIterator(table *collection.Table, kind IterationKind) *mapIterator {
-	return &mapIterator{
-		table:  table,
-		cursor: table.Start(),
-		kind:   kind,
+func NewMapIterator(poller poll.Poller, table *collection.Table, kind IterationKind) *mapIterator {
+	it := &mapIterator{
+		table: table,
+		kind:  kind,
 	}
+	table.StartWeak(poller, &it.cursor)
+	return it
 }
 
 // Release clears the table and cursor references once the iterator is exhausted.
@@ -41,12 +43,13 @@ type setIterator struct {
 }
 
 // NewSetIterator returns a set iterator over table.
-func NewSetIterator(table *collection.Table, kind IterationKind) *setIterator {
-	return &setIterator{
-		table:  table,
-		cursor: table.Start(),
-		kind:   kind,
+func NewSetIterator(poller poll.Poller, table *collection.Table, kind IterationKind) *setIterator {
+	it := &setIterator{
+		table: table,
+		kind:  kind,
 	}
+	table.StartWeak(poller, &it.cursor)
+	return it
 }
 
 // Release clears the table and cursor references once the iterator is exhausted.

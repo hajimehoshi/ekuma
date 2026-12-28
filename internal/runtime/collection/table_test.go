@@ -789,6 +789,50 @@ func TestGenerationChainBounded(t *testing.T) {
 		}
 	})
 
+	t.Run("Abandoned weak cursors do not grow generation chain", func(t *testing.T) {
+		var tab collection.Table
+		tab.Add(nil, heap.Number(0))
+		live := new(collection.Cursor)
+		tab.StartWeak(nil, live)
+
+		// Create and abandon weak cursors across GC + compaction cycles.
+		var abandoned []weak.Pointer[collection.Cursor]
+		for round := range 20 {
+			for range 8 {
+				c := new(collection.Cursor)
+				tab.StartWeak(nil, c)
+				abandoned = append(abandoned, weak.Make(c))
+			}
+			runtime.GC()
+			runtime.GC()
+			for i := 1; i <= 8; i++ {
+				tab.Add(nil, heap.Number(float64(round*10+i)))
+			}
+			for i := 1; i <= 8; i++ {
+				tab.Delete(nil, heap.Number(float64(round*10+i)))
+			}
+		}
+		runtime.GC()
+		runtime.GC()
+		var stillAlive int
+		for _, w := range abandoned {
+			if w.Value() != nil {
+				stillAlive++
+			}
+		}
+		if stillAlive > 0 {
+			t.Errorf("%d of %d abandoned weak cursors still alive after GC", stillAlive, len(abandoned))
+		}
+		if got := collection.GenerationChainLength(live); got > 2 {
+			t.Errorf("GenerationChainLength = %d, want <= 2 after abandoned weak cursors GC", got)
+		}
+		k, _, ok := tab.Next(nil, live)
+		if !ok || k.Number() != 0 {
+			t.Errorf("Next = (%v, %v), want (0, true)", k, ok)
+		}
+		live.Release()
+	})
+
 	t.Run("Cleared generation does not link future generations", func(t *testing.T) {
 		var tab collection.Table
 		tab.Add(nil, heap.Number(1))

@@ -314,7 +314,7 @@ func mapSize(cx *engine.ExecutionContext, this value.Value, args []value.Value) 
 func mapIterationNative(name string, kind quiet.IterationKind) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		t := thisMap(cx, this, name)
-		return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicMapIteratorPrototype), quiet.NewMapIterator(t, kind)))
+		return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicMapIteratorPrototype), quiet.NewMapIterator(cx, t, kind)))
 	}
 }
 
@@ -717,7 +717,7 @@ func setIsDisjointFrom(cx *engine.ExecutionContext, this value.Value, args []val
 func setIterationNative(name string, kind quiet.IterationKind) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		t := thisSet(cx, this, name)
-		return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicSetIteratorPrototype), quiet.NewSetIterator(t, kind)))
+		return value.ObjectValue(cx.NewIteratorObject(cx.Intrinsic(value.IntrinsicSetIteratorPrototype), quiet.NewSetIterator(cx, t, kind)))
 	}
 }
 

@@ -295,22 +295,78 @@ type generation struct {
 	// cleared says that the generation ended because the table was cleared.
 	cleared bool
 
-	// cursors is the number of unreleased cursors pointing directly to this generation.
+	// cursors is the number of unreleased strong cursors pointing directly to this generation.
 	cursors int32
+
+	// weakCursors tracks JS iterator cursors pointing to this generation without retaining them.
+	weakCursors []weak.Pointer[Cursor]
+}
+
+func (g *generation) hasLiveCursors(poller poll.Poller) bool {
+	if g.cursors > 0 {
+		return true
+	}
+	if len(g.weakCursors) == 0 {
+		return false
+	}
+	g.sweepWeakCursors(poller)
+	return len(g.weakCursors) > 0
+}
+
+func (g *generation) sweepWeakCursors(poller poll.Poller) {
+	n := 0
+	var pacer poll.Pacer
+	for _, w := range g.weakCursors {
+		pacer.Step(poller)
+		if c := w.Value(); c != nil && c.gen == g {
+			g.weakCursors[n] = w
+			n++
+		}
+	}
+	pacer.Flush(poller)
+	if n < len(g.weakCursors) {
+		poll.Clear(poller, g.weakCursors[n:])
+		g.weakCursors = g.weakCursors[:n]
+	}
+	if cap(g.weakCursors) > minShrinkEntries && n < cap(g.weakCursors)/4 {
+		if n == 0 {
+			g.weakCursors = nil
+		} else {
+			next := poll.MakeSliceCap[weak.Pointer[Cursor]](poller, n, max(minShrinkEntries, 2*n))
+			poll.Copy(poller, next, g.weakCursors)
+			g.weakCursors = next
+		}
+	}
+}
+
+func (g *generation) addWeakCursor(poller poll.Poller, c *Cursor) {
+	if len(g.weakCursors) == cap(g.weakCursors) && cap(g.weakCursors) > 0 {
+		g.sweepWeakCursors(poller)
+	}
+	if len(g.weakCursors) == cap(g.weakCursors) {
+		nextCap := max(4, cap(g.weakCursors)*2)
+		next := poll.MakeSliceCap[weak.Pointer[Cursor]](poller, len(g.weakCursors), nextCap)
+		poll.Copy(poller, next, g.weakCursors)
+		g.weakCursors = next
+	}
+	g.weakCursors = append(g.weakCursors, weak.Make(c))
 }
 
 // Cursor is a position in a table that stays valid across insertions, deletions,
 // compactions and clearing, as the iteration over the list of entries in the specification does.
 type Cursor struct {
-	gen *generation
-	pos int
+	gen  *generation
+	pos  int
+	weak bool
 }
 
 // Release detaches c from its generation so compactions do not retain generation nodes for a
 // finished scan or iterator.
 func (c *Cursor) Release() {
 	if c.gen != nil {
-		c.gen.cursors--
+		if !c.weak {
+			c.gen.cursors--
+		}
 		c.gen = nil
 	}
 }
@@ -1698,6 +1754,12 @@ func (t *Table) clearEntries(poller poll.Poller, from, to int) {
 
 // compact removes the deleted entries.
 func (t *Table) compact(poller poll.Poller) {
+	if t.gen != nil && !t.gen.hasLiveCursors(poller) {
+		if prev := t.prevGen.Value(); prev == nil || prev.cleared {
+			t.prevGen = weak.Pointer[generation]{}
+			t.gen = nil
+		}
+	}
 	var removed []int32
 	if t.gen != nil && t.live > 0 {
 		removed = poll.MakeSliceCap[int32](poller, 0, t.n-t.live)
@@ -1744,7 +1806,7 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32) {
 		t.advanceGenerationCleared()
 		return
 	}
-	if t.gen.cursors == 0 {
+	if !t.gen.hasLiveCursors(poller) {
 		prev := t.prevGen.Value()
 		if prev == nil || prev.cleared {
 			t.prevGen = weak.Pointer[generation]{}
@@ -1800,7 +1862,7 @@ func (t *Table) advanceGenerationCleared() {
 	if t.gen == nil {
 		return
 	}
-	if t.gen.cursors == 0 {
+	if t.gen.cursors == 0 && len(t.gen.weakCursors) == 0 {
 		if prev := t.prevGen.Value(); prev != nil {
 			prev.cleared = true
 			prev.removed = nil
@@ -1813,6 +1875,7 @@ func (t *Table) advanceGenerationCleared() {
 	}
 	t.gen.cleared = true
 	t.gen.next = nil
+	t.gen.weakCursors = nil
 	t.prevGen = weak.Pointer[generation]{}
 	t.gen = nil
 }
@@ -1956,6 +2019,18 @@ func (t *Table) Start() Cursor {
 	return Cursor{gen: t.gen}
 }
 
+// StartWeak initializes c as a weakly tracked cursor at the first entry.
+func (t *Table) StartWeak(poller poll.Poller, c *Cursor) {
+	if t.gen == nil {
+		t.gen = &generation{}
+	}
+	*c = Cursor{
+		gen:  t.gen,
+		weak: true,
+	}
+	t.gen.addWeakCursor(poller, c)
+}
+
 // NextDirect returns the next entry at c in O(1) when c is at the current generation and the table
 // has no deleted entries. It reports fast=false when callers must fall back to [Table.Next].
 func (t *Table) NextDirect(c *Cursor) (key, value heap.Value, ok, fast bool) {
@@ -2010,9 +2085,14 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 		g = g.next
 	}
 	if g != c.gen {
-		c.gen.cursors--
-		g.cursors++
-		c.gen = g
+		if c.weak {
+			c.gen = g
+			g.addWeakCursor(poller, c)
+		} else {
+			c.gen.cursors--
+			g.cursors++
+			c.gen = g
+		}
 	}
 	// The entries before head are deleted.
 	c.pos = max(pos, t.head)
