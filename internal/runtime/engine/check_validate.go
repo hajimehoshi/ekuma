@@ -574,7 +574,7 @@ func (cx *ExecutionContext) checkAppend(o *heap.Object) {
 
 // checkObjectAppend checks the property and storage conditions for a dense append.
 func (cx *ExecutionContext) checkObjectAppend(o *heap.Object) {
-	if !heap.ObjectIsExtensible(o) || heap.ObjectSharesElements(o) || !heap.ObjectIndicesInElements(o) || !heap.ObjectInheritsNoIndex(o) {
+	if !heap.ObjectIsExtensible(o) || heap.ObjectSharesElements(o) || !heap.ObjectIndicesInElements(o) || !heap.ObjectCheckInheritsNoIndex(o) {
 		panic("engine: the interpreter loop appends to an object that is not plain")
 	}
 }

@@ -57,13 +57,24 @@ func CheckValue(v Value) {
 	}
 }
 
+// ObjectCheckInheritsNoIndex reports whether no prototype of o blocks array-index inheritance,
+// without polling.
+func ObjectCheckInheritsNoIndex(o *Object) bool {
+	for h := o.shape.proto; h != nil; h = h.shape.proto {
+		if objectPrototypeBlocksIndex(h) {
+			return false
+		}
+	}
+	return true
+}
+
 // checkArrayProtoPlain checks that the prototypes of plain arrays have no index property and run no
 // code.
 func (r *RealmPart) checkArrayProtoPlain() {
 	a := RealmIntrinsic(r, IntrinsicArrayPrototype)
 	o := RealmIntrinsic(r, IntrinsicObjectPrototype)
 	if a.kind != KindArray || (a.flags&objExotic != 0 && !ObjectIsLazyPrototype(a)) || a.flags&objSparse != 0 || ObjectElemCount(a) != 0 ||
-		a.shape.proto != o || o.shape.proto != nil || !ObjectInheritsNoIndex(a) {
+		a.shape.proto != o || o.shape.proto != nil || !ObjectCheckInheritsNoIndex(a) {
 		panic("storage: the prototypes of plain arrays are not plain")
 	}
 }

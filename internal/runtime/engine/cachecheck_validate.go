@@ -369,8 +369,8 @@ func (cx *ExecutionContext) checkSimpleCtorInstance(fp *heap.FuncProto, pc int, 
 		if p.Kind() != peekMiss && !inherited {
 			panic(cx.cacheFailure(fp, pc, "the SimpleCtor prototype check", k, "writable or absent on prototype", p.String()))
 		}
-		next := s.With(k, heap.FlagsData)
-		if next.Private() || !s.IsAddedDataShape(k, next) {
+		next := s.LookupTransition(k, heap.FlagsData)
+		if next == nil || next.Private() || !s.IsAddedDataShape(k, next) {
 			panic(cx.cacheFailure(fp, pc, "the SimpleCtor shape chain", k, "added data shape", "mismatch"))
 		}
 		s = next

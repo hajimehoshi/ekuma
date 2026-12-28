@@ -36,19 +36,6 @@ var shortKernelGuardedEdges = map[string]string{
 	storagePath + ".ObjectRemoveLastElementInPlace -> (*" + storagePath + ".Object).removeLastElement":   "passes resize=false so reallocElems is unreachable",
 }
 
-// validateKnownPolledEdges lists pre-existing transitive polling edges from *_validate.go files
-// into shared heap helpers. Keep this map minimal and shrink it as those helpers gain unpolled
-// modes; entries are verified non-stale.
-var validateKnownPolledEdges = map[string]string{
-	"(*" + enginePath + ".ExecutionContext).checkObjectAppend -> " + storagePath + ".ObjectInheritsNoIndex": "pre-existing: ObjectInheritsNoIndex polls via PollerPollAtIndex",
-	"(*" + enginePath + ".ExecutionContext).checkSimpleCtorInstance -> (*" + storagePath + ".Shape).With":   "pre-existing: Shape.With uses &s.space.Poller",
-	"(*" + storagePath + ".RealmPart).CheckGlobalCache -> (*" + storagePath + ".RealmPart).canCacheShape":   "pre-existing: canCacheShape paces with &r.Poller",
-	"(*" + storagePath + ".RealmPart).canCacheObject -> (*" + storagePath + ".RealmPart).canCacheShape":     "pre-existing: canCacheShape paces with &r.Poller",
-	"(*" + storagePath + ".RealmPart).checkArrayProtoPlain -> " + storagePath + ".ObjectInheritsNoIndex":    "pre-existing: ObjectInheritsNoIndex polls via PollerPollAtIndex",
-	"(*" + storagePath + ".RealmPart).checkCacheEntry -> (*" + storagePath + ".RealmPart).canCacheShape":    "pre-existing: canCacheShape paces with &r.Poller",
-	storagePath + ".RealmCheckPlainArrayIteration -> " + storagePath + ".SpaceArrayIterationUnmodified":     "pre-existing: SpaceNoArrayIteratorReturn polls via PollerPollAtIndex",
-}
-
 type noPollViolation struct {
 	root      string
 	forbidden string
@@ -1217,7 +1204,6 @@ func TestValidateNoPoll(t *testing.T) {
 	}
 	cfg := noPollConfig{
 		forbidDebtAccounting: true,
-		guardedEdges:         validateKnownPolledEdges,
 	}
 	for _, v := range analyzeNoPollRoots(t, prog, roots, cfg) {
 		t.Errorf("validate function %s reaches forbidden %s: %s", v.root, v.forbidden, strings.Join(v.chain, " > "))

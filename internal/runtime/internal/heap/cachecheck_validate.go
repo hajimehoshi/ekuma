@@ -70,6 +70,15 @@ func (s *Shape) Unpacked() *Shape {
 	return s.unpacked
 }
 
+// LookupTransition returns the existing shared transition from s (or its boxed sibling when
+// s is a packedNum shape) for key and flags without allocating, polling, or mutating caches.
+func (s *Shape) LookupTransition(key *Object, flags uint8) *Shape {
+	if s.unpacked != nil {
+		s = s.unpacked
+	}
+	return s.transitions.get(key, flags)
+}
+
 // IsAddedDataShape reports whether next is the shared shape that adds the data property key to s.
 func (s *Shape) IsAddedDataShape(key *Object, next *Shape) bool {
 	if s.unpacked != nil {
@@ -266,9 +275,10 @@ func RealmCheckNoIteratorReturn(r *RealmPart) {
 
 // RealmCheckPlainArrayIteration checks the array iteration cache for o.
 func RealmCheckPlainArrayIteration(r *RealmPart, o *Object) {
-	if o.shape != r.shapes.array || !SpaceArrayIterationUnmodified(r.Space, r) {
-		return
+	if o.shape != r.shapes.array || !r.arrayIter.checked || r.arrayIter.epoch != r.Space.protoEpoch || !r.arrayIter.hasOriginalMethods(r) {
+		panic("storage: plain array iteration check called without current unmodified array iteration cache")
 	}
+	r.checkArrayIteration()
 	if ObjectIsLazyPrototype(r.intrinsics[IntrinsicArrayPrototype]) {
 		return
 	}
@@ -490,13 +500,13 @@ func (r *RealmPart) checkCacheEntry(e CacheEntry) {
 	if e == (CacheEntry{}) {
 		return
 	}
-	if !r.canCacheShape(e.shape) {
+	if !r.canCacheShape(poll.Bounded, e.shape) {
 		panic("storage: inline cache entry retains foreign-realm shape")
 	}
-	if !r.canCacheShape(e.next) {
+	if !r.canCacheShape(poll.Bounded, e.next) {
 		panic("storage: inline cache entry retains foreign-realm next shape")
 	}
-	if !r.canCacheObject(e.holder) {
+	if !r.canCacheObject(poll.Bounded, e.holder) {
 		panic("storage: inline cache entry retains foreign-realm holder")
 	}
 }
@@ -506,10 +516,10 @@ func (r *RealmPart) CheckGlobalCache(c *GlobalCache) {
 	if c == nil {
 		return
 	}
-	if !r.canCacheShape(c.shape) {
+	if !r.canCacheShape(poll.Bounded, c.shape) {
 		panic("storage: global cache retains foreign-realm shape")
 	}
-	if !r.canCacheObject(c.holder) {
+	if !r.canCacheObject(poll.Bounded, c.holder) {
 		panic("storage: global cache retains foreign-realm holder")
 	}
 }

@@ -176,47 +176,47 @@ func ownCacheEntry(s *Shape, slot int32, epoch uint64) CacheEntry {
 
 // canCacheShape reports whether s may be stored in an inline cache belonging to r without
 // retaining a foreign realm.
-func (r *RealmPart) canCacheShape(s *Shape) bool {
+func (r *RealmPart) canCacheShape(p poll.Poller, s *Shape) bool {
 	if s == nil {
 		return true
 	}
 	var pacer poll.Pacer
 	for cur := s; cur != nil; {
 		if cur.realm != nil && cur.realm != r {
-			pacer.Flush(&r.Poller)
+			pacer.Flush(p)
 			return false
 		}
-		p := cur.proto
-		if p == nil {
+		proto := cur.proto
+		if proto == nil {
 			break
 		}
-		pacer.Step(&r.Poller)
-		cur = p.shape
+		pacer.Step(p)
+		cur = proto.shape
 	}
-	pacer.Flush(&r.Poller)
+	pacer.Flush(p)
 	return true
 }
 
 // canCacheObject reports whether o may be referenced from an inline cache belonging to r without
 // retaining a foreign realm.
-func (r *RealmPart) canCacheObject(o *Object) bool {
-	return o == nil || r.canCacheShape(o.shape)
+func (r *RealmPart) canCacheObject(p poll.Poller, o *Object) bool {
+	return o == nil || r.canCacheShape(p, o.shape)
 }
 
 // canCacheEntry reports whether e may be stored in an inline cache belonging to r without
 // retaining a foreign realm.
 func (r *RealmPart) canCacheEntry(e CacheEntry) bool {
-	return r.canCacheShape(e.shape) && r.canCacheShape(e.next) && r.canCacheObject(e.holder)
+	return r.canCacheShape(&r.Poller, e.shape) && r.canCacheShape(&r.Poller, e.next) && r.canCacheObject(&r.Poller, e.holder)
 }
 
 // canCacheReadSlot reports whether caching a read of p on start/holder in an inline cache
 // belonging to r will not retain a foreign realm.
 func (r *RealmPart) canCacheReadSlot(start, holder *Object, p Prop) bool {
-	if !r.canCacheShape(start.shape) || !r.canCacheObject(holder) {
+	if !r.canCacheShape(&r.Poller, start.shape) || !r.canCacheObject(&r.Poller, holder) {
 		return false
 	}
 	if p.flags&FlagAccessor != 0 && holder != start {
-		if g := ObjectAccessorAt(holder, p.slot).getter; g != nil && !r.canCacheObject(g) {
+		if g := ObjectAccessorAt(holder, p.slot).getter; g != nil && !r.canCacheObject(&r.Poller, g) {
 			return false
 		}
 	}
@@ -251,7 +251,7 @@ func (r *RealmPart) validatedCacheEntry(e CacheEntry, epoch uint64) (CacheEntry,
 			ref:    e.ref,
 		}, true
 	}
-	if e.holder != nil && !r.canCacheObject(e.holder) {
+	if e.holder != nil && !r.canCacheObject(&r.Poller, e.holder) {
 		return CacheEntry{}, false
 	}
 	return e, true
@@ -491,8 +491,8 @@ func (r *RealmPart) writeGlobal(g *GlobalCache, global *Object, s *Shape, ref *V
 	if g == nil {
 		return
 	}
-	if !r.canCacheObject(global) || !r.canCacheShape(s) {
-		if g.shape != nil && (!r.canCacheShape(g.shape) || !r.canCacheObject(g.holder)) {
+	if !r.canCacheObject(&r.Poller, global) || !r.canCacheShape(&r.Poller, s) {
+		if g.shape != nil && (!r.canCacheShape(&r.Poller, g.shape) || !r.canCacheObject(&r.Poller, g.holder)) {
 			*g = GlobalCache{}
 		}
 		return
@@ -521,7 +521,7 @@ func (r *RealmPart) cacheOwnGetter(c *PropCache, s *Shape, slot int32, mode cach
 }
 
 func (r *RealmPart) cacheGetter(c *PropCache, s *Shape, holder, getter *Object, mode cacheWriteMode) bool {
-	if !r.canCacheObject(holder) {
+	if !r.canCacheObject(&r.Poller, holder) {
 		r.prunePropCache(c)
 		if ValidateExec {
 			r.CheckPropCache(c)
@@ -537,7 +537,7 @@ func (r *RealmPart) cacheGetter(c *PropCache, s *Shape, holder, getter *Object, 
 }
 
 func (r *RealmPart) cacheProto(c *PropCache, s *Shape, holder *Object, ref *Value, mode cacheWriteMode) bool {
-	if !r.canCacheObject(holder) {
+	if !r.canCacheObject(&r.Poller, holder) {
 		r.prunePropCache(c)
 		if ValidateExec {
 			r.CheckPropCache(c)
@@ -553,7 +553,7 @@ func (r *RealmPart) cacheProto(c *PropCache, s *Shape, holder *Object, ref *Valu
 }
 
 func (r *RealmPart) cacheInstanceof(c *PropCache, s *Shape, slot int32, ctor, proto *Object) {
-	if !r.canCacheObject(proto) {
+	if !r.canCacheObject(&r.Poller, proto) {
 		r.clearPropCache(c)
 		return
 	}
@@ -576,7 +576,7 @@ func RealmCacheSetter(r *RealmPart, c *PropCache, start, holder, setter *Object)
 	if c == nil {
 		return
 	}
-	if setter == nil || holder == start || start.shape.private || !r.canCacheObject(holder) {
+	if setter == nil || holder == start || start.shape.private || !r.canCacheObject(&r.Poller, holder) {
 		r.prunePropCache(c)
 		if ValidateExec {
 			r.CheckPropCache(c)
@@ -639,7 +639,7 @@ func RealmCacheNewPrototype(r *RealmPart, c *PropCache, ctor *Object) {
 	}
 	if ctor != nil && ctor.flags&objExotic == 0 && ctor.shape.unpacked == nil {
 		if p, ok := ctor.shape.Lookup(r.Key(KeyPrototype)); ok && p.flags&FlagAccessor == 0 {
-			if !ValueIsPendingGlobal(ctor.readSlot(int(p.slot))) && r.canCacheShape(ctor.shape) {
+			if !ValueIsPendingGlobal(ctor.readSlot(int(p.slot))) && r.canCacheShape(&r.Poller, ctor.shape) {
 				r.writeFirst(c, ownCacheEntry(ctor.shape, p.slot, r.protoEpoch), cacheWriteNew)
 				return
 			}
@@ -727,7 +727,7 @@ func RealmCacheGlobalSlot(r *RealmPart, c *GlobalCache, global, holder *Object, 
 	if c == nil {
 		return
 	}
-	if !r.canCacheObject(holder) {
+	if !r.canCacheObject(&r.Poller, holder) {
 		r.clearGlobalCache(c)
 		return
 	}
@@ -989,7 +989,7 @@ func (c *GlobalCache) Holder() *Object { return c.holder }
 
 // rememberRead records the location of p for subsequent reads from start's shape.
 func (r *RealmPart) rememberRead(c *PropCache, start, holder *Object, p Prop) {
-	if c == nil || !r.canCacheShape(start.shape) || !r.canCacheObject(holder) {
+	if c == nil || !r.canCacheShape(&r.Poller, start.shape) || !r.canCacheObject(&r.Poller, holder) {
 		return
 	}
 	sp := r.Space

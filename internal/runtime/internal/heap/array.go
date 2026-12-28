@@ -201,14 +201,18 @@ func ObjectFreezeLength(o *Object) {
 	o.flags |= objFrozenLength
 }
 
+func objectPrototypeBlocksIndex(h *Object) bool {
+	return ObjectElemCount(h) != 0 || h.flags&objSparse != 0 || (h.flags&objExotic != 0 && !ObjectIsLazyPrototype(h)) ||
+		h.class != ClassObject && h.class != ClassArray && h.class != ClassFunction
+}
+
 // ObjectInheritsNoIndex reports whether no prototype of o has a property with an array index, and
 // looking for one runs no JavaScript. It says nothing about o itself.
 func ObjectInheritsNoIndex(o *Object) bool {
 	var i int64
 	for h := o.shape.proto; h != nil; i, h = i+1, h.shape.proto {
 		PollerPollAtIndex(&o.shape.space.Poller, i)
-		if ObjectElemCount(h) != 0 || h.flags&objSparse != 0 || (h.flags&objExotic != 0 && !ObjectIsLazyPrototype(h)) ||
-			h.class != ClassObject && h.class != ClassArray && h.class != ClassFunction {
+		if objectPrototypeBlocksIndex(h) {
 			if i >= fastProtoWalkLimit {
 				PollerFinishPollAt(&o.shape.space.Poller, i+1)
 			}
@@ -552,7 +556,7 @@ func RealmArrayCtorPlain(r *RealmPart, o *Object) bool {
 	if !found || p.flags&FlagAccessor == 0 || ValueAccessor(*ctor.slotAt(int(p.slot))).getter != RealmIntrinsic(r, IntrinsicArraySpeciesGetter) {
 		return false
 	}
-	if c.holder == proto && r.canCacheShape(proto.shape) && r.canCacheShape(ctor.shape) {
+	if c.holder == proto && r.canCacheShape(&r.Poller, proto.shape) && r.canCacheShape(&r.Poller, ctor.shape) {
 		r.arrayCtor = arrayCtorCache{
 			protoShape:  proto.shape,
 			ctorShape:   ctor.shape,

@@ -1444,7 +1444,7 @@ func (sc *simpleCtor) clearCache() {
 }
 
 func (sc *simpleCtor) cache(r *RealmPart, root, out *Shape, proto *Object, epoch uint64) {
-	if !r.canCacheShape(root) || !r.canCacheObject(proto) || !r.canCacheShape(out) {
+	if !r.canCacheShape(&r.Poller, root) || !r.canCacheObject(&r.Poller, proto) || !r.canCacheShape(&r.Poller, out) {
 		sc.clearCache()
 		return
 	}
@@ -1539,7 +1539,7 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 }
 
 func (fc *forwardCtor) cache(r *RealmPart, slot int, root, finalShape *Shape, proto, m, applyFn *Object, methodRef, applyRef *Value, epoch uint64) {
-	if m.shape != r.shapes.function || !r.canCacheObject(m) || !r.canCacheShape(root) || !r.canCacheObject(proto) || !r.canCacheObject(applyFn) || !r.canCacheShape(finalShape) {
+	if m.shape != r.shapes.function || !r.canCacheObject(&r.Poller, m) || !r.canCacheShape(&r.Poller, root) || !r.canCacheObject(&r.Poller, proto) || !r.canCacheObject(&r.Poller, applyFn) || !r.canCacheShape(&r.Poller, finalShape) {
 		if slot >= 0 {
 			fc.removeSlot(slot)
 		}

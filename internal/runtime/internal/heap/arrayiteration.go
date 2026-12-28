@@ -95,10 +95,11 @@ func SpaceArrayForInPlain(sp *Space, r *RealmPart) bool {
 // RealmArrayIterationPlain reports whether o uses the original array values and next methods.
 // Reading an element can still invoke a getter.
 func RealmArrayIterationPlain(r *RealmPart, o *Object) bool {
-	if ValidateExec {
+	plain := o.shape == r.shapes.array && SpaceArrayIterationUnmodified(r.Space, r)
+	if ValidateExec && plain {
 		RealmCheckPlainArrayIteration(r, o)
 	}
-	return o.shape == r.shapes.array && SpaceArrayIterationUnmodified(r.Space, r)
+	return plain
 }
 
 // uninitializedArrayIterNext is the zero Value pointed to by arrayIterCache.nextRef while
@@ -118,7 +119,7 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 		if ObjectIsLazyPrototype(arrayProto) {
 			sp.markPrototype(arrayProto)
 			c.iterRef = &uninitializedArrayIterNext
-		} else if iter := RealmLookupDataSlot(r, arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.holder != nil && r.intrinsics[IntrinsicArrayPrototypeValues] != nil && r.canCacheObject(iter.holder) {
+		} else if iter := RealmLookupDataSlot(r, arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.holder != nil && r.intrinsics[IntrinsicArrayPrototypeValues] != nil && r.canCacheObject(&sp.Poller, iter.holder) {
 			c.iterRef = iter.holder.slotAt(int(iter.slot))
 		}
 		if arrayIterProto == nil {
@@ -127,7 +128,7 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 			}
 			c.noReturn = SpaceNoArrayIteratorReturn(sp, r.intrinsics[IntrinsicObjectPrototype])
 		} else {
-			if next := RealmLookupDataSlot(r, arrayIterProto, sp.Key(KeyNext)); next.holder != nil && c.iterRef != nil && r.canCacheObject(next.holder) {
+			if next := RealmLookupDataSlot(r, arrayIterProto, sp.Key(KeyNext)); next.holder != nil && c.iterRef != nil && r.canCacheObject(&sp.Poller, next.holder) {
 				c.nextRef = next.holder.slotAt(int(next.slot))
 			} else {
 				c.iterRef = nil
