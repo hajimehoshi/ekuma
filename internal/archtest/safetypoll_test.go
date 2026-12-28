@@ -7128,7 +7128,7 @@ func TestManualModuloPollAccounting(t *testing.T) {
 func checkManualModuloPollAccounting(t *testing.T, prog *program) []manualModuloPollViolation {
 	t.Helper()
 
-	const minManualPollPeriod = 1 << 10
+	const minManualPollPeriod = 1 << 6
 
 	isLargeConstModulus := func(p *checkedPackage, expr ast.Expr) bool {
 		v := p.info.Types[expr].Value
@@ -7215,18 +7215,38 @@ func checkManualModuloPollAccounting(t *testing.T, prog *program) []manualModulo
 		return modPos, modExpr
 	}
 
+	isNilCheck := func(cond ast.Expr) bool {
+		bin, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+		if !ok || bin.Op != token.NEQ {
+			return false
+		}
+		if id, ok := ast.Unparen(bin.Y).(*ast.Ident); ok && id.Name == "nil" {
+			return true
+		}
+		if id, ok := ast.Unparen(bin.X).(*ast.Ident); ok && id.Name == "nil" {
+			return true
+		}
+		return false
+	}
+
 	hasDirectPollCall := func(body *ast.BlockStmt) bool {
 		found := false
 		ast.Inspect(body, func(n ast.Node) bool {
 			if found {
 				return false
 			}
-			if _, ok := n.(*ast.FuncLit); ok {
+			switch x := n.(type) {
+			case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
 				return false
-			}
-			if call, ok := n.(*ast.CallExpr); ok && isPollCall(call) {
-				found = true
-				return false
+			case *ast.IfStmt:
+				if !isNilCheck(x.Cond) {
+					return false
+				}
+			case *ast.CallExpr:
+				if isPollCall(x) {
+					found = true
+					return false
+				}
 			}
 			return true
 		})
@@ -7318,6 +7338,7 @@ import "github.com/hajimehoshi/ekuma/internal/poll"
 
 const pollRunes = 1 << 14
 const smallCadence = 1 << 10
+const pollBlocks = 256
 
 func BadModulo(p poll.Poller, s string) {
 	var k int
@@ -7375,6 +7396,14 @@ func BadWithOtherPacerFlush(p poll.Poller, n int) {
 	defer other.Flush(p)
 	for i := range n {
 		if i%pollRunes == 0 && i > 0 {
+			p.Poll()
+		}
+	}
+}
+
+func BadSmallBlocks(p poll.Poller, n int) {
+	for i := range n {
+		if i%pollBlocks == 0 {
 			p.Poll()
 		}
 	}
@@ -7438,6 +7467,7 @@ func GoodWithWork(p poll.Poller, s string) {
 		"ekuma.BadLiteralShift",
 		"ekuma.BadWithMakeSlice",
 		"ekuma.BadWithOtherPacerFlush",
+		"ekuma.BadSmallBlocks",
 	} {
 		if !got[name] {
 			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
@@ -7445,6 +7475,609 @@ func GoodWithWork(p poll.Poller, s string) {
 	}
 	if got["ekuma.GoodWithWork"] {
 		t.Errorf("unexpected violation for ekuma.GoodWithWork (violations: %+v)", violations)
+	}
+}
+
+// manualSubtractionPollAllowlist lists non-test functions that pace a loop with a local
+// subtraction counter (idx - lastPoll >= threshold) without referencing lastPoll in a
+// residual accounting call, because their total work is pre-charged before the loop.
+var manualSubtractionPollAllowlist = map[string]string{
+	"runtime/internal/heap.RealmJoinStrings": "total output bytes and element count pre-charged via b.Grow and ChargeWork before the loop",
+}
+
+type manualSubtractionPollViolation struct {
+	owner string
+	expr  string
+	pos   token.Position
+}
+
+// TestManualSubtractionPollAccounting rejects un-flushed subtraction-based poll counters
+// (such as pos - lastPoll >= pollBytes) guarding a poll call when lastPoll is a local variable
+// without residual work accounting (or a struct field whose owning struct has no residual flush
+// in its package), unless audited in manualSubtractionPollAllowlist.
+func TestManualSubtractionPollAccounting(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		violations := checkManualSubtractionPollAccounting(t, prog)
+		usedAllow := map[string]bool{}
+		for _, v := range violations {
+			if manualSubtractionPollAllowlist[v.owner] != "" {
+				usedAllow[v.owner] = true
+				continue
+			}
+			t.Errorf("%v: %s uses manual subtraction poll %q without residual work accounting; charge residual work on exit or use poll.Pacer with Flush", v.pos, v.owner, v.expr)
+		}
+		for _, name := range slices.Sorted(maps.Keys(manualSubtractionPollAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no manualSubtractionPollAllowlist entry", name)
+			}
+		}
+	})
+}
+
+func checkManualSubtractionPollAccounting(t *testing.T, prog *program) []manualSubtractionPollViolation {
+	t.Helper()
+
+	isResidualCall := func(call *ast.CallExpr) bool {
+		var name string
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			name = fun.Name
+		case *ast.SelectorExpr:
+			name = fun.Sel.Name
+		case *ast.IndexExpr:
+			if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+				name = sel.Sel.Name
+			} else if id, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+				name = id.Name
+			}
+		case *ast.IndexListExpr:
+			if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+				name = sel.Sel.Name
+			} else if id, ok := ast.Unparen(fun.X).(*ast.Ident); ok {
+				name = id.Name
+			}
+		}
+		switch name {
+		case "Work", "ChargeWork", "PollerChargeAlloc", "FinishPollAt", "PollerFinishPollAt", "Steps", "Flush":
+			return true
+		}
+		return false
+	}
+
+	isPollCall := func(call *ast.CallExpr) bool {
+		switch fun := ast.Unparen(call.Fun).(type) {
+		case *ast.Ident:
+			return fun.Name == "callPoll"
+		case *ast.SelectorExpr:
+			return fun.Sel.Name == "Poll" || fun.Sel.Name == "poll" || fun.Sel.Name == "callPoll"
+		}
+		return false
+	}
+
+	isNilCheck := func(cond ast.Expr) bool {
+		bin, ok := ast.Unparen(cond).(*ast.BinaryExpr)
+		if !ok || bin.Op != token.NEQ {
+			return false
+		}
+		if id, ok := ast.Unparen(bin.Y).(*ast.Ident); ok && id.Name == "nil" {
+			return true
+		}
+		if id, ok := ast.Unparen(bin.X).(*ast.Ident); ok && id.Name == "nil" {
+			return true
+		}
+		return false
+	}
+
+	hasDirectPollCall := func(body *ast.BlockStmt) bool {
+		found := false
+		ast.Inspect(body, func(n ast.Node) bool {
+			if found {
+				return false
+			}
+			switch x := n.(type) {
+			case *ast.FuncLit, *ast.ForStmt, *ast.RangeStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt:
+				return false
+			case *ast.IfStmt:
+				if !isNilCheck(x.Cond) {
+					return false
+				}
+			case *ast.CallExpr:
+				if isPollCall(x) {
+					found = true
+					return false
+				}
+			}
+			return true
+		})
+		return found
+	}
+
+	type subSite struct {
+		pos        token.Pos
+		expr       string
+		subtrahend ast.Expr
+		ifStmt     *ast.IfStmt
+	}
+
+	findSubtractionSites := func(ifStmt *ast.IfStmt) []subSite {
+		var sites []subSite
+		ast.Inspect(ifStmt.Cond, func(n ast.Node) bool {
+			if _, ok := n.(*ast.FuncLit); ok {
+				return false
+			}
+			bin, ok := n.(*ast.BinaryExpr)
+			if !ok {
+				return true
+			}
+			var sub *ast.BinaryExpr
+			switch bin.Op {
+			case token.GEQ, token.GTR:
+				if lhs, ok := ast.Unparen(bin.X).(*ast.BinaryExpr); ok && lhs.Op == token.SUB {
+					sub = lhs
+				}
+			case token.LEQ, token.LSS:
+				if rhs, ok := ast.Unparen(bin.Y).(*ast.BinaryExpr); ok && rhs.Op == token.SUB {
+					sub = rhs
+				}
+			}
+			if sub != nil {
+				sites = append(sites, subSite{
+					pos:        bin.Pos(),
+					expr:       types.ExprString(bin),
+					subtrahend: ast.Unparen(sub.Y),
+					ifStmt:     ifStmt,
+				})
+				return false
+			}
+			return true
+		})
+		return sites
+	}
+
+	namedStructType := func(t types.Type) *types.Named {
+		if ptr, ok := types.Unalias(t).(*types.Pointer); ok {
+			t = ptr.Elem()
+		}
+		if named, ok := types.Unalias(t).(*types.Named); ok {
+			if _, ok := named.Underlying().(*types.Struct); ok {
+				return named
+			}
+		}
+		return nil
+	}
+
+	var violations []manualSubtractionPollViolation
+
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isLoopPollingTargetPkg(p.path) {
+			continue
+		}
+		onceOnly := collectOnceOnlyFuncs(p)
+
+		// Collect struct types that have at least one function or method in this package
+		// referencing the struct type and calling a residual accounting helper.
+		flushedStructs := map[*types.Named]bool{}
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+					continue
+				}
+				hasResidual := false
+				var referenced []*types.Named
+				if fn.Recv != nil {
+					for _, field := range fn.Recv.List {
+						if named := namedStructType(p.info.TypeOf(field.Type)); named != nil {
+							referenced = append(referenced, named)
+						}
+					}
+				}
+				if fn.Type.Params != nil {
+					for _, field := range fn.Type.Params.List {
+						if named := namedStructType(p.info.TypeOf(field.Type)); named != nil {
+							referenced = append(referenced, named)
+						}
+					}
+				}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					switch x := n.(type) {
+					case *ast.CallExpr:
+						if isResidualCall(x) {
+							hasResidual = true
+						}
+					case *ast.Ident:
+						if obj := p.info.ObjectOf(x); obj != nil {
+							if v, ok := obj.(*types.Var); ok {
+								if named := namedStructType(v.Type()); named != nil {
+									referenced = append(referenced, named)
+								}
+							}
+						}
+					}
+					return true
+				})
+				if hasResidual {
+					for _, named := range referenced {
+						flushedStructs[named] = true
+					}
+				}
+			}
+		}
+
+		for _, file := range p.files {
+			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+				continue
+			}
+			for _, decl := range file.Decls {
+				fn, ok := decl.(*ast.FuncDecl)
+				if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+					continue
+				}
+				if fn.Name.Name == "init" {
+					continue
+				}
+				fobj, _ := p.info.Defs[fn.Name].(*types.Func)
+				if fobj != nil && onceOnly[fobj] {
+					continue
+				}
+
+				paramVars := map[*types.Var]bool{}
+				if fobj != nil {
+					if sig, ok := fobj.Type().(*types.Signature); ok {
+						for v := range sig.Params().Variables() {
+							paramVars[v] = true
+						}
+					}
+				}
+
+				var sites []subSite
+				pollIfs := map[*ast.IfStmt]bool{}
+				hasResidual := false
+				returnedVars := map[*types.Var]bool{}
+				ast.Inspect(fn.Body, func(n ast.Node) bool {
+					switch x := n.(type) {
+					case *ast.IfStmt:
+						if hasDirectPollCall(x.Body) {
+							if found := findSubtractionSites(x); len(found) > 0 {
+								pollIfs[x] = true
+								sites = append(sites, found...)
+							}
+						}
+					case *ast.CallExpr:
+						if isResidualCall(x) {
+							hasResidual = true
+						}
+					case *ast.ReturnStmt:
+						for _, res := range x.Results {
+							ast.Inspect(res, func(rn ast.Node) bool {
+								if id, ok := rn.(*ast.Ident); ok {
+									if v, ok := p.info.Uses[id].(*types.Var); ok {
+										returnedVars[v] = true
+									}
+								}
+								return true
+							})
+						}
+					}
+					return true
+				})
+				if len(sites) == 0 {
+					continue
+				}
+
+				// Track which local variables are read outside the poll-guarding if statements
+				// (for example, in a residual subtraction `rem := pos - lastPoll`).
+				usedOutsidePollIf := map[*types.Var]bool{}
+				var walkOutside func(ast.Node)
+				walkOutside = func(n ast.Node) {
+					if n == nil {
+						return
+					}
+					if ifStmt, ok := n.(*ast.IfStmt); ok && pollIfs[ifStmt] {
+						walkOutside(ifStmt.Init)
+						walkOutside(ifStmt.Else)
+						return
+					}
+					if assign, ok := n.(*ast.AssignStmt); ok {
+						for _, rhs := range assign.Rhs {
+							walkOutside(rhs)
+						}
+						return
+					}
+					if id, ok := n.(*ast.Ident); ok {
+						if v, ok := p.info.Uses[id].(*types.Var); ok {
+							usedOutsidePollIf[v] = true
+						}
+						return
+					}
+					ast.Inspect(n, func(child ast.Node) bool {
+						if child == n {
+							return true
+						}
+						walkOutside(child)
+						return false
+					})
+				}
+				walkOutside(fn.Body)
+
+				isAssignedIn := func(body *ast.BlockStmt, target *types.Var) bool {
+					assigned := false
+					ast.Inspect(body, func(n ast.Node) bool {
+						if assigned {
+							return false
+						}
+						switch stmt := n.(type) {
+						case *ast.AssignStmt:
+							for _, lhs := range stmt.Lhs {
+								if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+									if v, ok := p.info.Uses[id].(*types.Var); ok && v == target {
+										assigned = true
+										return false
+									}
+								}
+							}
+						case *ast.IncDecStmt:
+							if id, ok := ast.Unparen(stmt.X).(*ast.Ident); ok {
+								if v, ok := p.info.Uses[id].(*types.Var); ok && v == target {
+									assigned = true
+									return false
+								}
+							}
+						}
+						return true
+					})
+					return assigned
+				}
+
+				reported := map[types.Object]bool{}
+				for _, site := range sites {
+					switch sub := site.subtrahend.(type) {
+					case *ast.Ident:
+						v, ok := p.info.Uses[sub].(*types.Var)
+						if !ok || reported[v] {
+							continue
+						}
+						if !isAssignedIn(site.ifStmt.Body, v) {
+							// One-shot remaining-length or size check, not a loop-carried lastPoll counter.
+							continue
+						}
+						if paramVars[v] && returnedVars[v] {
+							// Threaded helper returning updated lastPoll to caller.
+							continue
+						}
+						if hasResidual && usedOutsidePollIf[v] {
+							continue
+						}
+						reported[v] = true
+						violations = append(violations, manualSubtractionPollViolation{
+							owner: shortOwner(p, fn),
+							expr:  site.expr,
+							pos:   p.fset.Position(site.pos),
+						})
+					case *ast.SelectorExpr:
+						sel := p.info.Selections[sub]
+						if sel == nil || sel.Kind() != types.FieldVal {
+							continue
+						}
+						named := namedStructType(sel.Recv())
+						if named == nil || flushedStructs[named] || reported[sel.Obj()] {
+							continue
+						}
+						reported[sel.Obj()] = true
+						violations = append(violations, manualSubtractionPollViolation{
+							owner: shortOwner(p, fn),
+							expr:  site.expr,
+							pos:   p.fset.Position(site.pos),
+						})
+					}
+				}
+			}
+		}
+	}
+	return violations
+}
+
+// TestManualSubtractionPollAccountingUnit verifies checkManualSubtractionPollAccounting on
+// synthetic functions with subtraction-based poll counters.
+func TestManualSubtractionPollAccountingUnit(t *testing.T) {
+	t.Parallel()
+
+	fset := token.NewFileSet()
+	type srcPkg struct {
+		path string
+		src  string
+	}
+	sources := []srcPkg{
+		{
+			path: modulePath + "/internal/poll",
+			src: `package poll
+type Poller interface { Poll() }
+type Pacer struct{}
+func (*Pacer) Steps(Poller, int) {}
+func (*Pacer) Flush(Poller) {}
+const Interval = 1 << 16
+const WorkThreshold = 1 << 10
+func Work(Poller, int) {}
+`,
+		},
+		{
+			path: modulePath,
+			src: `package ekuma
+import "github.com/hajimehoshi/ekuma/internal/poll"
+
+const pollBytes = 1 << 16
+
+func BadLocalSubtraction(p poll.Poller, s string) {
+	var lastPoll int
+	for i := 0; i < len(s); i++ {
+		if i-lastPoll >= pollBytes {
+			p.Poll()
+			lastPoll = i
+		}
+	}
+}
+
+func BadSecondLoopUnflushed(p poll.Poller, s string) {
+	var pacer poll.Pacer
+	defer pacer.Flush(p)
+	var lastPoll int
+	pos := 0
+	for pos < len(s) && s[pos] == ' ' {
+		if pos-lastPoll >= pollBytes {
+			p.Poll()
+			lastPoll = pos
+		}
+		pos++
+	}
+	if rem := pos - lastPoll; rem >= poll.WorkThreshold {
+		pacer.Steps(p, rem)
+	}
+	idLastPoll := pos
+	for pos < len(s) {
+		if pos-idLastPoll >= pollBytes {
+			p.Poll()
+			idLastPoll = pos
+		}
+		pos++
+	}
+}
+
+type unflushedScanner struct {
+	lastPoll int
+}
+
+func (u *unflushedScanner) BadStructFieldNoFlush(p poll.Poller, s string) {
+	for i := 0; i < len(s); i++ {
+		if i-u.lastPoll >= pollBytes {
+			p.Poll()
+			u.lastPoll = i
+		}
+	}
+}
+
+func GoodLocalWithWork(p poll.Poller, s string) {
+	var lastPoll int
+	for i := 0; i < len(s); i++ {
+		if i-lastPoll >= pollBytes {
+			p.Poll()
+			lastPoll = i
+		}
+	}
+	if rem := len(s) - lastPoll; rem >= poll.WorkThreshold {
+		poll.Work(p, rem)
+	}
+}
+
+func GoodLocalWithPacerSteps(p poll.Poller, s string) {
+	var pacer poll.Pacer
+	defer pacer.Flush(p)
+	var lastPoll int
+	for i := 0; i < len(s); i++ {
+		if i-lastPoll >= pollBytes {
+			p.Poll()
+			lastPoll = i
+		}
+	}
+	if rem := len(s) - lastPoll; rem >= poll.WorkThreshold {
+		pacer.Steps(p, rem)
+	}
+}
+
+func GoodThreadedParam(p poll.Poller, s string, pos, lastPoll int) (int, int) {
+	for pos < len(s) {
+		if pos-lastPoll >= pollBytes {
+			p.Poll()
+			lastPoll = pos
+		}
+		pos++
+	}
+	return pos, lastPoll
+}
+
+type flushedScanner struct {
+	lastPoll int
+	pos      int
+}
+
+func (f *flushedScanner) GoodStructFieldWithFlush(p poll.Poller, s string) {
+	for f.pos < len(s) {
+		if f.pos-f.lastPoll >= pollBytes {
+			p.Poll()
+			f.lastPoll = f.pos
+		}
+		f.pos++
+	}
+}
+
+func flushScanner(p poll.Poller, f *flushedScanner) {
+	if rem := f.pos - f.lastPoll; rem >= poll.WorkThreshold {
+		poll.Work(p, rem)
+	}
+}
+`,
+		},
+	}
+
+	imported := mapImporter{}
+	var pkgs []checkedPackage
+	for _, sp := range sources {
+		f, err := parser.ParseFile(fset, sp.path+".go", sp.src, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", sp.path, err)
+		}
+		info := &types.Info{
+			Types:      map[ast.Expr]types.TypeAndValue{},
+			Defs:       map[*ast.Ident]types.Object{},
+			Uses:       map[*ast.Ident]types.Object{},
+			Selections: map[*ast.SelectorExpr]*types.Selection{},
+			Instances:  map[*ast.Ident]types.Instance{},
+		}
+		cfg := types.Config{
+			Importer: imported,
+		}
+		pkg, err := cfg.Check(sp.path, fset, []*ast.File{f}, info)
+		if err != nil {
+			t.Fatalf("typecheck %s: %v", sp.path, err)
+		}
+		imported[sp.path] = pkg
+		pkgs = append(pkgs, checkedPackage{
+			path:  sp.path,
+			fset:  fset,
+			files: []*ast.File{f},
+			pkg:   pkg,
+			info:  *info,
+		})
+	}
+
+	prog := &program{pkgs: pkgs}
+	violations := checkManualSubtractionPollAccounting(t, prog)
+	got := map[string]bool{}
+	for _, v := range violations {
+		got[v.owner] = true
+	}
+	for _, name := range []string{
+		"ekuma.BadLocalSubtraction",
+		"ekuma.BadSecondLoopUnflushed",
+		"ekuma.unflushedScanner.BadStructFieldNoFlush",
+	} {
+		if !got[name] {
+			t.Errorf("expected violation for %s, got none (violations: %+v)", name, violations)
+		}
+	}
+	for _, name := range []string{
+		"ekuma.GoodLocalWithWork",
+		"ekuma.GoodLocalWithPacerSteps",
+		"ekuma.GoodThreadedParam",
+		"ekuma.flushedScanner.GoodStructFieldWithFlush",
+	} {
+		if got[name] {
+			t.Errorf("unexpected violation for %s (violations: %+v)", name, violations)
+		}
 	}
 }
 
