@@ -5,10 +5,12 @@ package datetime_test
 
 import (
 	"math"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func BenchmarkDateConversion(b *testing.B) {
@@ -30,7 +32,7 @@ func BenchmarkDateConversion(b *testing.B) {
 					datetime.UTCString(v)
 				case "Local":
 					offset, name := zone.Offset(v)
-					datetime.String(v, offset, name)
+					datetime.String(nil, v, offset, name)
 				case "LocaleDate":
 					datetime.LocaleDateString(v, zone)
 				}
@@ -162,11 +164,121 @@ func TestFormatSubMinuteNegativeOffset(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := datetime.String(epoch, tc.offset, tc.zone); got != tc.wantStr {
+			if got := datetime.String(nil, epoch, tc.offset, tc.zone); got != tc.wantStr {
 				t.Errorf("String(0, %v, %q) = %q, want %q", tc.offset, tc.zone, got, tc.wantStr)
 			}
-			if got := datetime.TimeString(epoch, tc.offset, tc.zone); got != tc.wantTime {
+			if got := datetime.TimeString(nil, epoch, tc.offset, tc.zone); got != tc.wantTime {
 				t.Errorf("TimeString(0, %v, %q) = %q, want %q", tc.offset, tc.zone, got, tc.wantTime)
+			}
+		})
+	}
+}
+
+type formatAllocPoller struct {
+	debt    int
+	polls   int
+	charged int
+	onPoll  func()
+}
+
+func (p *formatAllocPoller) Poll() {
+	p.polls++
+	p.debt = 0
+	if p.onPoll != nil {
+		p.onPoll()
+	}
+}
+
+func (p *formatAllocPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	p.charged += bytes
+	if bytes >= poll.Interval-p.debt {
+		p.Poll()
+		return
+	}
+	p.debt += bytes
+}
+
+func TestFormatLongTimeZoneNamePoll(t *testing.T) {
+	t.Parallel()
+
+	longName := strings.Repeat("Z", poll.Interval+128)
+	mediumName := strings.Repeat("Z", 512)
+
+	cases := []struct {
+		name   string
+		format func(p poll.Poller, tz string) string
+		prefix string
+	}{
+		{
+			name: "String",
+			format: func(p poll.Poller, tz string) string {
+				return datetime.String(p, 0, 0, tz)
+			},
+			prefix: "Thu Jan 01 1970 00:00:00 GMT+0000",
+		},
+		{
+			name: "TimeString",
+			format: func(p poll.Poller, tz string) string {
+				return datetime.TimeString(p, 0, 0, tz)
+			},
+			prefix: "00:00:00 GMT+0000",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Large", func(t *testing.T) {
+			var p formatAllocPoller
+			got := tc.format(&p, longName)
+			want := tc.prefix + " (" + longName + ")"
+			if got != want {
+				t.Errorf("got len=%d, want len=%d", len(got), len(want))
+			}
+			if p.polls == 0 {
+				t.Errorf("polls = 0, want > 0 (charged=%d)", p.charged)
+			}
+		})
+
+		t.Run(tc.name+"/SubInterval", func(t *testing.T) {
+			var p formatAllocPoller
+			_ = tc.format(&p, mediumName)
+			if p.polls != 0 {
+				t.Errorf("single sub-interval call polled %d times, want 0", p.polls)
+			}
+			if p.charged == 0 {
+				t.Error("single sub-interval call charged 0 bytes")
+			}
+			for range poll.Interval/len(mediumName) + 2 {
+				_ = tc.format(&p, mediumName)
+				if p.polls > 0 {
+					break
+				}
+			}
+			if p.polls == 0 {
+				t.Error("repeated sub-interval calls did not accumulate to trigger Poll")
+			}
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			type stop struct{}
+			var stopped bool
+			func() {
+				defer func() {
+					if _, ok := recover().(stop); ok {
+						stopped = true
+					}
+				}()
+				p := formatAllocPoller{
+					onPoll: func() {
+						panic(stop{})
+					},
+				}
+				_ = tc.format(&p, longName)
+			}()
+			if !stopped {
+				t.Errorf("%s did not interrupt on long time zone name", tc.name)
 			}
 		})
 	}

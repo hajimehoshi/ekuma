@@ -526,7 +526,7 @@ func TestTZifOracleAdversarial(t *testing.T) {
 				if tzOff != locOff || tzName != locName {
 					t.Errorf("sec=%d: tzif Offset=(%v,%q) != loc Offset=(%v,%q)", sec, tzOff, tzName, locOff, locName)
 				}
-				if got, want := datetime.String(ms, tzOff, tzName), datetime.String(ms, locOff, locName); got != want {
+				if got, want := datetime.String(nil, ms, tzOff, tzName), datetime.String(nil, ms, locOff, locName); got != want {
 					t.Errorf("sec=%d: tzif String=%q != loc String=%q", sec, got, want)
 				}
 				for _, next := range []bool{true, false} {

@@ -81,6 +81,7 @@ var builderStringReturnAllow = map[string]string{
 	"builtin.repeatString":                   "grows builder to exact total length",
 	"builtin/intl.durationFormatData.format": "concatenates at most 10 bounded float64 duration units",
 	"datetime.LocaleDateString":              "formats bounded date string",
+	"datetime.formatWithTimeZone":            "pre-grows builder to exact total length",
 	"intl/date.Formatter.FormatLocaleText":   "formats bounded date/time string",
 	"intl/date.formatMessage":                "formats bounded CLDR date message pattern",
 	"intl/date.pattern.String":               "formats bounded CLDR date pattern",

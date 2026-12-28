@@ -191,7 +191,7 @@ func TestTZifEndToEndOracle(t *testing.T) {
 				vm.SetClock(func() time.Time { return time.Unix(sec, 0) })
 				ms := sec * 1000
 				off, abbr := oracle.Offset(float64(ms))
-				wantDateStr := datetime.String(float64(ms), off, abbr)
+				wantDateStr := datetime.String(nil, float64(ms), off, abbr)
 				wantLongOffset := formatLongOffset(oracle.OffsetSeconds(sec))
 
 				wantNext := "null"

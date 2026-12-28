@@ -27,7 +27,7 @@ func BenchmarkParse(b *testing.B) {
 		corpora["ISO"] = append(corpora["ISO"], datetime.ISOString(tv))
 		corpora["UTC"] = append(corpora["UTC"], datetime.UTCString(tv))
 		offset, name := zone.Offset(tv)
-		corpora["Local"] = append(corpora["Local"], datetime.String(tv, offset, name))
+		corpora["Local"] = append(corpora["Local"], datetime.String(nil, tv, offset, name))
 	}
 	for _, name := range []string{"ISO", "UTC", "Local", "Legacy", "Invalid"} {
 		b.Run(name, func(b *testing.B) {
@@ -47,7 +47,7 @@ func BenchmarkDateFormat(b *testing.B) {
 	for b.Loop() {
 		datetime.UTCString(1615705199000)
 		offset, name := zone.Offset(1615705199000)
-		datetime.String(1615705199000, offset, name)
+		datetime.String(nil, 1615705199000, offset, name)
 	}
 }
 

@@ -276,7 +276,7 @@ func TestAppendGMTMillisecondsOutOfRange(t *testing.T) {
 			want:   "GMT+0000",
 		},
 	} {
-		got := datetime.TimeString(0, tc.offset, "")
+		got := datetime.TimeString(nil, 0, tc.offset, "")
 		if tc.offset == -52000 || tc.offset == -86400000 || tc.offset == 86400000 {
 			if got != tc.want {
 				t.Errorf("TimeString(0, %v, \"\") = %q, want %q", tc.offset, got, tc.want)

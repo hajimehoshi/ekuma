@@ -80,11 +80,11 @@ func formatDateString(cx *engine.ExecutionContext, method string, tv float64) va
 		}
 		// Measure the fixed fields and parentheses before copying a long zone name.
 		if len(name) > limits.MaxStringLength-64 && name[0] != '+' && name[0] != '-' {
-			if len(name) > limits.MaxStringLength-len(format(tv, offset, ""))-len(" ()") {
+			if len(name) > limits.MaxStringLength-len(format(cx, tv, offset, ""))-len(" ()") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
-		s = format(tv, offset, name)
+		s = format(cx, tv, offset, name)
 	case "toDateString":
 		s = datetime.DateString(tv, tz)
 	case "toUTCString":

@@ -777,6 +777,46 @@ func TestIntlLargeInputPolling(t *testing.T) {
 	}
 }
 
+func TestDateLongTimeZoneNamePolling(t *testing.T) {
+	longZone := time.FixedZone(strings.Repeat("Z", 256<<10), 0)
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "Date.prototype.toString",
+			src:  `const d = new Date(0); cancelNow(); d.toString();`,
+		},
+		{
+			name: "Date.prototype.toTimeString",
+			src:  `const d = new Date(0); cancelNow(); d.toTimeString();`,
+		},
+		{
+			name: "Date()",
+			src:  `cancelNow(); Date();`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var vm ekuma.VM
+			vm.SetTimeZone(longZone)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			cancelFn := vm.FuncOf("cancelNow", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				cancel()
+				return nil, nil
+			})
+			if err := vm.Global().Set(t.Context(), "cancelNow", cancelFn); err != nil {
+				t.Fatal(err)
+			}
+			_, err := runScript(ctx, &vm, tc.name, tc.src)
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("%s: got err=%v, want %v", tc.name, err, context.Canceled)
+			}
+		})
+	}
+}
+
 func TestFinalizationRegistryDetachedRealmSuppressed(t *testing.T) {
 	var vm ekuma.VM
 	detached := vm.NewRealm()

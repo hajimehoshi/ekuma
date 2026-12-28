@@ -29,7 +29,7 @@ func TestParseFormattedRoundTrip(t *testing.T) {
 			strs := []string{datetime.UTCString(tv)}
 			// The string of a local time shows the offset in whole minutes.
 			if math.Mod(offset, 60000) == 0 {
-				strs = append(strs, datetime.String(tv, offset, name))
+				strs = append(strs, datetime.String(nil, tv, offset, name))
 			}
 			for _, s := range strs {
 				if got := datetime.Parse(nil, s, zone); got != tv {

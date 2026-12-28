@@ -6,6 +6,8 @@ package datetime
 import (
 	"strconv"
 	"strings"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 var weekdayNames = [7]string{"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"}
@@ -102,10 +104,36 @@ func appendTimeZone(b []byte, off float64, name string) []byte {
 	return append(b, ')')
 }
 
+func formatWithTimeZone(poller poll.Poller, prefix []byte, bufCap int, name string) string {
+	// Go reports a numeric offset such as "+0530" as the name of a zone without an abbreviation.
+	if name == "" || name[0] == '+' || name[0] == '-' {
+		return string(prefix)
+	}
+	total := len(prefix) + len(name) + len(" ()")
+	if total <= bufCap {
+		b := append(prefix, " ("...)
+		b = append(b, name...)
+		b = append(b, ')')
+		return string(b)
+	}
+	var sb poll.StringBuilder
+	sb.Grow(poller, total)
+	sb.Write(poller, prefix)
+	sb.WriteString(poller, " (")
+	sb.WriteString(poller, name)
+	sb.AppendByte(poller, ')')
+	return sb.String()
+}
+
 // String implements ToDateString for the finite time value tv and UTC offset in milliseconds.
-func String(tv, offset float64, name string) string {
-	var buf [64]byte
-	return string(AppendString(buf[:0], tv, offset, name))
+func String(poller poll.Poller, tv, offset float64, name string) string {
+	var buf [96]byte
+	t := tv + offset
+	b := appendDate(buf[:0], t)
+	b = append(b, ' ')
+	b = appendTime(b, t)
+	b = appendGMTMilliseconds(b, offset)
+	return formatWithTimeZone(poller, b, len(buf), name)
 }
 
 // AppendString appends the Date string for the finite time value tv and UTC offset.
@@ -124,10 +152,11 @@ func DateString(tv float64, tz TimeZone) string {
 }
 
 // TimeString formats the local time of the finite time value tv with the UTC offset in milliseconds.
-func TimeString(tv, offset float64, name string) string {
-	var buf [64]byte
+func TimeString(poller poll.Poller, tv, offset float64, name string) string {
+	var buf [96]byte
 	b := appendTime(buf[:0], tv+offset)
-	return string(appendTimeZone(b, offset, name))
+	b = appendGMTMilliseconds(b, offset)
+	return formatWithTimeZone(poller, b, len(buf), name)
 }
 
 // UTCString returns the result of Date.prototype.toUTCString for the time value tv, which must be finite.
