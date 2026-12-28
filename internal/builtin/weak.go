@@ -28,19 +28,19 @@ var (
 	nativeWeakMapConstructor = engine.RegisterNative(weakMapConstructor)
 	nativeWeakMapDelete      = engine.RegisterNativeWithKernels(weakMapDelete, engine.Kernels{
 		Method1:  quiet.WeakMapDeleteKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeWeakMapGet = engine.RegisterNativeWithKernels(weakMapGet, engine.Kernels{
 		Method1:  quiet.WeakMapGetKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeWeakMapHas = engine.RegisterNativeWithKernels(weakMapHas, engine.Kernels{
 		Method1:  quiet.WeakMapHasKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeWeakMapSet = engine.RegisterNativeWithKernels(weakMapSet, engine.Kernels{
 		Method2:  quiet.WeakMapSetKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeWeakMapGetOrInsert         = engine.RegisterNative(weakMapGetOrInsert)
 	nativeWeakMapGetOrInsertComputed = engine.RegisterNative(weakMapGetOrInsertComputed)
@@ -156,15 +156,15 @@ var (
 	nativeWeakSetConstructor = engine.RegisterNative(weakSetConstructor)
 	nativeWeakSetAdd         = engine.RegisterNativeWithKernels(weakSetAdd, engine.Kernels{
 		Method1:  quiet.WeakSetAddKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeWeakSetDelete = engine.RegisterNativeWithKernels(weakSetDelete, engine.Kernels{
 		Method1:  quiet.WeakSetDeleteKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 	nativeWeakSetHas = engine.RegisterNativeWithKernels(weakSetHas, engine.Kernels{
 		Method1:  quiet.WeakSetHasKernel,
-		Contract: shortContract,
+		Contract: polledContract,
 	})
 )
 

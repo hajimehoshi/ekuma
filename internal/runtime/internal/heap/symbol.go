@@ -63,10 +63,10 @@ func (r *symbolRegistry) lookup(p *Poller, key wtf8.String) (*Object, uint64) {
 	if len(key) <= largeInternedBytes {
 		return r.table.get(key), 0
 	}
-	h := hashLargeStringMode(p, key)
 	if r.large == nil {
-		return nil, h
+		return nil, 0
 	}
+	h := hashLargeStringMode(p, key)
 	return largeStringLookupHash(r.large, p, h, key), h
 }
 
@@ -94,6 +94,7 @@ func (sp *Space) RegisteredSymbol(key wtf8.String) *Object {
 	s = sp.NewSymbol(key, true)
 	if len(key) > largeInternedBytes {
 		if sp.symbolRegistry.large == nil {
+			h = hashLargeStringMode(&sp.Poller, key)
 			sp.symbolRegistry.large = new(largeStringTable)
 		}
 		largeStringAddHash(sp.symbolRegistry.large, &sp.Poller, h, s)

@@ -277,7 +277,7 @@ func operandLists(operands []string, argc int, usesThis bool) [][]string {
 func paceOperandLists(operands []string, argc int, usesThis bool) [][]string {
 	isHeavy := func(k string) bool {
 		switch k {
-		case "string", "string of other text", "array", "typed array", "bigint", "Map", "Set":
+		case "string", "string of other text", "array", "typed array", "bigint", "Map", "Set", "WeakMap", "WeakSet", "symbol":
 			return true
 		}
 		return false
@@ -324,6 +324,8 @@ func paceOperandLists(operands []string, argc int, usesThis bool) [][]string {
 		lists = append(lists, []string{"string of other text", "middle index"})
 		// Map.get/has and Set.has poll while hashing a large string key.
 		lists = append(lists, []string{"Map", "string"}, []string{"Set", "string"})
+		// WeakMap and WeakSet poll while checking whether a large symbol is registered.
+		lists = append(lists, []string{"WeakMap", "symbol"}, []string{"WeakSet", "symbol"})
 		for _, this := range shortLight {
 			for _, x := range heavy {
 				lists = append(lists, []string{this, x})
@@ -363,6 +365,8 @@ func paceOperandLists(operands []string, argc int, usesThis bool) [][]string {
 			}
 			lists = append(lists, []string{this, "zero", "1e9"})
 		}
+		// WeakMap.set polls while checking whether a large symbol is registered.
+		lists = append(lists, []string{"WeakMap", "symbol", "zero"})
 		lists = append(lists, []string{"string of other text", "zero", "middle index"})
 		for _, this := range shortLight {
 			for _, x := range heavy {

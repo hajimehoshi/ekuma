@@ -243,6 +243,12 @@ var largeOperands = {
     for (var i = 0; i < 1 << 17; i++) s.add(i);
     return s;
   },
+  "WeakMap": () => new WeakMap(),
+  "WeakSet": () => new WeakSet(),
+  "symbol": () => {
+    Symbol.for("b".repeat(1.2e6));
+    return Symbol("a".repeat(1.2e6));
+  },
   "absent long string": () => "a".repeat(40) + "b",
   "low surrogate": () => "\udf06",
   "1e9": () => 1e9,

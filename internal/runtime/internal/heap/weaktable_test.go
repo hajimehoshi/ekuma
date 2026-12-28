@@ -571,6 +571,24 @@ func TestLargeKeyLookupPolls(t *testing.T) {
 	}
 }
 
+func TestSymbolRegistryEmptyLargeSkipsHashing(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	heap.SpaceInitPrimitiveShapes(r.Space)
+	largeDesc := wtf8.String(strings.Repeat("x", poll.Chunk+1))
+	sym := r.NewSymbol(largeDesc, true)
+
+	heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+	if _, ok := r.KeyForSymbol(sym); ok {
+		t.Error("KeyForSymbol unexpectedly found unregistered symbol")
+	}
+	if !r.CanBeHeldWeakly(heap.ObjectValue(sym)) {
+		t.Error("CanBeHeldWeakly rejected unregistered symbol")
+	}
+	if n, _ := heap.PollerStopPollWatchdog(&r.Space.Poller); n != 0 {
+		t.Errorf("empty large symbol registry polled %d times, want 0", n)
+	}
+}
+
 func TestSymbolRegistryReclaimsUnreachableSymbols(t *testing.T) {
 	r := heap.NewTestArrayRealm()
 	heap.SpaceInitPrimitiveShapes(r.Space)
