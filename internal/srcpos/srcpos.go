@@ -385,7 +385,7 @@ func lineStarts(poller poll.Poller, src wtf8.String, ascii bool) []int32 {
 					break
 				}
 				i += j + 1
-				starts = append(starts, int32(base+i))
+				starts = poll.Append(poller, starts, int32(base+i))
 			}
 			base = end
 		}
@@ -400,15 +400,15 @@ func lineStarts(poller poll.Poller, src wtf8.String, ascii bool) []int32 {
 		}
 		switch c := src[i]; {
 		case c == '\n':
-			starts = append(starts, int32(i+1))
+			starts = poll.Append(poller, starts, int32(i+1))
 		case c == '\r':
 			if i+1 < len(src) && src[i+1] == '\n' {
 				i++
 			}
-			starts = append(starts, int32(i+1))
+			starts = poll.Append(poller, starts, int32(i+1))
 		case c == 0xe2 && len(src)-i > 2 && src[i+1] == 0x80 && (src[i+2] == 0xa8 || src[i+2] == 0xa9):
 			i += 2
-			starts = append(starts, int32(i+1))
+			starts = poll.Append(poller, starts, int32(i+1))
 		}
 	}
 	return starts

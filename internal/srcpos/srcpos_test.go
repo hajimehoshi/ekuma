@@ -466,3 +466,91 @@ func BenchmarkTableLocateASCII(b *testing.B) {
 		_, _ = t.Position(nil, mid)
 	}
 }
+
+type srcposAllocPoller struct {
+	debt    int
+	polls   int
+	charged int
+	onPoll  func()
+}
+
+func (p *srcposAllocPoller) Poll() {
+	p.polls++
+	p.debt = 0
+	if p.onPoll != nil {
+		p.onPoll()
+	}
+}
+
+func (p *srcposAllocPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	p.charged += bytes
+	if bytes >= poll.Interval-p.debt {
+		p.Poll()
+		return
+	}
+	p.debt += bytes
+}
+
+func TestLineStartsAllocPolling(t *testing.T) {
+	t.Parallel()
+
+	// Size from poll.AllocLimit[int32]() so starts growth crosses poll.Interval while
+	// total byte length remains below the 64 KiB byte-scan poll interval.
+	n := poll.AllocLimit[int32]() + 2
+
+	cases := []struct {
+		name string
+		src  wtf8.String
+	}{
+		{
+			name: "LFOnly",
+			src:  wtf8.String(strings.Repeat("\n", n)),
+		},
+		{
+			name: "General",
+			src:  wtf8.String("\r" + strings.Repeat("\n", n)),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name+"/Charged", func(t *testing.T) {
+			var p srcposAllocPoller
+			tbl := srcpos.NewTable(tc.src)
+			line, _ := tbl.Position(&p, int32(len(tc.src)))
+			if line < n+1 {
+				t.Errorf("line = %d, want >= %d", line, n+1)
+			}
+			if p.polls == 0 {
+				t.Errorf("polls = 0, want > 0 (charged=%d)", p.charged)
+			}
+			if p.charged == 0 {
+				t.Error("charged = 0, want > 0")
+			}
+		})
+
+		t.Run(tc.name+"/Interrupt", func(t *testing.T) {
+			type stop struct{}
+			var stopped bool
+			func() {
+				defer func() {
+					if _, ok := recover().(stop); ok {
+						stopped = true
+					}
+				}()
+				p := srcposAllocPoller{
+					onPoll: func() {
+						panic(stop{})
+					},
+				}
+				tbl := srcpos.NewTable(tc.src)
+				_, _ = tbl.Position(&p, int32(len(tc.src)))
+			}()
+			if !stopped {
+				t.Errorf("lineStarts(%s) did not interrupt under a 1-poll budget", tc.name)
+			}
+		})
+	}
+}

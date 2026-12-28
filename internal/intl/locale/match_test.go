@@ -228,3 +228,48 @@ func TestMatchResidualWorkPolls(t *testing.T) {
 		})
 	}
 }
+
+func TestSupportedLocalesAllocPolling(t *testing.T) {
+	t.Parallel()
+
+	n := poll.AllocLimit[string]() + 2
+	requested := make([]string, n)
+	for i := range requested {
+		requested[i] = "en"
+	}
+
+	t.Run("Charged", func(t *testing.T) {
+		var p canonicalAllocPoller
+		got := locale.SupportedLocales(&p, requested, false)
+		if len(got) != n {
+			t.Errorf("len(got) = %d, want %d", len(got), n)
+		}
+		if p.polls == 0 {
+			t.Errorf("polls = 0, want > 0 (charged=%d)", p.charged)
+		}
+		if p.charged == 0 {
+			t.Error("charged = 0, want > 0")
+		}
+	})
+
+	t.Run("Interrupt", func(t *testing.T) {
+		type stop struct{}
+		var stopped bool
+		func() {
+			defer func() {
+				if _, ok := recover().(stop); ok {
+					stopped = true
+				}
+			}()
+			p := canonicalAllocPoller{
+				onPoll: func() {
+					panic(stop{})
+				},
+			}
+			_ = locale.SupportedLocales(&p, requested, false)
+		}()
+		if !stopped {
+			t.Error("SupportedLocales did not interrupt under a 1-poll budget")
+		}
+	})
+}

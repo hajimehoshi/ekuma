@@ -449,7 +449,7 @@ func SupportedLocales(poller poll.Poller, requested []string, bestFit bool) []st
 			continue
 		}
 		if l, _ := allLocales.matchingLocale(poller, t, bestFit); l != "" {
-			out = append(out, r)
+			out = poll.Append(poller, out, r)
 		}
 	}
 	pacer.Flush(poller)
