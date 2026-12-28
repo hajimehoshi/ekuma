@@ -509,7 +509,7 @@ func (cx *ExecutionContext) errorValue(err error) heap.Value {
 		return e.Value
 	}
 	if e, ok := errors.AsType[*SyntaxError](err); ok {
-		return cx.NewError(ErrorKindSyntax, e.messageWithPosition())
+		return heap.RawObjectValue(cx.newErrorBacked(ErrorKindSyntax, e.messageWithPosition(cx)))
 	}
 	return cx.NewGoError(err, wtf8.OwnedBackedString(err.Error()))
 }

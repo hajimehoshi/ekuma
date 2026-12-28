@@ -8,7 +8,6 @@ import (
 	"errors"
 	"reflect"
 	"slices"
-	"strings"
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -261,6 +260,13 @@ func isNilError(err error) bool {
 // pendingErrors holds only the remaining siblings at each branch, even for wide joins.
 type pendingErrors [][]error
 
+func (p *pendingErrors) push(poller poll.Poller, children []error) {
+	if len(*p) == cap(*p) {
+		poll.BeforeAllocFor[[]error](poller, max(1, cap(*p)*2))
+	}
+	*p = append(*p, children)
+}
+
 func (p *pendingErrors) next() error {
 	i := len(*p) - 1
 	siblings := (*p)[i]
@@ -287,7 +293,7 @@ func clipUTF8(s string, limit int) string {
 	return s[:i]
 }
 
-func writeClippedErrorMessage(p poll.Poller, pacer *poll.Pacer, b *strings.Builder, s string, limit int) bool {
+func writeClippedErrorMessage(p poll.Poller, pacer *poll.Pacer, b *poll.StringBuilder, s string, limit int) bool {
 	room := limit - b.Len()
 	if room <= 0 {
 		return true
@@ -300,7 +306,7 @@ func writeClippedErrorMessage(p poll.Poller, pacer *poll.Pacer, b *strings.Build
 	for len(s) > 0 {
 		chunk := min(len(s), poll.Interval)
 		pacer.Steps(p, chunk)
-		b.WriteString(s[:chunk])
+		b.WriteString(p, s[:chunk])
 		s = s[chunk:]
 	}
 	return clipped || b.Len() >= limit
@@ -361,13 +367,13 @@ func (vm *VM) hostErrorMessage(p poll.Poller, err error) wtf8.BackedString {
 func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) wtf8.BackedString {
 	var pacer poll.Pacer
 	var pending pendingErrors
-	var b strings.Builder
+	var b poll.StringBuilder
 	for {
 		pacer.Step(p)
 		var message string
 		if !isNilError(err) && reflect.TypeOf(err) == joinedErrorType {
 			if children := vm.callHostError(err, hostErrorUnwrapMultiOp).children; len(children) > 0 {
-				pending = append(pending, children)
+				pending.push(p, children)
 				err = pending.next()
 				continue
 			}
@@ -383,16 +389,16 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) wtf
 		if len(pending) == 0 {
 			writeClippedErrorMessage(p, &pacer, &b, message, limit)
 			pacer.Flush(p)
-			return wtf8.FromBuilder(p, &b)
+			return wtf8.FromStringBuilder(p, &b)
 		}
 		if writeClippedErrorMessage(p, &pacer, &b, message, limit) {
 			pacer.Flush(p)
-			return wtf8.FromBuilder(p, &b)
+			return wtf8.FromStringBuilder(p, &b)
 		}
-		b.WriteByte('\n')
+		b.AppendByte(p, '\n')
 		if b.Len() >= limit {
 			pacer.Flush(p)
-			return wtf8.FromBuilder(p, &b)
+			return wtf8.FromStringBuilder(p, &b)
 		}
 		err = pending.next()
 	}
@@ -443,7 +449,7 @@ func (vm *VM) inspectHostError(p poll.Poller, err error, wantSyntax bool) (*Scri
 		case interface{ Unwrap() []error }:
 			children := vm.callHostError(cur, hostErrorUnwrapMultiOp).children
 			if len(children) > 0 {
-				pending = append(pending, children)
+				pending.push(p, children)
 			}
 			cur = nil
 		default:

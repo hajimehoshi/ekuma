@@ -369,12 +369,17 @@ func (ag *agent) prepareOutermostFailure(r any) func() error {
 	switch v := r.(type) {
 	case *heap.InterruptSignal:
 		if heap.PollerOwnsInterrupt(&ag.space.Poller, v) {
-			ag.setUnusable()
 			if ag.pollDepth <= 1 {
+				ag.setUnusable()
 				heap.PollerClearRaised(&ag.space.Poller)
+				return func() error {
+					ag.Discard()
+					return &InterruptedError{
+						Cause: v.Cause,
+					}
+				}
 			}
 			return func() error {
-				ag.Discard()
 				return &InterruptedError{
 					Cause: v.Cause,
 				}
@@ -382,14 +387,16 @@ func (ag *agent) prepareOutermostFailure(r any) func() error {
 		}
 	case *xerrors.InternalError:
 		if v.Claim(ag.id) {
-			ag.setUnusable()
 			if ag.pollDepth <= 1 {
+				ag.setUnusable()
 				ag.setFailure(nil)
-			} else {
-				ag.setFailure(v)
+				return func() error {
+					ag.Discard()
+					return v
+				}
 			}
+			ag.setFailure(v)
 			return func() error {
-				ag.Discard()
 				return v
 			}
 		}

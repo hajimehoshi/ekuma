@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -31,22 +32,42 @@ type SyntaxError struct {
 }
 
 func (e *SyntaxError) Error() string {
-	return "SyntaxError: " + e.messageWithPosition()
+	suffix := e.positionSuffix()
+	msg := e.Message
+	if maxMsg := limits.MaxStringLength - len(suffix); len(msg) > maxMsg {
+		msg = heap.Clip(msg, maxMsg, "")
+	}
+	return "SyntaxError: " + msg + suffix
+}
+
+func (e *SyntaxError) positionSuffix() string {
+	file := wtf8.DisplayUTF8(e.File)
+	if e.Column > 0 {
+		return " (" + file + ":" + itoa(e.Line) + ":" + itoa(e.Column) + ")"
+	}
+	return " (" + file + ":" + itoa(e.Line) + ")"
 }
 
 // messageWithPosition returns the message followed by the file, the line, and the column when known.
-func (e *SyntaxError) messageWithPosition() string {
-	file := wtf8.DisplayUTF8(e.File)
-	if e.Column > 0 {
-		return e.Message + " (" + file + ":" + itoa(e.Line) + ":" + itoa(e.Column) + ")"
+func (e *SyntaxError) messageWithPosition(poller poll.Poller) wtf8.BackedString {
+	suffix := e.positionSuffix()
+	msg := e.Message
+	if maxMsg := limits.MaxStringLength - len(suffix); len(msg) > maxMsg {
+		msg = heap.Clip(msg, maxMsg, "")
 	}
-	return e.Message + " (" + file + ":" + itoa(e.Line) + ")"
+	var b poll.StringBuilder
+	if len(msg)+len(suffix) <= poll.Interval {
+		b.Grow(poller, len(msg)+len(suffix))
+	}
+	b.WriteString(poller, msg)
+	b.WriteString(poller, suffix)
+	return wtf8.FromStringBuilder(poller, &b)
 }
 
 // throwCompileError throws a SyntaxError for err, an error of the parser or the compiler for the source file.
 func (cx *ExecutionContext) throwCompileError(file string, err error) {
 	if se, ok := errors.AsType[*SyntaxError](toSyntaxError(file, err)); ok {
-		cx.ThrowSyntaxError(se.messageWithPosition())
+		cx.Throw(heap.RawObjectValue(cx.newErrorBacked(ErrorKindSyntax, se.messageWithPosition(cx))))
 	}
 	cx.ThrowSyntaxError(err.Error())
 }

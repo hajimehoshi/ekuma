@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestRunOpValueErrorUnderOuterCancel(t *testing.T) {
@@ -1550,4 +1551,214 @@ func TestMapPropertiesModeLargeKeyComparisonPolling(t *testing.T) {
 			t.Errorf("sorted key suffixes = %q, want %q", got.String(), "abcd")
 		}
 	})
+}
+
+func TestPromiseRejectNestedFailureDoesNotPoisonBeforeUnwind(t *testing.T) {
+	t.Run("Interrupt", func(t *testing.T) {
+		synctest.Test(t, func(t *testing.T) {
+			var vm ekuma.VM
+			sentinel := errors.New("nested reject interrupt")
+			var innerCancel context.CancelCauseFunc
+			cancelInner := vm.FuncOf("cancelInner", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+				innerCancel(sentinel)
+				synctest.Wait()
+				return nil, nil
+			})
+			if err := vm.Global().Set(t.Context(), "cancelInner", cancelInner); err != nil {
+				t.Fatal(err)
+			}
+			innerScript, err := vm.ParseScript(t.Context(), "inner.js", `cancelInner(); 1`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, r := vm.NewPromise()
+			var firstErr, secondErr error
+			var secondPanic any
+			reason := callbackError(func() {
+				var innerCtx context.Context
+				innerCtx, innerCancel = context.WithCancelCause(context.Background())
+				defer innerCancel(nil)
+				_, firstErr = innerScript.Evaluate(innerCtx)
+				// While the outer PromiseResolver.Reject is still active (pollDepth > 1),
+				// another nested VM call must return the stop cause rather than panicking
+				// "ekuma: VM is unusable".
+				secondPanic = recoverHostPanic(func() {
+					_, secondErr = vm.Global().Get(context.Background(), "x")
+				})
+			})
+			outerErr := r.Reject(t.Context(), reason)
+			if !errors.Is(firstErr, sentinel) {
+				t.Errorf("first nested err = %v, want %v", firstErr, sentinel)
+			}
+			if secondPanic != nil {
+				t.Errorf("second nested call panicked: %v", secondPanic)
+			}
+			if !errors.Is(secondErr, sentinel) {
+				t.Errorf("second nested err = %v, want %v", secondErr, sentinel)
+			}
+			if !errors.Is(outerErr, sentinel) {
+				t.Errorf("outer Reject err = %v, want %v", outerErr, sentinel)
+			}
+			if st, _ := p.PromiseState(); st != ekuma.PromisePending {
+				t.Errorf("promise state = %v, want pending", st)
+			}
+			checkUnusable(t, func() { vm.Global() })
+		})
+	})
+
+	t.Run("InternalError", func(t *testing.T) {
+		var vm ekuma.VM
+		sentinel := errors.New("nested internal failure")
+		failFn := ekuma.InternalFailureFunc(&vm, sentinel)
+		p, r := vm.NewPromise()
+		var firstErr, secondErr error
+		var secondPanic any
+		reason := callbackError(func() {
+			_, firstErr = failFn.Invoke(context.Background())
+			secondPanic = recoverHostPanic(func() {
+				_, secondErr = vm.Global().Get(context.Background(), "x")
+			})
+		})
+		outerErr := r.Reject(t.Context(), reason)
+		if _, ok := errors.AsType[*ekuma.InternalError](firstErr); !ok || !errors.Is(firstErr, sentinel) {
+			t.Errorf("first nested err = %v, want *InternalError wrapping %v", firstErr, sentinel)
+		}
+		if secondPanic != nil {
+			t.Errorf("second nested call panicked: %v", secondPanic)
+		}
+		if _, ok := errors.AsType[*ekuma.InternalError](secondErr); !ok || !errors.Is(secondErr, sentinel) {
+			t.Errorf("second nested err = %v, want *InternalError wrapping %v", secondErr, sentinel)
+		}
+		if _, ok := errors.AsType[*ekuma.InternalError](outerErr); !ok || !errors.Is(outerErr, sentinel) {
+			t.Errorf("outer Reject err = %v, want *InternalError wrapping %v", outerErr, sentinel)
+		}
+		if st, _ := p.PromiseState(); st != ekuma.PromisePending {
+			t.Errorf("promise state = %v, want pending", st)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+}
+
+func TestPromiseRejectIdlePollingOnErrorConstruction(t *testing.T) {
+	invalidUTF8 := errors.New(strings.Repeat("\xff", 4*poll.Interval))
+
+	t.Run("PollsDuringUTF8Repair", func(t *testing.T) {
+		var vm ekuma.VM
+		vm.SetUnhandledRejection(func(context.Context, ekuma.Value, ekuma.Value) {})
+		_, r := vm.NewPromise()
+		var rejErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 0, func() {
+			rejErr = r.Reject(t.Context(), invalidUTF8)
+		})
+		if rejErr != nil {
+			t.Fatalf("Reject: %v", rejErr)
+		}
+		if polls < 4 {
+			t.Errorf("polls = %d, want >= 4 during idle PromiseResolver.Reject UTF-8 repair", polls)
+		}
+	})
+
+	t.Run("CancelsDuringUTF8Repair", func(t *testing.T) {
+		var vm ekuma.VM
+		p, r := vm.NewPromise()
+		var rejErr error
+		polls, maxGap := ekuma.MeasureVMPoll(&vm, 3, func() {
+			rejErr = r.Reject(t.Context(), invalidUTF8)
+		})
+		if !errors.Is(rejErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Reject err = %v, want %v", rejErr, ekuma.ErrPollBudgetExceeded)
+		}
+		if polls < 1 {
+			t.Errorf("polls = %d, want >= 1", polls)
+		}
+		checkAllocGap(t, maxGap, 4<<20)
+		if st, _ := p.PromiseState(); st != ekuma.PromisePending {
+			t.Errorf("promise state = %v, want pending", st)
+		}
+		checkUnusable(t, func() { vm.Global() })
+	})
+}
+
+func TestHostErrorJoinAllocAccounting(t *testing.T) {
+	t.Run("PendingStackGrowthPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		var leafCalled bool
+		var err error = callbackError(func() {
+			leafCalled = true
+		})
+		depth := poll.AllocLimit[[]error]() + 64
+		sibling := errors.New("s")
+		for range depth {
+			err = errors.Join(err, sibling)
+		}
+		fn := vm.FuncOf("failDeepJoin", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return nil, err
+		})
+		var evalErr error
+		polls, _ := ekuma.MeasureVMPoll(&vm, 1, func() {
+			_, evalErr = fn.Invoke(t.Context())
+		})
+		if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Invoke err = %v, want %v", evalErr, ekuma.ErrPollBudgetExceeded)
+		}
+		if polls != 1 {
+			t.Errorf("polls = %d, want 1", polls)
+		}
+		if leafCalled {
+			t.Error("leaf error was reached without polling on pending slice growth")
+		}
+	})
+
+	t.Run("JoinedBuilderGrowthPolls", func(t *testing.T) {
+		var vm ekuma.VM
+		chunk := errors.New(strings.Repeat("x", 16<<10))
+		parts := make([]error, 64)
+		for i := range parts {
+			parts[i] = chunk
+		}
+		joined := errors.Join(parts...)
+		fn := vm.FuncOf("failWideJoin", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+			return nil, joined
+		})
+		var evalErr error
+		polls, maxGap := ekuma.MeasureVMPoll(&vm, 2, func() {
+			_, evalErr = fn.Invoke(t.Context())
+		})
+		if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Invoke err = %v, want %v", evalErr, ekuma.ErrPollBudgetExceeded)
+		}
+		if polls < 1 {
+			t.Errorf("polls = %d, want >= 1", polls)
+		}
+		checkAllocGap(t, maxGap, 4<<20)
+	})
+}
+
+func TestModuleLoaderSyntaxErrorMessagePolling(t *testing.T) {
+	var vm ekuma.VM
+	hugeMsg := strings.Repeat("m", 1<<20)
+	vm.SetModuleLoader(func(context.Context, ekuma.ModuleRequest) (*ekuma.Module, error) {
+		return nil, &ekuma.SyntaxError{
+			File:    "dep.js",
+			Line:    1,
+			Column:  1,
+			Message: hugeMsg,
+		}
+	})
+	m, err := vm.ParseModule(t.Context(), "main.js", `import "dep";`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var loadErr error
+	polls, maxGap := ekuma.MeasureVMPoll(&vm, 2, func() {
+		loadErr = m.LoadRequestedModules(t.Context())
+	})
+	if !errors.Is(loadErr, ekuma.ErrPollBudgetExceeded) {
+		t.Errorf("LoadRequestedModules err = %v, want %v", loadErr, ekuma.ErrPollBudgetExceeded)
+	}
+	if polls < 1 {
+		t.Errorf("polls = %d, want >= 1", polls)
+	}
+	checkAllocGap(t, maxGap, 4<<20)
+	checkUnusable(t, func() { vm.Global() })
 }

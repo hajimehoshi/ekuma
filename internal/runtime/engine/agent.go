@@ -746,7 +746,7 @@ func (cx *ExecutionContext) newError(kind ErrorKind, msg string) *heap.Object {
 func (cx *ExecutionContext) newErrorBacked(kind ErrorKind, msg wtf8.BackedString) *heap.Object {
 	e := cx.NewErrorObject(cx.Intrinsic(ErrorPrototypeIntrinsic(kind)))
 	var poller poll.Poller
-	if cx.entered.Load() > 0 {
+	if cx.inHostCall() {
 		poller = cx
 	}
 	// A message that quotes a value of the script can be longer than a string may be.
@@ -821,7 +821,7 @@ const maxStackFrames = 16
 // shows are read now, and the trace is formatted when it is first read.
 func (ag *agent) newErrorData(e *heap.Object, msg wtf8.String, msgBackingLen int, frames, natives int) *heap.ErrorData {
 	var poller poll.Poller
-	if ag.entered.Load() > 0 {
+	if ag.inHostCall() {
 		poller = ag
 	}
 	name := wtf8.String("Error")

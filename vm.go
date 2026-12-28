@@ -794,6 +794,9 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func(vm *V
 			vm.e.Discard()
 			return
 		}
+		if err != nil {
+			err = vm.operationError(cx, err)
+		}
 	}()
 	var v value.Value
 	v, err = f(vm, cx)
@@ -801,7 +804,7 @@ func (vm *VM) run(ctx context.Context, cx *engine.ExecutionContext, f func(vm *V
 	if !isFatalEngineError(err) {
 		vm.checkInterrupt()
 	}
-	return vm.fromEngine(cx, v), vm.operationError(cx, err)
+	return vm.fromEngine(cx, v), err
 }
 
 func isFatalEngineError(err error) bool {
@@ -870,9 +873,11 @@ func (vm *VM) cancel(cause error) (err error) {
 
 func (vm *VM) operationError(cx *engine.ExecutionContext, err error) error {
 	if _, ok := errors.AsType[*engine.InterruptedError](err); ok {
-		vm.e.Discard()
+		if !vm.e.InHostCall() {
+			vm.e.Discard()
+		}
 	} else if failure, ok := errors.AsType[*xerrors.InternalError](err); ok {
-		if vm.e.Running() {
+		if vm.e.InHostCall() {
 			vm.e.RecoverInterrupt(failure)
 		} else {
 			vm.e.Discard()
