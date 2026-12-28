@@ -108,6 +108,37 @@ func RealmArrayIterationPlain(r *RealmPart, o *Object) bool {
 // cached pointer comparisons fail immediately.
 var uninitializedArrayIterNext Value
 
+// clearEpochRealmCaches clears per-realm cached slots and shapes that are stale for the current
+// prototype epoch without polling.
+func (r *RealmPart) clearEpochRealmCaches() {
+	epoch := r.Space.protoEpoch
+	if r.arrayIter.epoch != epoch {
+		r.arrayIter.iterRef = nil
+		r.arrayIter.nextRef = nil
+		r.arrayIter.checked = false
+		r.arrayIter.noReturn = false
+	}
+	if r.arrayCtor.epoch != epoch {
+		r.arrayCtor = arrayCtorCache{}
+	}
+	if r.regExpOriginals.checked && r.regExpOriginals.epoch != epoch {
+		//ekuma:bounded-bulk clears fixed-size RegExp intrinsic data table
+		clear(r.regExpOriginals.data)
+		r.regExpOriginals.data = r.regExpOriginals.data[:0]
+		r.regExpOriginals.checked = false
+		r.regExpOriginals.found = false
+	}
+}
+
+// pruneRealmCaches clears stale or foreign-realm entries from per-realm caches.
+func (r *RealmPart) pruneRealmCaches() {
+	r.clearEpochRealmCaches()
+	if r.arrayCtor.protoShape != nil && !r.canCacheShape(&r.Poller, r.arrayCtor.protoShape) ||
+		r.arrayCtor.ctorShape != nil && !r.canCacheShape(&r.Poller, r.arrayCtor.ctorShape) {
+		r.arrayCtor = arrayCtorCache{}
+	}
+}
+
 // SpaceArrayIterationUnmodified reports whether %Array.prototype%[@@iterator] and
 // %ArrayIteratorPrototype%.next are the original functions.
 func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
@@ -116,24 +147,30 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 		arrayProto := r.intrinsics[IntrinsicArrayPrototype]
 		arrayIterProto := r.intrinsics[IntrinsicArrayIteratorPrototype]
 		c.iterRef, c.nextRef = nil, nil
+		var iterRef, nextRef *Value
 		if ObjectIsLazyPrototype(arrayProto) {
 			sp.markPrototype(arrayProto)
-			c.iterRef = &uninitializedArrayIterNext
+			iterRef = &uninitializedArrayIterNext
 		} else if iter := RealmLookupDataSlot(r, arrayProto, sp.WellKnownSymbol(SymbolIterator)); iter.holder != nil && r.intrinsics[IntrinsicArrayPrototypeValues] != nil && r.canCacheObject(&sp.Poller, iter.holder) {
-			c.iterRef = iter.holder.slotAt(int(iter.slot))
+			iterRef = iter.holder.slotAt(int(iter.slot))
 		}
 		if arrayIterProto == nil {
-			if c.iterRef != nil {
-				c.nextRef = &uninitializedArrayIterNext
+			if iterRef != nil {
+				nextRef = &uninitializedArrayIterNext
 			}
 			c.noReturn = SpaceNoArrayIteratorReturn(sp, r.intrinsics[IntrinsicObjectPrototype])
 		} else {
-			if next := RealmLookupDataSlot(r, arrayIterProto, sp.Key(KeyNext)); next.holder != nil && c.iterRef != nil && r.canCacheObject(&sp.Poller, next.holder) {
-				c.nextRef = next.holder.slotAt(int(next.slot))
+			if next := RealmLookupDataSlot(r, arrayIterProto, sp.Key(KeyNext)); next.holder != nil && iterRef != nil && r.canCacheObject(&sp.Poller, next.holder) {
+				nextRef = next.holder.slotAt(int(next.slot))
 			} else {
-				c.iterRef = nil
+				iterRef = nil
 			}
 			c.noReturn = SpaceNoArrayIteratorReturn(sp, arrayIterProto)
+		}
+		if iterRef != nil && nextRef != nil &&
+			iterRef.o == r.intrinsics[IntrinsicArrayPrototypeValues] &&
+			nextRef.o == r.intrinsics[IntrinsicArrayIteratorPrototypeNext] {
+			c.iterRef, c.nextRef = iterRef, nextRef
 		}
 		c.checked = true
 		c.epoch = sp.protoEpoch
@@ -141,7 +178,11 @@ func SpaceArrayIterationUnmodified(sp *Space, r *RealmPart) bool {
 	if ValidateExec {
 		r.checkArrayIteration()
 	}
-	return c.hasOriginalMethods(r)
+	if !c.hasOriginalMethods(r) {
+		c.iterRef, c.nextRef = nil, nil
+		return false
+	}
+	return true
 }
 
 // SpaceNoArrayIteratorReturn reports whether array iterators have no return method, which closing

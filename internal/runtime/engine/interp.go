@@ -1497,6 +1497,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if f != nil {
 				if e, e2 := c.SimpleCtorAt(f, heap.SpaceProtoEpoch(&ag.space)); e != nil &&
 					!heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len() < maxFrames &&
+					heap.ObjectFn(f).Code().CrossRealmEpoch() == heap.SpaceCrossRealmProtoEpoch(&ag.space) &&
 					heap.ValueRawObject(heap.ObjectRaw(f).Slot(int(e.Slot()))) == e.InstanceProto() {
 					finalShape := e2.FinalShape()
 					var inst *heap.Object
@@ -1553,6 +1554,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				if fnCode.Caches() == nil {
 					fnCode.Prepare()
 				}
+				if fnCode.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
+					fnCode.PruneInlineCaches()
+				}
 				if sc := fnCode.SimpleCtor(); sc != nil && !heap.ObjectFn(f).HasFields() && fnCode.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len() < maxFrames {
 					finalShape := sc.CachedOut()
 					if sc.CachedRoot() != shape || sc.CachedEpoch() != heap.SpaceProtoEpoch(&ag.space) {
@@ -1574,6 +1578,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					applyFn := heap.RealmIntrinsic(fp.Realm(), heap.IntrinsicFunctionPrototypeApply)
 					if target, finalShape := fc.Resolve(shape, heap.ValueRawObject(proto), applyFn, heap.SpaceProtoEpoch(&ag.space)); target != nil {
 						tCode := heap.ObjectFn(target).Code()
+						if tCode.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
+							tCode.PruneInlineCaches()
+						}
 						if finalShape != nil {
 							inst := heap.NewSimpleInstance(finalShape, tCode.SimpleCtor(), regs[b+2:b+2+argc])
 							if validateExec {
@@ -1628,6 +1635,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					if !done.plainReturn || n == stop || (len(ag.openUpvals) != 0 && ag.openUpvals[len(ag.openUpvals)-1].Index() >= done.base) {
 						break
 					}
+					fr := ag.frames.at(n - 1)
+					if fr.fp.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
+						break
+					}
 					if validateExec {
 						ag.checkStep(fp, pc, slices.Clip(regs))
 						if len(done.scopes) != 0 || done.gen != nil || len(done.fp.Code()) >= heap.PollReturnCodeLen {
@@ -1643,7 +1654,6 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 					callerRet := done.ret
 					ag.frames.pop()
-					fr := ag.frames.at(n - 1)
 					fp, pc = fr.fp, fr.pc
 					if fp.HeapRegs() {
 						regs = fr.gen.regs

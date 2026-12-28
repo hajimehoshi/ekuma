@@ -133,7 +133,11 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 		}
 		o.shape = shapeWithMode(s, p, key, flags)
 	}
+	oldSlots := o.slots
 	o.appendSlot(val)
+	if oldSlots != nil && o.slots != oldSlots && (o.flags&objIsProto != 0 || o.pinned&pinnedGlobalSlots != 0) {
+		sp.crossRealmProtoEpoch++
+	}
 	if sp.sparseIndices.count != 0 {
 		if sp.builtins.building {
 			sparseIndexCacheAdd(&sp.sparseIndices, poll.Noop{}, old, oldCount, o.shape, key)
@@ -254,7 +258,11 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	if n-int(s.count) > int(s.count) {
 		o.compact(&o.shape.space.Poller)
 	}
+	oldSlots := o.slots
 	o.shrinkPrivate()
+	if oldSlots != nil && o.slots != oldSlots && (o.flags&objIsProto != 0 || o.pinned&pinnedGlobalSlots != 0) {
+		sp.crossRealmProtoEpoch++
+	}
 	if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
 		o.clearSparse()
 	}
@@ -1334,7 +1342,11 @@ func SpaceRemove(sp *Space, o, key *Object) {
 		slots = append(slots, o.readSlot(int(q.slot)))
 	}
 	pacer.Flush(&sp.Poller)
+	oldSlots := o.slots
 	o.replaceSlots(slots)
+	if oldSlots != nil && o.slots != oldSlots && (o.flags&objIsProto != 0 || o.pinned&pinnedGlobalSlots != 0) {
+		sp.crossRealmProtoEpoch++
+	}
 	o.shape = s
 	if sp.sparseIndices.count != 0 && sp.sparseIndices.remove(old, s, key) {
 		o.clearSparse()
@@ -1471,11 +1483,21 @@ func (fc *forwardCtor) clearAll() {
 	fc.nextSlot = 0
 }
 
-func (fc *forwardCtor) clearStale(epoch uint64) {
-	if fc.applyEpoch == epoch {
+func (fc *forwardCtor) clearStale(r *RealmPart, epoch uint64) {
+	if fc.applyEpoch != epoch {
+		fc.clearAll()
 		return
 	}
-	fc.clearAll()
+	for i := fc.entryCount - 1; i >= 0; i-- {
+		e := &fc.entries[i]
+		if !r.canCacheObject(&r.Poller, e.target) || !r.canCacheShape(&r.Poller, e.root) || !r.canCacheShape(&r.Poller, e.final) {
+			fc.removeSlot(i)
+		}
+	}
+	if fc.entryCount == 0 {
+		fc.applyRef = nil
+		fc.applyEpoch = 0
+	}
 }
 
 func (fc *forwardCtor) removeSlot(slot int) {
@@ -1510,7 +1532,8 @@ func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint64
 }
 
 func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch uint64) (*Object, *Shape) {
-	fc.clearStale(epoch)
+	r := root.realm
+	fc.clearStale(r, epoch)
 	slot := -1
 	//ekuma:bounded-loop scans fixed-size forwardCtor.entries array
 	for i := range fc.entryCount {
@@ -1519,13 +1542,15 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 			break
 		}
 	}
-	r := root.realm
 	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
 	if m == nil || m.fn.code.realm != r {
 		if slot >= 0 {
 			fc.removeSlot(slot)
 		}
 		return nil, nil
+	}
+	if m.fn.code.crossRealmEpoch != r.Space.crossRealmProtoEpoch {
+		m.fn.code.PruneInlineCaches()
 	}
 	var finalShape *Shape
 	if sc := m.fn.code.simpleCtor; sc != nil {

@@ -248,3 +248,230 @@ func TestCopyDataPropertiesManyExcluded(t *testing.T) {
 	cx := newTestContext(t)
 	evalHelperTestScript(t, cx, "rest.js", src.String())
 }
+
+func TestRealmPartCachesDoNotRetainStaleEntries(t *testing.T) {
+	t.Run("ArrayIter", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "setup.js", `
+			const customProto = {};
+			for (let i = 0; i < 100; i++) customProto["k" + i] = i;
+			customProto[Symbol.iterator] = function() {
+				return { next() { return { done: true, value: undefined }; } };
+			};
+			Object.setPrototypeOf(Array.prototype, customProto);
+			delete Array.prototype[Symbol.iterator];
+			for (const x of [1, 2]) {}
+			globalThis.__customProto = customProto;
+		`)
+		customProto := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__customProto")).Object()
+		oldShape := weak.Make(heap.ObjectShape(customProto))
+		evalHelperTestScript(t, cx, "shrink.js", `
+			const p = globalThis.__customProto;
+			for (let i = 0; i < 100; i++) delete p["k" + i];
+			delete globalThis.__customProto;
+		`)
+		customProto = nil
+		waitForWeakShapeNil(t, oldShape, "arrayIter old prototype shape")
+	})
+
+	t.Run("ArrayCtor", func(t *testing.T) {
+		cx := newTestContext(t)
+		var foreignWeak weak.Pointer[heap.Object]
+		func() {
+			other := cx.CreateRealm(func(*engine.ExecutionContext) {})
+			foreignObj := other.NewOrdinaryObject()
+			foreignWeak = weak.Make(foreignObj)
+			cx.Define(cx.GlobalObject().Object(), cx.Intern("__foreign"), heap.RawObjectValue(foreignObj), heap.FlagsData)
+		}()
+		evalHelperTestScript(t, cx, "arrayctor.js", `
+			[1, 2].slice();
+			Object.setPrototypeOf(Array, globalThis.__foreign);
+			Object.setPrototypeOf(Array, Function.prototype);
+			delete globalThis.__foreign;
+		`)
+		waitForWeakNil(t, foreignWeak, "arrayCtor foreign prototype")
+	})
+
+	t.Run("RegExpOriginals", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "setup.js", `
+			for (let i = 0; i < 100; i++) RegExp.prototype["k" + i] = i;
+			/a/.exec("a");
+		`)
+		reProto := cx.Intrinsic(heap.IntrinsicRegExpPrototype)
+		oldShape := weak.Make(heap.ObjectShape(reProto))
+		evalHelperTestScript(t, cx, "shrink.js", `
+			delete RegExp.prototype.flags;
+			/a/.exec("a");
+			for (let i = 0; i < 100; i++) delete RegExp.prototype["k" + i];
+		`)
+		reProto = nil
+		waitForWeakShapeNil(t, oldShape, "regExpOriginals old prototype shape")
+	})
+}
+
+func TestCrossRealmICPruning(t *testing.T) {
+	attachForeign := func(cx *engine.ExecutionContext) weak.Pointer[heap.Object] {
+		other := cx.CreateRealm(func(*engine.ExecutionContext) {})
+		foreignObj := other.NewOrdinaryObject()
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("__foreign"), heap.RawObjectValue(foreignObj), heap.FlagsData)
+		return weak.Make(foreignObj)
+	}
+
+	t.Run("NonProtoSetPrototypeOf", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "nonproto.js", `
+			(function() {
+				function makeGetter() { return 42; }
+				const proto = {};
+				Object.defineProperty(proto, "v", { get: makeGetter, configurable: true });
+				const obj = Object.create(proto);
+				function readV(x) { return x.v; }
+				if (readV(obj) !== 42) throw new Error("prime failed");
+				// makeGetter is not marked objIsProto, yet is cached in CacheGetter.holder.
+				Object.setPrototypeOf(makeGetter, globalThis.__foreign);
+				delete globalThis.__foreign;
+				Object.setPrototypeOf(makeGetter, Function.prototype);
+				// Re-run readV after cross-realm epoch bump so PruneInlineCaches runs.
+				if (readV(obj) !== 42) throw new Error("post failed");
+			})();
+		`)
+		waitForWeakNil(t, foreignWeak, "non-proto CacheGetter holder foreign prototype")
+	})
+
+	t.Run("GetNamedNullishPrunesCache", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "nullish.js", `
+			function readX(o) { return o.x; }
+			(function() {
+				const p = {};
+				const o = Object.create(p);
+				o.x = 1;
+				if (readX(o) !== 1) throw new Error("prime failed");
+				Object.setPrototypeOf(p, globalThis.__foreign);
+				delete globalThis.__foreign;
+			})();
+			let threw = false;
+			try { readX(null); } catch (e) { threw = e instanceof TypeError; }
+			if (!threw) throw new Error("expected TypeError");
+		`)
+		waitForWeakNil(t, foreignWeak, "getNamed nullish stale foreign prototype")
+	})
+
+	t.Run("PlainReturnPrunesCaller", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "plainreturn.js", `
+			(function() {
+				let p = {};
+				let obj = Object.create(p);
+				obj.x = 7;
+				function mutate() {
+					Object.setPrototypeOf(p, globalThis.__foreign);
+					delete globalThis.__foreign;
+					p = null;
+					obj = null;
+					return 1;
+				}
+				function outer(x, doMutate) {
+					let s = 0;
+					if (x) s += x.x;
+					if (doMutate) s += mutate();
+					return s;
+				}
+				for (let i = 0; i < 10; i++) outer(obj, false);
+				outer(obj, true);
+				globalThis.__outer = outer;
+			})();
+			globalThis.__outer(null, false);
+			delete globalThis.__outer;
+		`)
+		waitForWeakNil(t, foreignWeak, "plainReturn caller stale foreign prototype")
+	})
+
+	t.Run("SimpleAndForwardCtorAndAfterSimpleNew", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "ctor.js", `
+			function Simple(a, b) { this.a = a; this.b = b; }
+			function Fwd() { this.init.apply(this, arguments); }
+			Fwd.prototype.init = function(a, b) { this.a = a; this.b = b; };
+			function makeSimple(a, b) { return new Simple(a, b); }
+			function makeFwd(a, b) { return new Fwd(a, b); }
+			for (let i = 0; i < 5; i++) {
+				makeSimple(1, 2);
+				makeFwd(3, 4);
+			}
+			Object.setPrototypeOf(Fwd.prototype.init, globalThis.__foreign);
+			delete globalThis.__foreign;
+			Object.setPrototypeOf(Fwd.prototype.init, Function.prototype);
+			makeSimple(5, 6);
+			makeFwd(7, 8);
+		`)
+		waitForWeakNil(t, foreignWeak, "forwardCtor target foreign prototype")
+	})
+
+	t.Run("SameRealmProxyWrappingForeignTarget", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "proxyproto.js", `
+			function readX(o) { return o.x; }
+			(function() {
+				const proxy = new Proxy(globalThis.__foreign, {});
+				delete globalThis.__foreign;
+				const o = Object.create(proxy);
+				o.x = 99;
+				if (readX(o) !== 99) throw new Error("prime failed");
+			})();
+		`)
+		waitForWeakNil(t, foreignWeak, "same-realm proxy wrapping foreign target")
+	})
+}
+
+func TestSlotReallocICDoesNotPinOldBacking(t *testing.T) {
+	t.Run("CacheProto", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "setup.js", `
+			const proto = {};
+			for (let i = 0; i < 100; i++) proto["k" + i] = i;
+			proto.hit = 42;
+			const child = Object.create(proto);
+			function readHit(o) { return o.hit; }
+			for (let i = 0; i < 10; i++) {
+				if (readHit(child) !== 42) throw new Error("prime failed");
+			}
+			globalThis.__protoObj = proto;
+			globalThis.__child = child;
+		`)
+		protoObj := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__protoObj")).Object()
+		oldShape := weak.Make(heap.ObjectShape(protoObj))
+		evalHelperTestScript(t, cx, "shrink.js", `
+			const p = globalThis.__protoObj;
+			for (let i = 0; i < 100; i++) delete p["k" + i];
+			// Re-run readHit so PruneInlineCaches runs on the slot-realloc epoch bump.
+			if (readHit(globalThis.__child) !== 42) throw new Error("post failed");
+		`)
+		protoObj = nil
+		waitForWeakShapeNil(t, oldShape, "CacheProto old prototype shape")
+	})
+
+	t.Run("GlobalCache", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "setup.js", `
+			for (let i = 0; i < 100; i++) globalThis["gk" + i] = i;
+			globalThis.gKeep = 77;
+			function readGKeep() { return gKeep; }
+			for (let i = 0; i < 10; i++) {
+				if (readGKeep() !== 77) throw new Error("prime failed");
+			}
+		`)
+		oldShape := weak.Make(heap.ObjectShape(cx.GlobalObject().Object()))
+		evalHelperTestScript(t, cx, "shrink.js", `
+			for (let i = 0; i < 100; i++) delete globalThis["gk" + i];
+			if (readGKeep() !== 77) throw new Error("post failed");
+		`)
+		waitForWeakShapeNil(t, oldShape, "GlobalCache old global shape")
+	})
+}

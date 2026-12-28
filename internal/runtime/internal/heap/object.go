@@ -1402,6 +1402,9 @@ func newTailObjectWithSlotsAndNums(ns, ne int) (*Object, []Value, []float64) {
 func (sp *Space) touchProto(o *Object) {
 	if o.flags&objIsProto != 0 {
 		sp.protoEpoch++
+		if r := o.shape.realm; r != nil {
+			r.clearEpochRealmCaches()
+		}
 	}
 }
 
@@ -1432,7 +1435,13 @@ func SpaceSetProto(sp *Space, o *Object, proto *Object) {
 		sp.rebuildShape(o, proto, o.shape.family)
 		sp.touchProto(o)
 		o.touchProtoElems()
-		if o.flags&objIsProto != 0 && proto != nil && (o.shape.realm == nil || !o.shape.realm.canCacheObject(&sp.Poller, proto)) {
+		if r := o.shape.realm; r != nil {
+			if o == r.intrinsics[IntrinsicArray] {
+				r.arrayCtor = arrayCtorCache{}
+			}
+			r.pruneRealmCaches()
+		}
+		if proto != nil && (o.shape.realm == nil || !o.shape.realm.canCacheObject(&sp.Poller, proto)) {
 			sp.crossRealmProtoEpoch++
 		}
 	}

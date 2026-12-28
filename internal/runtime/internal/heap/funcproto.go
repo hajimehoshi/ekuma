@@ -390,6 +390,7 @@ func (p *FuncProto) PruneInlineCaches() {
 	if r == nil || r.Space == nil {
 		return
 	}
+	r.pruneRealmCaches()
 	for i := range p.caches {
 		PollerPollAtIndex(&r.Poller, int64(i))
 		r.prunePropCache(&p.caches[i])
@@ -398,16 +399,16 @@ func (p *FuncProto) PruneInlineCaches() {
 	for i := range p.globals {
 		PollerPollAtIndex(&r.Poller, int64(i))
 		g := &p.globals[i]
-		if g.shape != nil && (!r.canCacheShape(&r.Poller, g.shape) || !r.canCacheObject(&r.Poller, g.holder)) {
+		if g.shape != nil && (g.holder == nil || g.holder.shape != g.shape || !r.canCacheShape(&r.Poller, g.shape) || !r.canCacheObject(&r.Poller, g.holder)) {
 			r.clearGlobalCache(g)
 		}
 	}
 	PollerFinishPollAt(&r.Poller, int64(len(p.globals)))
-	if sc := p.simpleCtor; sc != nil && sc.cachedEpoch != r.protoEpoch {
+	if sc := p.simpleCtor; sc != nil && (sc.cachedEpoch != r.protoEpoch || !r.canCacheShape(&r.Poller, sc.cachedRoot) || !r.canCacheShape(&r.Poller, sc.cachedOut)) {
 		sc.clearCache()
 	}
 	if fc := p.forwardCtor; fc != nil {
-		fc.clearStale(r.protoEpoch)
+		fc.clearStale(r, r.protoEpoch)
 	}
 	p.crossRealmEpoch = r.Space.crossRealmProtoEpoch
 }

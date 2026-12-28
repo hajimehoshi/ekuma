@@ -4,9 +4,13 @@
 package heap_test
 
 import (
+	"runtime"
 	"strconv"
 	"testing"
+	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -969,4 +973,77 @@ func TestPropCacheEpochEncapsulation(t *testing.T) {
 	if s, sc := newCache.SimpleCtorAt(ctor, staleEpoch); s != nil || sc != nil {
 		t.Error("SimpleCtorAt matched stale epoch")
 	}
+}
+
+func TestSlotReallocBackingCollected(t *testing.T) {
+	waitValueNil := func(t *testing.T, wp weak.Pointer[heap.Value], label string) {
+		t.Helper()
+		for range 20 {
+			runtime.GC()
+			if wp.Value() == nil {
+				return
+			}
+		}
+		t.Errorf("%s was still retained after GC", label)
+	}
+
+	r := heap.NewTestArrayRealm()
+	sp := r.Space
+	proto := r.NewObjectFromProperties(nil, nil)
+	child := heap.NewObject(heap.RealmShapeFor(r, proto))
+	keys := make([]*heap.Object, 100)
+	for i := range keys {
+		keys[i] = r.Intern(wtf8.String("k" + strconv.Itoa(i)))
+		heap.SpaceAdd(sp, proto, keys[i], heap.Number(float64(i)), heap.FlagsData)
+	}
+	hitKey := r.Intern("hit")
+	heap.SpaceAdd(sp, proto, hitKey, heap.Number(42), heap.FlagsData)
+
+	// Prepare a FuncProto with 1 PropCache and 1 GlobalCache.
+	bf := &bytecode.Func{
+		NumCaches:       1,
+		NumGlobalCaches: 1,
+	}
+	fp := heap.NewFuncProto(poll.Noop{}, bf, r)
+	fp.Prepare()
+
+	// Seed CacheProto into fp.Caches()[0].
+	l := heap.RealmLookup(r, child, hitKey)
+	heap.RealmReadNamedSlot(r, child, l.Holder(), l.Prop(), &fp.Caches()[0])
+
+	// Seed GlobalCache into fp.Globals()[0] on a pinned global object.
+	global := heap.NewGlobalObject(heap.RealmObjectShape(r), 0)
+	heap.RealmSetGlobal(r, global)
+	gKeys := make([]*heap.Object, 100)
+	for i := range gKeys {
+		gKeys[i] = r.Intern(wtf8.String("gk" + strconv.Itoa(i)))
+		heap.SpaceAdd(sp, global, gKeys[i], heap.Number(float64(i)), heap.FlagsData)
+	}
+	gHit := r.Intern("gHit")
+	heap.SpaceAdd(sp, global, gHit, heap.Number(77), heap.FlagsData)
+	gl := heap.RealmLookup(r, global, gHit)
+	heap.RealmCacheGlobalSlot(r, &fp.Globals()[0], global, gl.Holder(), gl.Prop())
+
+	protoBacking := heap.ObjectSlotsWeakForTest(proto)
+	globalBacking := heap.ObjectSlotsWeakForTest(global)
+	epochBefore := heap.SpaceCrossRealmProtoEpoch(sp)
+
+	// Shrink both proto and global slots via property deletion.
+	for _, k := range keys {
+		heap.SpaceRemove(sp, proto, k)
+	}
+	for _, k := range gKeys {
+		heap.SpaceRemove(sp, global, k)
+	}
+	if heap.SpaceCrossRealmProtoEpoch(sp) == epochBefore {
+		t.Error("expected crossRealmProtoEpoch to advance on prototype/global slot shrink")
+	}
+
+	// Pruning the FuncProto must release both stale *Value pointers.
+	fp.PruneInlineCaches()
+	waitValueNil(t, protoBacking, "CacheProto shrunk slot backing")
+	waitValueNil(t, globalBacking, "GlobalCache shrunk slot backing")
+	runtime.KeepAlive(fp)
+	runtime.KeepAlive(proto)
+	runtime.KeepAlive(child)
 }

@@ -544,8 +544,12 @@ func RealmArrayCtorPlain(r *RealmPart, o *Object) bool {
 	ctor := RealmIntrinsic(r, IntrinsicArray)
 	if c := &r.arrayCtor; c.epoch == r.protoEpoch && c.protoShape == proto.shape && c.ctorShape == ctor.shape {
 		// Values can change without changing either shape.
-		return proto.slotAt(int(c.ctorSlot)).o == ctor &&
-			ValueAccessor(*ctor.slotAt(int(c.speciesSlot))).getter == RealmIntrinsic(r, IntrinsicArraySpeciesGetter)
+		if proto.slotAt(int(c.ctorSlot)).o == ctor &&
+			ValueAccessor(*ctor.slotAt(int(c.speciesSlot))).getter == RealmIntrinsic(r, IntrinsicArraySpeciesGetter) {
+			return true
+		}
+		r.arrayCtor = arrayCtorCache{}
+		return false
 	}
 	r.arrayCtor = arrayCtorCache{}
 	c := RealmLookupDataSlot(r, proto, r.Key(KeyConstructor))

@@ -4071,6 +4071,15 @@ outer:
 				doneBlk := ag.frames.blocks[uint(n)>>frameBlockShift]
 				doneSlot := uint(n) & frameBlockMask
 				if done := &doneBlk[doneSlot]; done.plainReturn && n != stop && (len(ag.openUpvals) == 0 || ag.openUpvals[len(ag.openUpvals)-1].Index() < done.base) {
+					var fr *frame
+					if doneSlot != 0 {
+						fr = &doneBlk[doneSlot-1]
+					} else {
+						fr = &ag.frames.blocks[uint(n-1)>>frameBlockShift][frameBlockMask]
+					}
+					if fr.fp.CrossRealmEpoch() != crossRealmEpoch {
+						break
+					}
 					if validateExec {
 						if len(done.scopes) != 0 || done.gen != nil || len(done.fp.Code()) >= heap.PollReturnCodeLen {
 							panic("engine: plainReturn frame has active scopes, generator, or long code")
@@ -4086,12 +4095,6 @@ outer:
 					ret := done.ret
 					fuseReturn := done.fuseReturn
 					ag.frames.depth = n
-					var fr *frame
-					if doneSlot != 0 {
-						fr = &doneBlk[doneSlot-1]
-					} else {
-						fr = &ag.frames.blocks[uint(n-1)>>frameBlockShift][frameBlockMask]
-					}
 					fp, pc = fr.fp, fr.pc
 					if fp.HeapRegs() {
 						regs = fr.gen.regs

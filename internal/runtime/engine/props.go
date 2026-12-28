@@ -254,8 +254,8 @@ func (cx *ExecutionContext) getNamedAtSite(v heap.Value, key *heap.Object, c *he
 //
 //ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
 func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.PropCache) (val heap.Value, getter *heap.Object) {
+	heap.RealmPrunePropCache(cx.realmPart, c)
 	if o := heap.ValueRawObject(v); o != nil && heap.ObjectClass(o) == heap.ClassProxy {
-		heap.RealmPrunePropCache(cx.realmPart, c)
 		return cx.proxyGet(o, heap.NamedKey(key), v), nil
 	}
 	start := cx.protoStart(v, heap.NamedKey(key))
@@ -273,10 +273,8 @@ func (cx *ExecutionContext) getNamed(v heap.Value, key *heap.Object, c *heap.Pro
 	r := heap.RealmLookup(cx.realmPart, start, key)
 	switch r.Kind() {
 	case heap.LookupDelegate:
-		heap.RealmPrunePropCache(cx.realmPart, c)
 		return cx.getProp(r.Holder(), heap.NamedKey(key), v), nil
 	case heap.LookupLength:
-		heap.RealmPrunePropCache(cx.realmPart, c)
 		return r.Length(cx, v), nil
 	case heap.LookupAbsent, heap.LookupNumericMiss:
 		// Both misses are stable for this shape and prototype epoch.

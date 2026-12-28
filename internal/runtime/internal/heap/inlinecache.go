@@ -190,6 +190,10 @@ func (r *RealmPart) canCacheShape(p poll.Poller, s *Shape) bool {
 		if proto == nil {
 			break
 		}
+		if proto.class == ClassProxy {
+			pacer.Flush(p)
+			return false
+		}
 		pacer.Step(p)
 		cur = proto.shape
 	}
@@ -200,7 +204,13 @@ func (r *RealmPart) canCacheShape(p poll.Poller, s *Shape) bool {
 // canCacheObject reports whether o may be referenced from an inline cache belonging to r without
 // retaining a foreign realm.
 func (r *RealmPart) canCacheObject(p poll.Poller, o *Object) bool {
-	return o == nil || r.canCacheShape(p, o.shape)
+	if o == nil {
+		return true
+	}
+	if o.class == ClassProxy {
+		return false
+	}
+	return r.canCacheShape(p, o.shape)
 }
 
 // canCacheEntry reports whether e may be stored in an inline cache belonging to r without
