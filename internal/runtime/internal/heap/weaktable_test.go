@@ -528,8 +528,8 @@ func TestSparseIndexCacheShrinksIndices(t *testing.T) {
 		t.Fatalf("cap before shrink = %d, want >= 6000", capBefore)
 	}
 
-	// Fill all MRU cache slots with small sparse arrays to evict big.
-	for i := range 8 {
+	// Fill all LRU cache slots with small sparse arrays to evict big.
+	for i := range heap.SparseIndexCacheSlotsForTest {
 		small := r.NewArray(nil)
 		heap.RealmAddIndex(r, small, uint32(1000000+i), heap.Number(1), heap.FlagsData)
 		if n := heap.ListSparseIndicesForTest(r, small); n != 1 {
@@ -538,6 +538,88 @@ func TestSparseIndexCacheShrinksIndices(t *testing.T) {
 	}
 	if capAfter := heap.SparseIndicesCapForTest(r); capAfter > 4096 {
 		t.Errorf("sparseIndexCache.indices cap after small arrays = %d, want <= 4096", capAfter)
+	}
+}
+
+func TestSparseIndexCacheNoThrashAndSkipsEmpty(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	sp := r.Space
+
+	// 16 alternating sparse arrays (> old 8-slot limit) must all stay cached without thrashing.
+	const numArrays = 16
+	arrays := make([]*heap.Object, numArrays)
+	for i := range numArrays {
+		a := r.NewArray(nil)
+		for j := range uint32(16) {
+			heap.RealmAddIndex(r, a, 100000+uint32(i)*1000+j*10, heap.Number(float64(j)), heap.FlagsData)
+		}
+		arrays[i] = a
+	}
+	for range 3 {
+		for _, a := range arrays {
+			if n := heap.ListSparseIndicesForTest(r, a); n != 16 {
+				t.Fatalf("sparse indices = %d, want 16", n)
+			}
+		}
+	}
+	for i, a := range arrays {
+		if !heap.SparseIndexCacheHasShapeForTest(sp, heap.ObjectShape(a)) {
+			t.Errorf("array %d shape was evicted from sparseIndexCache", i)
+		}
+	}
+
+	// Empty shapes and non-empty shapes with zero large indices (e.g. a 7-level class prototype
+	// chain) must not occupy slots in largeIndexCache.
+	ctorKey := r.Intern("constructor")
+	proto := r.NewObjectFromProperties(nil, nil)
+	for range 7 {
+		next := heap.NewObject(heap.RealmShapeFor(r, proto))
+		heap.SpaceAdd(sp, next, ctorKey, heap.Number(1), heap.FlagsData)
+		proto = next
+	}
+	for h := proto; h != nil; h = heap.ObjectShape(h).Proto() {
+		if _, ok := heap.LargeIndexCacheNextGEForTest(sp, h, 1<<32); ok {
+			t.Errorf("unexpected large index in empty prototype chain")
+		}
+	}
+	if got := heap.LargeIndexCacheCountForTest(sp); got != 0 {
+		t.Errorf("largeIndexCache count after empty prototype walk = %d, want 0", got)
+	}
+}
+
+func TestSymbolRegistryEmptyLargeSkipsHash(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	sp := r.Space
+	heap.SpaceInitPrimitiveShapes(sp)
+
+	largeKey := wtf8.String(strings.Repeat("s", poll.Chunk+1))
+	func() {
+		sym := sp.RegisteredSymbol(largeKey)
+		if sym == nil {
+			t.Fatal("RegisteredSymbol returned nil")
+		}
+	}()
+
+	// Sweep the dropped large symbol so symbolRegistry.large becomes empty.
+	for range 20 {
+		runtime.GC()
+		heap.SpaceSweepStale(sp, poll.Noop{})
+		if heap.SymbolRegistryCountForTest(r) == 0 {
+			break
+		}
+	}
+	if got := heap.SymbolRegistryCountForTest(r); got != 0 {
+		t.Fatalf("symbolRegistry count after sweep = %d, want 0", got)
+	}
+
+	// KeyForSymbol on an unregistered large symbol must not re-hash the string.
+	unregistered := sp.NewSymbol(wtf8.String(strings.Repeat("u", poll.Chunk+1)), true)
+	heap.PollerStartPollWatchdog(&sp.Poller, 0, nil)
+	if _, ok := sp.KeyForSymbol(unregistered); ok {
+		t.Error("KeyForSymbol unexpectedly found unregistered symbol")
+	}
+	if polls, _ := heap.PollerStopPollWatchdog(&sp.Poller); polls != 0 {
+		t.Errorf("KeyForSymbol polled %d times on empty large symbol table, want 0", polls)
 	}
 }
 

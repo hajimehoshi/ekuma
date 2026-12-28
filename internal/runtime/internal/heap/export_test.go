@@ -528,15 +528,35 @@ func SparseIndexCacheCapForTest(sp *Space) int {
 	return sp.sparseIndices.retainedCount()
 }
 
+// SparseIndexCacheSlotsForTest is the maximum slot count of sparseIndexCache.
+const SparseIndexCacheSlotsForTest = sparseIndexCacheSlots
+
 // SparseIndexCacheHasShapeForTest reports whether s is currently cached in sp's sparseIndexCache.
 func SparseIndexCacheHasShapeForTest(sp *Space, s *Shape) bool {
-	for i := range sp.sparseIndices.count {
-		e := &sp.sparseIndices.entries[i]
-		if e.shapeID == s.id && e.count == s.count && e.shape.Value() == s {
-			return true
-		}
+	return sp.sparseIndices.hasShape(s)
+}
+
+// SparseIndexCacheCountForTest returns the number of cached shapes in sp's sparseIndexCache.
+func SparseIndexCacheCountForTest(sp *Space) int {
+	return sp.sparseIndices.count
+}
+
+// LargeIndexCacheCountForTest returns the number of cached shapes in sp's largeIndexCache.
+func LargeIndexCacheCountForTest(sp *Space) int {
+	return sp.largeIndices.count
+}
+
+// LargeIndexCacheNextGEForTest queries sp's largeIndexCache for o starting at target.
+func LargeIndexCacheNextGEForTest(sp *Space, o *Object, target int64) (int64, bool) {
+	return sp.largeIndices.nextGE(o, target)
+}
+
+// ObjectSlotsWeakForTest returns a weak pointer to o's current slot backing array, if any.
+func ObjectSlotsWeakForTest(o *Object) weak.Pointer[Value] {
+	if o.slots == nil {
+		return weak.Pointer[Value]{}
 	}
-	return false
+	return weak.Make(o.slots)
 }
 
 // PopulateSparseIndexCacheForTest populates sp.sparseIndices from o.
