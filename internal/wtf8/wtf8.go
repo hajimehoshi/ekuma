@@ -878,17 +878,68 @@ func IsWellFormed(poller poll.Poller, s String) bool {
 
 const maxDisplayBytes = 1 << 10
 
-// DisplayUTF8 returns s clipped for diagnostic messages with lone surrogates replaced by U+FFFD.
+// DisplayUTF8 returns s clipped for diagnostic messages as valid UTF-8,
+// replacing lone surrogates and invalid UTF-8 sequences with U+FFFD.
 func DisplayUTF8[S ~string](s S) string {
+	var truncated bool
 	if len(s) > maxDisplayBytes {
 		i := maxDisplayBytes - len("...")
-		for i > 0 && !utf8.RuneStart(s[i]) {
+		for k := 0; k < 3 && i > 0 && !utf8.RuneStart(s[i]); k++ {
 			i--
 		}
-		s = s[:i] + "..."
+		s = s[:i]
+		truncated = true
 	}
-	//ekuma:bounded-wtf8 clipped to maxDisplayBytes for diagnostic display
-	return ToValidUTF8(poll.Bounded, String(s))
+	raw := string(s)
+	//ekuma:bounded-stdlib clipped to maxDisplayBytes for diagnostic display
+	if utf8.ValidString(raw) {
+		if truncated {
+			return raw + "..."
+		}
+		return raw
+	}
+	var out string
+	if isCanonical(raw) {
+		//ekuma:bounded-wtf8 clipped to maxDisplayBytes and verified canonical above
+		out = ToValidUTF8(poll.Bounded, String(raw))
+	} else {
+		//ekuma:bounded-alloc clipped to maxDisplayBytes for diagnostic display
+		buf := make([]byte, 0, len(raw))
+		var invalid bool
+		//ekuma:bounded-loop clipped to maxDisplayBytes for diagnostic display
+		for i := 0; i < len(raw); {
+			if raw[i] < utf8.RuneSelf {
+				buf = append(buf, raw[i])
+				i++
+				invalid = false
+				continue
+			}
+			if raw[i] == 0xED && i+2 < len(raw) && raw[i+1] >= 0xA0 && raw[i+1] <= 0xBF && raw[i+2]&0xC0 == 0x80 {
+				buf = append(buf, "\uFFFD"...)
+				i += 3
+				invalid = false
+				continue
+			}
+			r, size := utf8.DecodeRuneInString(raw[i:])
+			if r == utf8.RuneError && size == 1 {
+				if !invalid {
+					buf = append(buf, "\uFFFD"...)
+					invalid = true
+				}
+				i++
+				continue
+			}
+			//ekuma:bounded-alloc clipped to maxDisplayBytes for diagnostic display
+			buf = append(buf, raw[i:i+size]...)
+			i += size
+			invalid = false
+		}
+		out = string(buf)
+	}
+	if truncated {
+		return out + "..."
+	}
+	return out
 }
 
 // ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poller periodically over long strings.

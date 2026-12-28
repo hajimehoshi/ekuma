@@ -693,7 +693,7 @@ func hostFunction(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		defer vm.dropArgs(n)
 		for i, a := range args {
 			cx.PollAt(int64(i))
-			vm.args = append(vm.args, vm.fromEngine(cx, a))
+			vm.args = poll.Append(cx, vm.args, vm.fromEngine(cx, a))
 		}
 		cx.FinishPollAt(int64(len(args)))
 	}
@@ -740,7 +740,7 @@ func (vm *VM) withArgs(cx *engine.ExecutionContext, args []any, f func(args []va
 	}()
 	for i, a := range args {
 		cx.PollAt(int64(i))
-		vm.callArgs = append(vm.callArgs, vm.valueOf(cx, a))
+		vm.callArgs = poll.Append(cx, vm.callArgs, vm.valueOf(cx, a))
 	}
 	cx.FinishPollAt(int64(len(args)))
 	return f(vm.callArgs[n:len(vm.callArgs):len(vm.callArgs)])

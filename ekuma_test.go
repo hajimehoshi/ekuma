@@ -19,9 +19,12 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+	"unicode/utf8"
 	"weak"
 
 	"github.com/hajimehoshi/ekuma"
+	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -5804,4 +5807,160 @@ func TestArrayConcatOverflow(t *testing.T) {
 	if err != nil {
 		t.Error(err)
 	}
+}
+
+func TestPromiseCombinatorsAllocGapWatchdog(t *testing.T) {
+	const maxGap = 12 << 20
+	n := 40000
+	if testing.Short() || limits.SmallAddressSpace {
+		n = 10000
+	}
+	ctx := t.Context()
+	cases := []struct {
+		name  string
+		setup string
+		code  string
+	}{
+		{
+			name:  "all",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.all(arr);`,
+		},
+		{
+			name:  "allSettled",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.allSettled(arr);`,
+		},
+		{
+			name:  "any",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.any(arr);`,
+		},
+		{
+			name:  "race",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const arr = new Array(%d).fill(p);`, n),
+			code:  `Promise.race(arr);`,
+		},
+		{
+			name:  "allKeyed",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const obj = {}; for (let i = 0; i < %d; i++) obj["k" + i] = p;`, n),
+			code:  `Promise.allKeyed(obj);`,
+		},
+		{
+			name:  "allSettledKeyed",
+			setup: fmt.Sprintf(`const p = new Promise(() => {}); const obj = {}; for (let i = 0; i < %d; i++) obj["k" + i] = p;`, n),
+			code:  `Promise.allSettledKeyed(obj);`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vm := new(ekuma.VM)
+			setupScript, err := vm.ParseScript(ctx, "setup.js", tc.setup)
+			if err != nil {
+				t.Fatalf("ParseScript(setup): %v", err)
+			}
+			if _, err := setupScript.Evaluate(ctx); err != nil {
+				t.Fatalf("Evaluate(setup): %v", err)
+			}
+			script, err := vm.ParseScript(ctx, tc.name+".js", tc.code)
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, gap := ekuma.MeasureVMPoll(vm, 0, func() {
+				_, evalErr = script.Evaluate(ctx)
+			})
+			if evalErr != nil {
+				t.Errorf("Evaluate: %v", evalErr)
+			}
+			if polls == 0 {
+				t.Error("polls = 0, want > 0")
+			}
+			checkAllocGap(t, gap, maxGap)
+		})
+	}
+}
+
+func TestHostCallArgsAllocPoll(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("HostFunction", func(t *testing.T) {
+		vm := new(ekuma.VM)
+		hostFn := vm.FuncOf("sink", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			return nil, nil
+		})
+		if err := vm.Global().Set(ctx, "sink", hostFn); err != nil {
+			t.Fatalf("Set: %v", err)
+		}
+		n := poll.AllocLimit[ekuma.Value]() + 64
+		setup, err := vm.ParseScript(ctx, "setup.js", fmt.Sprintf(`const args = new Array(%d).fill(0);`, n))
+		if err != nil {
+			t.Fatalf("ParseScript(setup): %v", err)
+		}
+		if _, err := setup.Evaluate(ctx); err != nil {
+			t.Fatalf("Evaluate(setup): %v", err)
+		}
+		script, err := vm.ParseScript(ctx, "call.js", `sink.apply(null, args);`)
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		var evalErr error
+		polls, _ := ekuma.MeasureVMPoll(vm, 1, func() {
+			_, evalErr = script.Evaluate(ctx)
+		})
+		if !errors.Is(evalErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Evaluate error = %v (polls=%d), want ErrPollBudgetExceeded", evalErr, polls)
+		}
+	})
+
+	t.Run("WithArgs", func(t *testing.T) {
+		vm := new(ekuma.VM)
+		script, err := vm.ParseScript(ctx, "noop.js", `() => {}`)
+		if err != nil {
+			t.Fatalf("ParseScript: %v", err)
+		}
+		fn, err := script.Evaluate(ctx)
+		if err != nil {
+			t.Fatalf("Evaluate: %v", err)
+		}
+		n := poll.AllocLimit[value.Value]() + 64
+		args := make([]any, n)
+		for i := range args {
+			args[i] = 0
+		}
+		var callErr error
+		polls, _ := ekuma.MeasureVMPoll(vm, 1, func() {
+			_, callErr = fn.Invoke(ctx, args...)
+		})
+		if !errors.Is(callErr, ekuma.ErrPollBudgetExceeded) {
+			t.Errorf("Invoke error = %v (polls=%d), want ErrPollBudgetExceeded", callErr, polls)
+		}
+	})
+}
+
+func TestInvalidUTF8HostDiagnosticNames(t *testing.T) {
+	ctx := t.Context()
+
+	t.Run("SyntaxErrorScriptFile", func(t *testing.T) {
+		_, err := ekuma.ParseUnboundScript(ctx, "bad\xff\x80file.js", "let = ;")
+		var se *ekuma.SyntaxError
+		if !errors.As(err, &se) {
+			t.Fatalf("ParseUnboundScript error = %v, want *SyntaxError", err)
+		}
+		if got := se.Error(); !utf8.ValidString(got) {
+			t.Errorf("SyntaxError.Error() is not valid UTF-8: %q", got)
+		}
+	})
+
+	t.Run("SyntaxErrorModuleName", func(t *testing.T) {
+		_, err := ekuma.ParseUnboundModule(ctx, "bad\xc0\xaf\xffmod.js", "export {")
+		var se *ekuma.SyntaxError
+		if !errors.As(err, &se) {
+			t.Fatalf("ParseUnboundModule error = %v, want *SyntaxError", err)
+		}
+		if got := se.Error(); !utf8.ValidString(got) {
+			t.Errorf("SyntaxError.Error() is not valid UTF-8: %q", got)
+		}
+	})
 }

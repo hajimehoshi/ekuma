@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf16"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -1345,4 +1346,70 @@ func TestAppendJoinedPairPolls(t *testing.T) {
 	if rp.polls < 2 {
 		t.Errorf("AppendJoinedPair polls = %d, want >= 2", rp.polls)
 	}
+}
+
+func TestDisplayUTF8InvalidBytes(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "invalid_byte",
+			in:   "bad\xffname.js",
+			want: "bad\uFFFDname.js",
+		},
+		{
+			name: "invalid_continuation_and_overlong",
+			in:   "a\x80\x81b\xc0\xafc",
+			want: "a\uFFFDb\uFFFDc",
+		},
+		{
+			name: "truncated_multibyte",
+			in:   "prefix\xe2\x82",
+			want: "prefix\uFFFD",
+		},
+		{
+			name: "adjacent_lone_surrogates",
+			in:   string(wtf8.FromUTF16([]uint16{0xD800, 0xD801})),
+			want: "\uFFFD\uFFFD",
+		},
+		{
+			name: "mixed_surrogate_and_invalid_byte",
+			in:   string(wtf8.FromUTF16([]uint16{0xD800})) + "\xff",
+			want: "\uFFFD\uFFFD",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := wtf8.DisplayUTF8(tc.in)
+			if !utf8.ValidString(got) {
+				t.Errorf("DisplayUTF8(%x) = %q is not valid UTF-8", tc.in, got)
+			}
+			if got != tc.want {
+				t.Errorf("DisplayUTF8(%x) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+
+	t.Run("truncation_with_invalid_bytes", func(t *testing.T) {
+		longInvalid := strings.Repeat("\x80", 2048)
+		got := wtf8.DisplayUTF8(longInvalid)
+		if !utf8.ValidString(got) {
+			t.Errorf("DisplayUTF8(longInvalid) is not valid UTF-8: %q", got)
+		}
+		if !strings.HasSuffix(got, "...") {
+			t.Errorf("DisplayUTF8(longInvalid) = %q, want suffix ...", got)
+		}
+
+		longMixed := strings.Repeat("a", 1018) + "é\xff" + strings.Repeat("b", 100)
+		gotMixed := wtf8.DisplayUTF8(longMixed)
+		if !utf8.ValidString(gotMixed) {
+			t.Errorf("DisplayUTF8(longMixed) is not valid UTF-8: %q", gotMixed)
+		}
+		if !strings.HasSuffix(gotMixed, "...") {
+			t.Errorf("DisplayUTF8(longMixed) = %q, want suffix ...", gotMixed)
+		}
+	})
 }
