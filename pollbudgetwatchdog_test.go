@@ -2112,15 +2112,15 @@ func TestRegExpQuietKernelPollAccounting(t *testing.T) {
 		{
 			name: "NonASCIILiteralSeek",
 			setup: `
-				const s = "é".repeat(30000) + "z";
+				const ss = Array.from({length: 4}, (_, i) => "é".repeat(15000) + "z" + "é".repeat(15000) + String(i));
 				const r = /z/g;
 			`,
 			script: `
 				let count = 0;
 				for (let i = 0; i < 4; i++) {
-					r.lastIndex = 29999;
-					const m = r.exec(s);
-					if (m && m[0] === "z" && m.index === 30000) count++;
+					r.lastIndex = 14999;
+					const m = r.exec(ss[i]);
+					if (m && m[0] === "z" && m.index === 15000) count++;
 				}
 				String(count);
 			`,

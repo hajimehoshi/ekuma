@@ -850,6 +850,52 @@ func TestInterruptSubChunkLiteralRegExpReplace(t *testing.T) {
 	}
 }
 
+func TestRegExpLiteralGlobalNonASCIILinear(t *testing.T) {
+	// 10,000 repeats of "éa" = 30,000 bytes (<= 64 KiB kernel limit), 20,000 UTF-16 units.
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "exec-global",
+			src:  `var re = /a/g, n = 0; while (re.exec(s) !== null) n++; n;`,
+		},
+		{
+			name: "test-global",
+			src:  `var re = /a/g, n = 0; while (re.test(s)) n++; n;`,
+		},
+		{
+			name: "exec-sticky",
+			src:  `var re = /éa/y, n = 0; while (re.exec(s) !== null) n++; n;`,
+		},
+		{
+			name: "test-sticky",
+			src:  `var re = /éa/y, n = 0; while (re.test(s)) n++; n;`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			if _, err := runScript(cx, "setup", `var s = "éa".repeat(10000);`); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			heap.PollerStartPollWatchdog(&cx.Poller, 0, nil)
+			v, err := runScript(cx, tc.name, tc.src)
+			polls, _ := heap.PollerStopPollWatchdog(&cx.Poller)
+			if err != nil {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			if got := v.Number(); got != 10000 {
+				t.Errorf("%s: matches = %v, want 10000", tc.name, got)
+			}
+			// O(N) work over 30,000 bytes triggers only a handful of polls, whereas O(N^2)
+			// rescanning from offset 0 triggers > 2,000 polls.
+			if polls > 100 {
+				t.Errorf("%s: polls = %d, want <= 100 (O(N) non-ASCII literal scan)", tc.name, polls)
+			}
+		})
+	}
+}
+
 func TestInterruptSubChunkStringIndexOf(t *testing.T) {
 	cx := newTestContext(t)
 	if _, err := runScript(cx, "setup", `var s = "a".repeat(512 * 1024);`); err != nil {

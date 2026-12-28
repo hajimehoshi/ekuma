@@ -75,7 +75,7 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			return heap.Null, true
 		}
 		from := limits.NarrowInt(index)
-		start, end, scanned := findLiteral(text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(q, s, text, literal, matched.StringLength(), s.IsASCII(), from, flags)
 		q.ChargeWork(scanned)
 		if start < 0 {
 			q.SetRegExpLastIndex(r, heap.Number(0))
@@ -200,7 +200,7 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			q.recordRegExpMatch2(r, s, start, end)
 			return heap.True, true
 		}
-		start, end, scanned := findLiteral(text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(q, s, text, literal, matched.StringLength(), s.IsASCII(), from, flags)
 		q.ChargeWork(scanned)
 		if start < 0 {
 			q.SetRegExpLastIndex(r, heap.Number(0))
@@ -252,20 +252,23 @@ func plainMatchResult(re *regexp.Regexp) bool {
 }
 
 // findLiteral returns the UTF-16 span of the match (or -1, -1 on a miss) and the byte work scanned.
-func findLiteral(s, literal wtf8.String, literalUnits int, ascii bool, from int, flags regexp.Flags) (int, int, int) {
+func findLiteral(q Context, subject heap.Value, s, literal wtf8.String, literalUnits int, ascii bool, from int, flags regexp.Flags) (int, int, int) {
 	sticky := flags&regexp.FlagSticky != 0
 	byteOffset := from
-	seekBytes := 0
 	if !ascii && from > 0 {
-		pos := wtf8.Seek(s, wtf8.Pos{}, from)
+		var pos wtf8.Pos
+		if heap.ValueIsShortString(subject) {
+			pos = wtf8.Seek(s, wtf8.Pos{}, from)
+		} else {
+			pos = heap.ObjectSeek(heap.ValueRawObject(subject), q.realm, from)
+		}
 		byteOffset = pos.Byte
-		seekBytes = byteOffset
 		if pos.Low {
 			switch {
 			case flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0:
 				from--
 			case sticky:
-				return -1, -1, max(1, seekBytes)
+				return -1, -1, 1
 			default:
 				// A whole literal cannot start with the low half of the code point.
 				from++
@@ -284,9 +287,9 @@ func findLiteral(s, literal wtf8.String, literalUnits int, ascii bool, from int,
 				scanBytes = len(rest)
 			}
 		}
-		return -1, -1, max(1, seekBytes+scanBytes)
+		return -1, -1, max(1, scanBytes)
 	}
-	scanned := seekBytes + gap + len(literal)
+	scanned := gap + len(literal)
 	if ascii {
 		start := from + gap
 		return start, start + len(literal), max(1, scanned)
