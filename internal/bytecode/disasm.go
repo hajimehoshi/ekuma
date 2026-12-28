@@ -209,6 +209,9 @@ func (d *disassembler) appendFlags(flags InstrFlags) {
 	if flags&FlagYieldDelegate != 0 {
 		add("delegate")
 	}
+	if flags&FlagClearExtra != 0 {
+		add("clearextra")
+	}
 	d.b = append(d.b, ']')
 }
 

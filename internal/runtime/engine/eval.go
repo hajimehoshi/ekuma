@@ -27,7 +27,7 @@ const (
 	// maxCodeCacheGenEntries is the maximum number of entries in one generation of agentCodeCache.
 	maxCodeCacheGenEntries = 256
 
-	// maxCodeCacheGenBytes is the maximum source byte budget of one generation of agentCodeCache.
+	// maxCodeCacheGenBytes is the maximum byte budget of one generation of agentCodeCache.
 	maxCodeCacheGenBytes = 160 << 10
 )
 
@@ -167,12 +167,80 @@ func (cx *ExecutionContext) getCodeCache(k codeCacheKey, script *scriptOrModule)
 	return fp
 }
 
+// codeCacheEntrySize returns an estimated byte footprint for caching k and bc,
+// capped at maxCodeCacheGenBytes+1 as soon as the budget is exceeded.
+func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, script *scriptOrModule) int {
+	total := int64(len(k.params)) + int64(len(k.body)) + int64(len(script.file))
+	if total > maxCodeCacheGenBytes {
+		return maxCodeCacheGenBytes + 1
+	}
+	var pacer poll.Pacer
+	defer pacer.Flush(poller)
+	work := []*bytecode.Func{bc}
+	for len(work) > 0 {
+		pacer.Step(poller)
+		f := work[len(work)-1]
+		work = work[:len(work)-1]
+		total += 256 +
+			int64(len(f.Name)) +
+			int64(len(f.Code))*16 +
+			int64(len(f.Consts))*48 +
+			int64(len(f.Handlers))*24 +
+			int64(len(f.HandlerSpans))*16 +
+			int64(len(f.Upvals))*16 +
+			int64(len(f.Protos))*8 +
+			int64(len(f.Keys))*16 +
+			int64(len(f.ObjectLits))*24 +
+			int64(len(f.RegExps))*32 +
+			int64(len(f.EvalScopes))*64 +
+			int64(len(f.EvalEnvs))*32 +
+			int64(len(f.Positions))*8 +
+			int64(len(f.ShadowedParams))
+		if total > maxCodeCacheGenBytes {
+			return maxCodeCacheGenBytes + 1
+		}
+		for _, c := range f.Consts {
+			pacer.Step(poller)
+			total += int64(len(c.Str)) + int64(len(c.Bytes))
+			if total > maxCodeCacheGenBytes {
+				return maxCodeCacheGenBytes + 1
+			}
+		}
+		for _, key := range f.Keys {
+			pacer.Step(poller)
+			total += int64(len(key))
+			if total > maxCodeCacheGenBytes {
+				return maxCodeCacheGenBytes + 1
+			}
+		}
+		for _, lit := range f.ObjectLits {
+			pacer.Step(poller)
+			total += int64(len(lit)) * 4
+			if total > maxCodeCacheGenBytes {
+				return maxCodeCacheGenBytes + 1
+			}
+		}
+		for _, re := range f.RegExps {
+			pacer.Step(poller)
+			total += int64(len(re.Pattern)) + int64(len(re.Flags))
+			if total > maxCodeCacheGenBytes {
+				return maxCodeCacheGenBytes + 1
+			}
+		}
+		work = append(work, f.Protos...)
+	}
+	return limits.NarrowInt(total)
+}
+
 // linkDynamicCode links bc, the code compiled for k, with script. With cacheable, it also caches
 // bc for k, which must not be cached yet and whose strings must be detached.
 func (cx *ExecutionContext) linkDynamicCode(k codeCacheKey, bc *bytecode.Func, script *scriptOrModule, cacheable bool) *heap.FuncProto {
-	size := len(k.params) + len(k.body) + len(script.file)
 	// Every evaluation of a tagged template in new dynamic code has template objects of its own.
-	if !cacheable || size > maxCodeCacheGenBytes || bytecodeFuncHasTemplates(bc) {
+	if !cacheable || bytecodeFuncHasTemplates(bc) {
+		return cx.link(cx, bc, script)
+	}
+	size := codeCacheEntrySize(cx, k, bc, script)
+	if size > maxCodeCacheGenBytes {
 		return cx.link(cx, bc, script)
 	}
 	fp := cx.linkFunc(cx, bc, script, false)
@@ -363,6 +431,9 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 		regs := cx.frameRegs(fr)
 		if heap.ValueRawObject(regs[reg]) == tdzObject {
 			regs[reg] = heap.RawObjectValue(cx.newArguments(fr, true))
+			if fr.gen != nil {
+				fr.gen.extra = nil
+			}
 		}
 		return
 	}

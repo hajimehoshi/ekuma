@@ -259,6 +259,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			}
 		case bytecode.OpArguments:
 			regs[i.A] = heap.RawObjectValue(ag.active.newArguments(curFr, i.B != 0))
+			if i.Flags&bytecode.FlagClearExtra != 0 && curFr.gen != nil {
+				curFr.gen.extra = nil
+			}
 		case bytecode.OpRestArgs:
 			var rest *heap.Object
 			if int(i.B) < curFr.argc {
@@ -1753,6 +1756,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpInitialYield:
 			n := ag.frames.len() - 1
 			g := curFr.gen
+			if i.Flags&bytecode.FlagClearExtra != 0 {
+				g.extra = nil
+			}
 			g.pc = pc
 			g.scopes = curFr.scopes
 			g.state = genSuspendedStart
@@ -1774,6 +1780,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpYield, bytecode.OpAwait:
 			g := curFr.gen
 			v := regs[i.B]
+			if i.Flags&bytecode.FlagClearExtra != 0 {
+				g.extra = nil
+			}
 			if live := int(i.C); live < len(g.regs) {
 				poll.Clear(ag, g.regs[live:])
 			}

@@ -509,3 +509,31 @@ func TestAgentCodeCacheRelinksInShadowRealm(t *testing.T) {
 		t.Errorf("evaluate results = %q, want %q", got, want)
 	}
 }
+
+func TestAgentCodeCacheCompiledBytecodeBudget(t *testing.T) {
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "seed.js", `
+		globalThis.keepEval = (0, eval)("() => 'eval'");
+		globalThis.keepFunc = new Function("return 'func'");
+	`)
+	wantLen := engine.CodeCacheLen(cx)
+	wantBytes := engine.CodeCacheBytes(cx)
+	if wantLen != 2 || wantBytes == 0 {
+		t.Fatalf("initial cache state: len=%d bytes=%d, want len=2 bytes>0", wantLen, wantBytes)
+	}
+
+	// ~60 KB source that compiles to >160 KB of bytecode must not be cached or evict existing entries.
+	evalHelperTestScript(t, cx, "large-bc.js", `
+		const pad = "0,".repeat(30000);
+		(0, eval)("([" + pad + "0])");
+		new Function("return [" + pad + "0];")();
+	`)
+
+	if gotLen, gotBytes := engine.CodeCacheLen(cx), engine.CodeCacheBytes(cx); gotLen != wantLen || gotBytes != wantBytes {
+		t.Errorf("large-bytecode entries altered cache: len=%d bytes=%d, want len=%d bytes=%d", gotLen, gotBytes, wantLen, wantBytes)
+	}
+}

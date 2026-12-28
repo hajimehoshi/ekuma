@@ -447,12 +447,15 @@ func (v *validator) regs(pc int, in, x Instr, ops *operands, r Regs) error {
 
 // special validates what is particular to the instruction in at pc.
 func (v *validator) special(pc int, in Instr) error {
-	const knownFlags = FlagAccumulate | FlagUnusedResult | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound | FlagSameProp | FlagYieldDelegate
+	const knownFlags = FlagAccumulate | FlagUnusedResult | FlagUnrollIncGetIndex | FlagStrict | FlagFuseNext | FlagFuseCompound | FlagSameProp | FlagYieldDelegate | FlagClearExtra
 	if in.Flags&^knownFlags != 0 {
 		return v.errorf(pc, errValue, "unknown instruction flags %#x", uint16(in.Flags&^knownFlags))
 	}
 	if in.Flags&FlagYieldDelegate != 0 && in.Op != OpYield {
 		return v.errorf(pc, errValue, "yield-delegate flag is not allowed on %s", in.Op)
+	}
+	if in.Flags&FlagClearExtra != 0 && in.Op != OpArguments && in.Op != OpInitialYield && in.Op != OpYield && in.Op != OpAwait {
+		return v.errorf(pc, errValue, "clear-extra flag is not allowed on %s", in.Op)
 	}
 	if in.Strict() && !in.Op.SupportsStrict() {
 		return v.errorf(pc, errValue, "strict flag is not allowed on %s", in.Op)

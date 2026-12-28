@@ -163,6 +163,11 @@ const (
 	// FlagYieldDelegate marks an OpYield emitted for yield*, leaving every resume kind to the code
 	// that follows and passing the yielded result through.
 	FlagYieldDelegate
+
+	// FlagClearExtra marks an OpArguments, OpInitialYield, OpYield, or OpAwait after which no
+	// remaining instruction can read the frame's extra arguments, allowing a generator or async
+	// frame to release its extra-argument slice.
+	FlagClearExtra
 )
 
 // Instr is one instruction.

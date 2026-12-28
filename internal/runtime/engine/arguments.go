@@ -33,6 +33,9 @@ func (cx *ExecutionContext) forwardedArguments(argsReg int32) heap.Value {
 	if regs[argsReg].IsUndefined() {
 		// Only functions with a simple parameter list forward their arguments.
 		regs[argsReg] = heap.RawObjectValue(cx.newArguments(fr, !fr.fp.Strict()))
+		if fr.gen != nil {
+			fr.gen.extra = nil
+		}
 	}
 	return regs[argsReg]
 }

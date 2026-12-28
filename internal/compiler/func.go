@@ -408,7 +408,10 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 				default:
 					args := f.declare("arguments", bindVar)
 					args.id = fi.argsBinding
-					f.emit(bytecode.OpArguments, args.reg, mappedArguments(node), 0)
+					pc := f.emit(bytecode.OpArguments, args.reg, mappedArguments(node), 0)
+					if rest == nil {
+						b.Code[pc].Flags |= bytecode.FlagClearExtra
+					}
 				}
 				b.NeedsExtra = true
 			}

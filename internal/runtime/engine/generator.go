@@ -42,7 +42,7 @@ type generator struct {
 	fp   *heap.FuncProto // The linked code carries the body's bound context across suspensions.
 	this heap.Value
 	argc int
-	//ekuma:retention-policy suspended generator extra-argument slice; cleared in generator.complete
+	//ekuma:retention-policy suspended generator extra-argument slice; cleared once consumed, when dead at suspension, or in generator.complete
 	extra []heap.Value
 
 	state genState

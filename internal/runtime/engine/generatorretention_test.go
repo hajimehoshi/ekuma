@@ -391,3 +391,92 @@ func TestInitialYieldAndRestReleasesDeadParams(t *testing.T) {
 		if (r2.value !== 3 || !r2.done) throw new Error("unexpected rest return");
 	`)
 }
+
+func TestSuspendedGeneratorWithCloseUpvalsReleasesDeadTemps(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "gen-closeupvals.js", `
+		function use(x) { return x.v; }
+		function* gen() {
+			let keep = 1;
+			{
+				let captured = 2;
+				let fn = () => captured;
+				let dead = track({ v: 10 });
+				keep += use(dead);
+				yield keep;
+				keep += fn();
+			}
+			return keep;
+		}
+		var g = gen();
+		var first = g.next();
+		if (first.value !== 11 || first.done) throw new Error("unexpected first yield");
+	`)
+
+	waitForAllWeakNil(t, tracked, "dead local before OpCloseUpvals across yield")
+
+	evalHelperTestScript(t, cx, "gen-closeupvals2.js", `
+		var second = g.next();
+		if (second.value !== 13 || !second.done) throw new Error("unexpected return");
+	`)
+}
+
+func TestSuspendedGeneratorReleasesExtraArgs(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	// 1. OpArguments without rest releases gen.extra when arguments is dead across yield.
+	evalHelperTestScript(t, cx, "extra-opargs.js", `
+		function* genOpArgs(a) {
+			let n = arguments.length;
+			let copy = arguments;
+			n += copy.length;
+			yield n;
+			return a;
+		}
+		var g1 = genOpArgs(1, track({ big: 1 }), track({ big: 2 }));
+		if (g1.next().value !== 6) throw new Error("unexpected OpArguments yield");
+	`)
+	waitForAllWeakNil(t, tracked, "extra args after OpArguments")
+	evalHelperTestScript(t, cx, "extra-opargs2.js", `
+		if (g1.next().value !== 1) throw new Error("unexpected OpArguments return");
+	`)
+
+	// 2. Non-materialized OpApplyFwd releases gen.extra once dead at yield.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-applyfwd.js", `
+		function ignore() { return 5; }
+		function* genApplyFwd(a) {
+			let n = ignore.apply(null, arguments);
+			yield n;
+			return a;
+		}
+		var g2 = genApplyFwd(2, track({ big: 3 }), track({ big: 4 }));
+		if (g2.next().value !== 5) throw new Error("unexpected OpApplyFwd yield");
+	`)
+	waitForAllWeakNil(t, tracked, "extra args after non-materialized OpApplyFwd")
+	evalHelperTestScript(t, cx, "extra-applyfwd2.js", `
+		if (g2.next().value !== 2) throw new Error("unexpected OpApplyFwd return");
+	`)
+
+	// 3. Materialized forwardedArguments releases gen.extra once arguments is dead across yield.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-fwdmat.js", `
+		const custom = { apply(t, args) { return args.length; } };
+		function* genFwdMat(a) {
+			let n = custom.apply(null, arguments);
+			yield n;
+			return a;
+		}
+		var g3 = genFwdMat(3, track({ big: 5 }), track({ big: 6 }));
+		if (g3.next().value !== 3) throw new Error("unexpected materialized OpApplyFwd yield");
+	`)
+	waitForAllWeakNil(t, tracked, "extra args after materialized forwardedArguments")
+	evalHelperTestScript(t, cx, "extra-fwdmat2.js", `
+		if (g3.next().value !== 3) throw new Error("unexpected materialized OpApplyFwd return");
+	`)
+}

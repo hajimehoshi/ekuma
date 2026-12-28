@@ -183,3 +183,8 @@ func DeclareAtEvalScopesForTest() (before, after bytecode.EvalScope) {
 	i2 := f.evalSite()
 	return f.f.EvalScopes[i1], f.f.EvalScopes[i2]
 }
+
+// SuspendBitsetWithinBudget exposes suspendBitsetWithinBudget for overflow boundary tests.
+func SuspendBitsetWithinBudget(codeLen, handlerLen, numRegs int) bool {
+	return suspendBitsetWithinBudget(codeLen, handlerLen, numRegs)
+}

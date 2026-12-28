@@ -150,8 +150,8 @@ func TestEvalCacheBudget(t *testing.T) {
 		t.Errorf("eval cache has %d entries after 6 KB eval, want 1", got)
 	}
 	if _, err := runScript(cx, "budget", `
-		var pad = '0,'.repeat(30000);
-		for (var i = 0; i < 10; i++) (0, eval)('([' + pad + i + '])');
+		var pad = '/*' + 'a'.repeat(60000) + '*/';
+		for (var i = 0; i < 10; i++) (0, eval)(pad + i);
 	`); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
@@ -183,8 +183,8 @@ func TestFuncCacheBudget(t *testing.T) {
 		t.Errorf("func cache has %d entries after 6 KB Function, want 1", got)
 	}
 	if _, err := runScript(cx, "budget", `
-		var pad = '0,'.repeat(30000);
-		for (var i = 0; i < 10; i++) new Function('return [' + pad + i + '];')();
+		var pad = '/*' + 'a'.repeat(60000) + '*/';
+		for (var i = 0; i < 10; i++) new Function(pad + 'return ' + i + ';')();
 	`); err != nil {
 		t.Fatalf("runScript: %v", err)
 	}
