@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"go/ast"
 	"go/constant"
-	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -3720,18 +3719,6 @@ func TestBoundedStringConcat(t *testing.T) {
 	})
 }
 
-type unitTestImporter struct {
-	std  types.Importer
-	pkgs map[string]*types.Package
-}
-
-func (u unitTestImporter) Import(path string) (*types.Package, error) {
-	if p, ok := u.pkgs[path]; ok {
-		return p, nil
-	}
-	return u.std.Import(path)
-}
-
 func newUnitCheckedPkg(t *testing.T, pkgPath, src string) (checkedPackage, *directiveIndex) {
 	t.Helper()
 	fset := token.NewFileSet()
@@ -3740,28 +3727,54 @@ func newUnitCheckedPkg(t *testing.T, pkgPath, src string) (checkedPackage, *dire
 		t.Fatalf("parse failed: %v", err)
 	}
 
-	// Minimal synthetic internal/wtf8 package for unit tests.
-	wtf8Pkg := types.NewPackage(modulePath+"/internal/wtf8", "wtf8")
-	wtf8StrObj := types.NewTypeName(token.NoPos, wtf8Pkg, "String", nil)
-	types.NewNamed(wtf8StrObj, types.Typ[types.String], nil)
-	wtf8Pkg.Scope().Insert(wtf8StrObj)
-
-	wtf8ChunkObj := types.NewTypeName(token.NoPos, wtf8Pkg, "Chunk", nil)
-	types.NewNamed(wtf8ChunkObj, types.Typ[types.String], nil)
-	wtf8Pkg.Scope().Insert(wtf8ChunkObj)
-
-	tpObj := types.NewTypeName(token.NoPos, wtf8Pkg, "S", nil)
-	strConstraint := types.NewInterfaceType(nil, []types.Type{types.NewUnion([]*types.Term{types.NewTerm(true, types.Typ[types.String])})})
-	strConstraint.Complete()
-	tp := types.NewTypeParam(tpObj, strConstraint)
-	displaySig := types.NewSignatureType(
-		nil, nil, []*types.TypeParam{tp},
-		types.NewTuple(types.NewVar(token.NoPos, wtf8Pkg, "s", tp)),
-		types.NewTuple(types.NewVar(token.NoPos, wtf8Pkg, "", types.Typ[types.String])),
-		false,
-	)
-	wtf8Pkg.Scope().Insert(types.NewFunc(token.NoPos, wtf8Pkg, "DisplayUTF8", displaySig))
-	wtf8Pkg.MarkComplete()
+	stubPkgs := map[string]string{
+		"cmp": `package cmp
+type Ordered interface {
+	~int | ~int8 | ~int16 | ~int32 | ~int64 |
+		~uint | ~uint8 | ~uint16 | ~uint32 | ~uint64 | ~uintptr |
+		~float32 | ~float64 |
+		~string
+}
+func Compare[T Ordered](x, y T) int { return 0 }
+`,
+		"fmt": `package fmt
+func Sprintf(format string, a ...any) string { return "" }
+func Errorf(format string, a ...any) error { return nil }
+func Appendf(b []byte, format string, a ...any) []byte { return b }
+`,
+		"strconv": `package strconv
+func Itoa(i int) string { return "" }
+`,
+		"strings": `package strings
+func Compare(a, b string) int { return 0 }
+`,
+		modulePath + "/internal/wtf8": `package wtf8
+type String string
+type Chunk string
+func DisplayUTF8[S ~string](s S) string { return "" }
+`,
+	}
+	checked := map[string]*types.Package{}
+	imp := importerFunc(func(path string) (*types.Package, error) {
+		if p := checked[path]; p != nil {
+			return p, nil
+		}
+		code, ok := stubPkgs[path]
+		if !ok {
+			return nil, fmt.Errorf("unexpected import %q", path)
+		}
+		f, err := parser.ParseFile(fset, path+".go", code, 0)
+		if err != nil {
+			return nil, err
+		}
+		var cfg types.Config
+		p, err := cfg.Check(path, fset, []*ast.File{f}, nil)
+		if err != nil {
+			return nil, err
+		}
+		checked[path] = p
+		return p, nil
+	})
 
 	info := types.Info{
 		Types:      map[ast.Expr]types.TypeAndValue{},
@@ -3771,13 +3784,8 @@ func newUnitCheckedPkg(t *testing.T, pkgPath, src string) (checkedPackage, *dire
 		Instances:  map[*ast.Ident]types.Instance{},
 	}
 	cfg := types.Config{
-		Importer: unitTestImporter{
-			std: importer.Default(),
-			pkgs: map[string]*types.Package{
-				modulePath + "/internal/wtf8": wtf8Pkg,
-			},
-		},
-		Sizes: types.SizesFor("gc", "amd64"),
+		Importer: imp,
+		Sizes:    types.SizesFor("gc", "amd64"),
 	}
 	pkg, err := cfg.Check(pkgPath, fset, []*ast.File{file}, &info)
 	if err != nil {
