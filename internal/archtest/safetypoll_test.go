@@ -125,10 +125,9 @@ func TestNoNilPoll(t *testing.T) {
 // ProxyState.Target, Shape.Proto, or ExecutionContext.ProtoOf without directly invoking a
 // polling method inside the loop body.
 var unpolledChainWalkAllowlist = map[string]string{
-	"runtime/engine.diagnosticFunctionName":              "bounded to limit = 1000 bytes of prefix",
-	"runtime/engine.defaultHasInstanceCall.enterThrough": "replays already-polled bound targets and is bounded by maxNatives",
-	"runtime/engine.agent.execFast":                      "bytecode fast path yields to exec on backedge interrupts and bounds inline OpInstanceof walk to poll.Interval",
-	"runtime/internal/heap.DiagnosticDataProperty":       "diagnostic lookup cannot panic with InterruptSignal; bounded to maxDiagnosticProtoDepth",
+	"runtime/engine.diagnosticFunctionName":        "bounded to limit = 1000 bytes of prefix",
+	"runtime/engine.agent.execFast":                "bytecode fast path yields to exec on backedge interrupts and bounds inline OpInstanceof walk to poll.Interval",
+	"runtime/internal/heap.DiagnosticDataProperty": "diagnostic lookup cannot panic with InterruptSignal; bounded to maxDiagnosticProtoDepth",
 }
 
 // TestChainWalkPolling checks that loops traversing BoundFunc.Target, ProxyState.Target,
@@ -2034,13 +2033,6 @@ func newChunkAccountingChecker(t *testing.T, prog *program) *chunkAccountingChec
 		"PollerFinishPollAt",
 		"PollerChargeAlloc",
 		"ExecutionContext.proxyEnter",
-		"ExecutionContext.pushNative",
-		"ExecutionContext.Call",
-		"ExecutionContext.CallValue",
-		"ExecutionContext.IteratorStep",
-		"ExecutionContext.IteratorStepValue",
-		"ExecutionContext.iteratorStep",
-		"ExecutionContext.GetIteratorFromMethod",
 		"ExecutionContext.RunJobs",
 		"generator.resume",
 		"Context.ChargeAlloc",
@@ -2434,28 +2426,174 @@ func TestRuntimeLoopPolling(t *testing.T) {
 	})
 }
 
+// corePollFuncNames lists the engine/heap functions trusted as direct polling primitives
+// in TestRuntimeLoopPolling. Every entry is verified by TestCorePollFuncsVerified.
+var corePollFuncNames = []string{
+	"agent.Poll",
+	"agent.PollAt",
+	"agent.PollStep",
+	"Poller.Poll",
+	"PollerPollAtIndex",
+	"ExecutionContext.proxyEnter",
+	"agent.pushFrame",
+	"ExecutionContext.RunJobs",
+	"generator.resume",
+}
+
+// corePollStackBoundedEntries lists the small, audited set of stack-depth-bounded entry points
+// permitted in corePollFuncNames without directly calling Poller.Poll / agent.Poll / pacer.Step*.
+var corePollStackBoundedEntries = map[string]string{
+	"agent.pushFrame":             "enforces call-stack depth bound and polls on frame entry",
+	"generator.resume":            "enforces generator resume stack-depth bound and polls on resume",
+	"ExecutionContext.proxyEnter": "enforces proxy recursion depth bound and polls on trap entry",
+	"ExecutionContext.RunJobs":    "drains microtask queue with per-job polling",
+}
+
+// TestCorePollFuncsVerified ensures every entry in corePollFuncNames either is a root polling
+// primitive, directly invokes Poller.Poll / agent.Poll / pacer.Step*, or belongs to the small
+// documented corePollStackBoundedEntries set, preventing unpolled dispatch helpers from entering.
+func TestCorePollFuncsVerified(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		directPollTargets := map[types.Object]bool{}
+		for _, name := range []string{
+			"agent.Poll",
+			"Poller.Poll",
+			"Poller.pollOutOfLine",
+		} {
+			for _, obj := range prog.function(t, name) {
+				directPollTargets[used(obj)] = true
+			}
+		}
+		for _, fn := range pollPacerMethods(t, prog) {
+			directPollTargets[used(fn)] = true
+		}
+		for _, p := range prog.pkgs {
+			if p.path != modulePath+"/internal/poll" {
+				continue
+			}
+			for _, ifaceName := range []string{"Poller", "Mode"} {
+				if tn, ok := p.pkg.Scope().Lookup(ifaceName).(*types.TypeName); ok {
+					if iface, ok := tn.Type().Underlying().(*types.Interface); ok {
+						for m := range iface.Methods() {
+							if m.Name() == "Poll" {
+								directPollTargets[used(m)] = true
+							}
+						}
+					}
+				}
+			}
+			for _, fnName := range []string{"Step", "Steps"} {
+				if fn, ok := p.pkg.Scope().Lookup(fnName).(*types.Func); ok {
+					directPollTargets[used(fn)] = true
+				}
+			}
+			break
+		}
+
+		decls := map[types.Object]struct {
+			pkg *checkedPackage
+			fn  *ast.FuncDecl
+		}{}
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !strings.HasPrefix(p.path, modulePath) {
+				continue
+			}
+			for _, file := range p.files {
+				for _, decl := range file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || fn.Body == nil {
+						continue
+					}
+					if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok {
+						decls[used(fobj)] = struct {
+							pkg *checkedPackage
+							fn  *ast.FuncDecl
+						}{
+							pkg: p,
+							fn:  fn,
+						}
+					}
+				}
+			}
+		}
+
+		seenStackBounded := map[string]bool{}
+		for _, name := range corePollFuncNames {
+			if name == "agent.Poll" || name == "Poller.Poll" {
+				continue
+			}
+			if _, ok := corePollStackBoundedEntries[name]; ok {
+				seenStackBounded[name] = true
+				continue
+			}
+			objs := prog.function(t, name)
+			if len(objs) == 0 {
+				t.Errorf("corePollFuncNames entry %q not found", name)
+				continue
+			}
+			for _, obj := range objs {
+				d, ok := decls[used(obj)]
+				if !ok {
+					t.Errorf("corePollFuncNames entry %q has no function body", name)
+					continue
+				}
+				callsPoll := false
+				ast.Inspect(d.fn.Body, func(n ast.Node) bool {
+					if callsPoll {
+						return false
+					}
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					var id *ast.Ident
+					switch fun := ast.Unparen(call.Fun).(type) {
+					case *ast.Ident:
+						id = fun
+					case *ast.SelectorExpr:
+						id = fun.Sel
+					case *ast.IndexExpr:
+						switch x := ast.Unparen(fun.X).(type) {
+						case *ast.Ident:
+							id = x
+						case *ast.SelectorExpr:
+							id = x.Sel
+						}
+					case *ast.IndexListExpr:
+						switch x := ast.Unparen(fun.X).(type) {
+						case *ast.Ident:
+							id = x
+						case *ast.SelectorExpr:
+							id = x.Sel
+						}
+					}
+					if id != nil && directPollTargets[used(d.pkg.info.Uses[id])] {
+						callsPoll = true
+						return false
+					}
+					return true
+				})
+				if !callsPoll {
+					t.Errorf("corePollFuncNames entry %q does not directly call Poller.Poll, agent.Poll, or pacer.Step* and is not in corePollStackBoundedEntries", name)
+				}
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(corePollStackBoundedEntries)) {
+			if !seenStackBounded[name] {
+				t.Errorf("corePollStackBoundedEntries entry %q is not in corePollFuncNames", name)
+			}
+		}
+	})
+}
+
 func checkRuntimeLoopPolling(t *testing.T, prog *program, dirs *directiveIndex, chunkAcc *chunkAccountingChecker, report bool) {
 	t.Helper()
 
 	// Core polling functions and methods.
 	corePollFuncs := map[types.Object]bool{}
-	for _, name := range []string{
-		"agent.Poll",
-		"agent.PollAt",
-		"agent.PollStep",
-		"Poller.Poll",
-		"PollerPollAtIndex",
-		"ExecutionContext.proxyEnter",
-		"ExecutionContext.pushNative",
-		"agent.pushFrame",
-		"ExecutionContext.CallValue",
-		"ExecutionContext.IteratorStep",
-		"ExecutionContext.IteratorStepValue",
-		"ExecutionContext.iteratorStep",
-		"ExecutionContext.GetIteratorFromMethod",
-		"ExecutionContext.RunJobs",
-		"generator.resume",
-	} {
+	for _, name := range corePollFuncNames {
 		for _, obj := range prog.function(t, name) {
 			corePollFuncs[used(obj)] = true
 		}

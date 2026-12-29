@@ -411,8 +411,10 @@ func (cx *ExecutionContext) defineMethodProperty(home *heap.Object, e *elementDe
 // The decorators of a field or an auto-accessor add their initializers to e.dec.
 func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, extra *[]*heap.Object, metadata *heap.Object) {
 	// The decorator closest to the element applies first.
-	//ekuma:bounded-loop calls cx.CallValue on every iteration which polls when interrupted
+	var pacer poll.Pacer
 	for _, d := range slices.Backward(e.decorators) {
+		pacer.Step(cx)
+		poll.BeforeAllocFor[decorationState](cx, 1)
 		state := &decorationState{
 			initializers: extra,
 		}
@@ -471,6 +473,7 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 			}
 		}
 	}
+	pacer.Flush(cx)
 	if e.dec != nil {
 		//ekuma:bounded-stdlib reverses element decorator initializers (bounded by decorator syntax count)
 		slices.Reverse(e.dec.Initializers)
@@ -497,8 +500,10 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 		return classDef
 	}
 	name := st.name.contextValue(cx)
-	//ekuma:bounded-loop calls cx.CallValue on every iteration which polls when interrupted
+	var pacer poll.Pacer
 	for _, d := range slices.Backward(st.classDecorators) {
+		pacer.Step(cx)
+		poll.BeforeAllocFor[decorationState](cx, 1)
 		state := &decorationState{
 			initializers: &st.classInitializers,
 		}
@@ -516,6 +521,7 @@ func (cx *ExecutionContext) applyDecoratorsToClassDefinition(st *classDecoration
 			cx.ThrowTypeError("a class decorator must return a function or undefined")
 		}
 	}
+	pacer.Flush(cx)
 	st.classDecorators = nil
 	return classDef
 }

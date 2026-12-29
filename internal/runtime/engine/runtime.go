@@ -523,6 +523,7 @@ type defaultHasInstanceCall struct {
 func (call defaultHasInstanceCall) enterThrough(cx *ExecutionContext, last *heap.Object) int {
 	depth := len(cx.natives)
 	for ctor := call.receiver; ; ctor = heap.ObjectFn(ctor).Bound().Target() {
+		cx.PollStep()
 		cx.pushNative(call.method, heap.RawObjectValue(ctor), nil)
 		if ctor == last {
 			return depth
