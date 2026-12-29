@@ -16,7 +16,7 @@ func StringConstructorKernel(q Context, this, x heap.Value) (heap.Value, bool) {
 		return x, true
 	}
 	if x.IsNumber() {
-		return numberToStringWithinLimit(q, x.Number())
+		return q.NumberToString(x.Number())
 	}
 	return heap.Undefined, false
 }
@@ -25,7 +25,7 @@ func StringFromCharCodeKernel(q Context, this, x heap.Value) (heap.Value, bool) 
 	if !x.IsNumber() {
 		return heap.Undefined, false
 	}
-	s := q.unitString(uint16(numconv.ToUint32(x.Number())))
+	s := q.realm.UnitString(uint16(numconv.ToUint32(x.Number())))
 	if s.StringByteLength() > limits.StringLength() {
 		return heap.Undefined, false
 	}
@@ -100,9 +100,9 @@ func CodeUnitAt(q Context, s heap.Value, i float64) heap.Value {
 // string when s has none there.
 func UnitStringAt(q Context, s heap.Value, i float64) heap.Value {
 	if i < 0 || i >= float64(heap.RealmStringLength(q.realm, s)) {
-		return q.newString("")
+		return heap.EmptyString()
 	}
-	return q.unitString(s.UnitAt(q.realm, int(i)))
+	return q.realm.UnitString(s.UnitAt(q.realm, int(i)))
 }
 
 // SliceString returns the result of String.prototype.slice for the string s and the converted
@@ -111,7 +111,7 @@ func SliceString(q Context, s heap.Value, start, end float64) heap.Value {
 	n := heap.RealmStringLength(q.realm, s)
 	from, to := numconv.RelativeIndex(start, n), numconv.RelativeIndex(end, n)
 	if from >= to {
-		return q.newString("")
+		return heap.EmptyString()
 	}
 	return q.substring(s, from, to)
 }

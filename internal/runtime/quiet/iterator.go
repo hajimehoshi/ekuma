@@ -63,5 +63,8 @@ func StringIteratorStep(q Context, _ *heap.Object, it *stringIterator) (heap.Val
 	if it.pos >= len(it.str) {
 		it.Release()
 	}
-	return q.newString(s), true
+	if size == 1 {
+		return heap.Character(s[0]), true
+	}
+	return heap.RealmShortString(q.realm, s), true
 }

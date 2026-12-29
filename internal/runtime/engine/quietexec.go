@@ -167,10 +167,7 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 		return heap.Value{}, false
 	}
 	if !cx.disableQuietKernels && len(args) == 0 && this.IsNumber() && f == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicNumberPrototypeToString) {
-		if v := heap.RealmNumberToString(cx.realmPart, this.Number()); v.StringByteLength() <= limits.StringLength() {
-			return v, true
-		}
-		return heap.Value{}, false
+		return cx.Quiet().NumberToString(this.Number())
 	}
 	info := fn.Info()
 	if info == nil {
@@ -235,17 +232,11 @@ func (cx *ExecutionContext) concatPrimitive(x, y heap.Value, pc int) (heap.Value
 			return cx.Concat(x, y), true
 		}
 		if y.IsNumber() && x.StringByteLength() == 0 {
-			if v := heap.RealmNumberToString(cx.realmPart, y.Number()); v.StringByteLength() <= limits.StringLength() {
-				return v, true
-			}
-			return heap.Value{}, false
+			return cx.Quiet().NumberToString(y.Number())
 		}
 	}
 	if x.IsNumber() && y.IsString() && y.StringByteLength() == 0 {
-		if v := heap.RealmNumberToString(cx.realmPart, x.Number()); v.StringByteLength() <= limits.StringLength() {
-			return v, true
-		}
-		return heap.Value{}, false
+		return cx.Quiet().NumberToString(x.Number())
 	}
 	return heap.Value{}, false
 }

@@ -1644,6 +1644,7 @@ if v.IsString() {
 	if !heap.ObjectIsKnownASCII(heap.ValueRawObject(v)) {
 		quietOp = true
 	}
+	curFr.pc = pc
 	regs[i.A] = cx.UnitString(v.UnitAt(cx, int(j)))
 	continue
 }
@@ -2257,9 +2258,10 @@ it := heap.ObjectExtState(heap.ValueRawObject(regs[i.B])).(*forIn)
 if it.obj == nil || it.index >= it.indices || !heap.ObjectHasElementAt(it.obj, it.index) {
 	goto retry
 }`,
-			body: `idx := it.index
+			body: `curFr.pc = pc
+v := cx.indexString(it.index)
 it.index++
-regs[i.A] = cx.indexString(idx)
+regs[i.A] = v
 quietOp = true`,
 		},
 		{

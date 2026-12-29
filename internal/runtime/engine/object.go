@@ -26,11 +26,19 @@ const indexStringCount = 1024
 // indexString returns the string of the array index i.
 func (cx *ExecutionContext) indexString(i uint32) heap.Value {
 	if i < 10 {
+		cx.checkStringLength(1)
 		return heap.Character(byte('0' + i))
 	}
 	if i >= indexStringCount {
 		return cx.newIndexString(i)
 	}
+	n := 2
+	if i >= 1000 {
+		n = 4
+	} else if i >= 100 {
+		n = 3
+	}
+	cx.checkStringLength(n)
 	t := heap.SpaceIndexStrings(cx.space)
 	if int(i) >= len(t) {
 		//ekuma:bounded-alloc bounded by indexStringCount (1024)

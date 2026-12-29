@@ -1990,8 +1990,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 						continue
 					}
 					if heap.ObjectHasElementAt(o, j) {
+						k := ag.active.indexString(j)
 						heap.ValueUpdateNumber(&regs[i.B], float64(uint64(limit)<<26|uint64(j+1)))
-						regs[i.A] = ag.active.indexString(j)
+						regs[i.A] = k
 						continue
 					}
 				}

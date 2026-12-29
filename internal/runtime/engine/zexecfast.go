@@ -4185,6 +4185,11 @@ outer:
 						}
 						//ekuma:bounded-narrow j < 1000 fits in int on all targets
 						if j < 1000 && (packed || !heap.ObjectRaw(o).Elem(int(j)).IsHole()) {
+							if maxLen := limits.StringLength(); maxLen < 3 {
+								if maxLen < 1 || (j >= 10 && maxLen < 2) || j >= 100 {
+									break
+								}
+							}
 							heap.ValueUpdateNumber(&regs[b], idx.Number()+1)
 							if j < 100 {
 								regs[a] = heap.SmallIndexString(j)

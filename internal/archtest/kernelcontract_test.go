@@ -32,7 +32,6 @@ var shortKernelGuardedEdges = map[string]string{
 	quietPath + ".DateToStringKernel -> " + modulePath + "/internal/wtf8.FromValidUTF8":                  "guarded by len(name) <= 64 (formatted date string is << poll.Interval)",
 	quietPath + ".DateToUTCStringKernel -> (" + quietPath + ".Context).newString":                        "literal \"Invalid Date\" is << poll.Chunk",
 	quietPath + ".NumberToStringKernel1 -> (" + quietPath + ".Context).newString":                        "numconv.NumberToRadixString output is <= 1077 bytes (<< poll.Chunk)",
-	quietPath + ".StringIteratorStep -> (" + quietPath + ".Context).newString":                           "single UTF-16 code point is <= 4 bytes (<< poll.Chunk)",
 	storagePath + ".ObjectRemoveFirstElementInPlace -> (*" + storagePath + ".Object).removeFirstElement": "passes resize=false so reallocElems is unreachable",
 	storagePath + ".ObjectRemoveLastElementInPlace -> (*" + storagePath + ".Object).removeLastElement":   "passes resize=false so reallocElems is unreachable",
 }

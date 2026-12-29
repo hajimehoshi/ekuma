@@ -17,6 +17,7 @@ package quiet
 import (
 	"strings"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -77,39 +78,41 @@ func (q Context) newArrayPair(a, b heap.Value) *heap.Object {
 	return q.realm.NewArrayPair(a, b)
 }
 
-// newString is [heap.RealmPart.NewString].
-func (q Context) newString(s wtf8.String) heap.Value {
-	return q.realm.NewString(s)
+// newString returns s as a string value, declining if s exceeds the active string length limit.
+func (q Context) newString(s wtf8.String) (heap.Value, bool) {
+	if len(s) > limits.StringLength() {
+		return heap.Value{}, false
+	}
+	return q.realm.NewString(s), true
 }
 
-// newASCIIStringBytes is [heap.RealmPart.NewASCIIStringBytes].
-func (q Context) newASCIIStringBytes(b []byte) heap.Value {
-	return q.realm.NewASCIIStringBytes(b)
+// newASCIIStringBytes returns the ASCII bytes b as a string value, declining if b exceeds the active string length limit.
+func (q Context) newASCIIStringBytes(b []byte) (heap.Value, bool) {
+	if len(b) > limits.StringLength() {
+		return heap.Value{}, false
+	}
+	return q.realm.NewASCIIStringBytes(b), true
 }
 
-// newStringBytes is [heap.RealmPart.NewStringBytes].
-func (q Context) newStringBytes(b []byte) heap.Value {
-	return q.realm.NewStringBytes(b)
+// newStringBytes returns the canonical WTF-8 bytes b as a string value, declining if b exceeds the active string length limit.
+func (q Context) newStringBytes(b []byte) (heap.Value, bool) {
+	if len(b) > limits.StringLength() {
+		return heap.Value{}, false
+	}
+	return q.realm.NewStringBytes(b), true
 }
 
-// newStdBuilderString is [heap.RealmPart.NewStdBuilderString].
-func (q Context) newStdBuilderString(b *strings.Builder, ascii bool) heap.Value {
-	return q.realm.NewStdBuilderString(b, ascii)
-}
-
-// unitString is [heap.RealmPart.UnitString].
-func (q Context) unitString(u uint16) heap.Value {
-	return q.realm.UnitString(u)
+// newStdBuilderString returns b's canonical WTF-8 text as a string value, declining if it exceeds the active string length limit.
+func (q Context) newStdBuilderString(b *strings.Builder, ascii bool) (heap.Value, bool) {
+	if b.Len() > limits.StringLength() {
+		return heap.Value{}, false
+	}
+	return q.realm.NewStdBuilderString(b, ascii), true
 }
 
 // substring is [heap.RealmPart.Substring].
 func (q Context) substring(s heap.Value, start, end int) heap.Value {
 	return q.realm.Substring(s, start, end)
-}
-
-// sliceString is [heap.RealmPart.SliceString].
-func (q Context) sliceString(parent heap.Value, piece wtf8.String) heap.Value {
-	return q.realm.SliceString(parent, piece)
 }
 
 // creationContext returns the quiet context of the creation realm of o.
@@ -150,7 +153,11 @@ func (q Context) wellKnownSymbol(s heap.WellKnownSymbol) *heap.Object {
 	return q.realm.WellKnownSymbol(s)
 }
 
-// NumberToString returns Number::toString of n as a string value.
-func (q Context) NumberToString(n float64) heap.Value {
-	return heap.RealmNumberToString(q.realm, n)
+// NumberToString returns Number::toString of n as a string value, declining if it exceeds the active string length limit.
+func (q Context) NumberToString(n float64) (heap.Value, bool) {
+	v := heap.RealmNumberToString(q.realm, n)
+	if v.StringByteLength() > limits.StringLength() {
+		return heap.Value{}, false
+	}
+	return v, true
 }

@@ -273,6 +273,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 				if !heap.ObjectIsKnownASCII(heap.ValueRawObject(v)) {
 					quietOp = true
 				}
+				curFr.pc = pc
 				regs[i.A] = cx.UnitString(v.UnitAt(cx, int(j)))
 				continue
 			}
@@ -869,9 +870,10 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 			if it.obj == nil || it.index >= it.indices || !heap.ObjectHasElementAt(it.obj, it.index) {
 				goto retry
 			}
-			idx := it.index
+			curFr.pc = pc
+			v := cx.indexString(it.index)
 			it.index++
-			regs[i.A] = cx.indexString(idx)
+			regs[i.A] = v
 			quietOp = true
 		case bytecode.OpRequireCoercible:
 			if regs[i.A].IsNullish() {

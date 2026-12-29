@@ -22,7 +22,10 @@ func TestReplacedBuilderSlackCloning(t *testing.T) {
 		b.WriteString("0123456789")
 		bufPtr := unsafe.StringData(b.String())
 
-		v := quiet.ReplacedBuilder(q, &b, true)
+		v, ok := quiet.ReplacedBuilder(q, &b, true)
+		if !ok {
+			t.Fatal("ReplacedBuilder declined unexpectedly")
+		}
 		got := string(v.String())
 		if got != "0123456789" {
 			t.Errorf("got %q, want %q", got, "0123456789")
@@ -39,7 +42,10 @@ func TestReplacedBuilderSlackCloning(t *testing.T) {
 		b.WriteString(want)
 		bufPtr := unsafe.StringData(b.String())
 
-		v := quiet.ReplacedBuilder(q, &b, true)
+		v, ok := quiet.ReplacedBuilder(q, &b, true)
+		if !ok {
+			t.Fatal("ReplacedBuilder declined unexpectedly")
+		}
 		got := string(v.String())
 		if got != want {
 			t.Errorf("got len=%d, want len=%d", len(got), len(want))
@@ -62,7 +68,10 @@ func TestReplacedBuilderSlackCloning(t *testing.T) {
 		b.WriteString(want)
 		bufPtr := unsafe.StringData(b.String())
 
-		v := quiet.ReplacedBuilder(q, &b, true)
+		v, ok := quiet.ReplacedBuilder(q, &b, true)
+		if !ok {
+			t.Fatal("ReplacedBuilder declined unexpectedly")
+		}
 		got := string(v.String())
 		if got != want {
 			t.Errorf("got len=%d, want len=%d", len(got), len(want))

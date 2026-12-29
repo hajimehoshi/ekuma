@@ -357,7 +357,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 			return this, true
 		}
 		if !hasDollar {
-			return replaceOnce(q, text, start, start+len(literal), rep, ascii), true
+			return replaceOnce(q, text, start, start+len(literal), rep, ascii)
 		}
 		b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 		b.Grow(q.realm, len(text))
@@ -406,20 +406,20 @@ func shortReplacement(subject, match, replacement, maxMatches int) bool {
 	return n <= int64(min(limits.StringLength(), maxRegExpKernelBytes))
 }
 
-func replacedString(q Context, b []byte, ascii bool) heap.Value {
+func replacedString(q Context, b []byte, ascii bool) (heap.Value, bool) {
 	if ascii {
 		return q.newASCIIStringBytes(b)
 	}
 	return q.newStringBytes(b)
 }
 
-func replacedBuilder(q Context, b *strings.Builder, ascii bool) heap.Value {
+func replacedBuilder(q Context, b *strings.Builder, ascii bool) (heap.Value, bool) {
 	return q.newStdBuilderString(b, ascii)
 }
 
 const maxStackReplaceBytes = 256
 
-func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, ascii bool) heap.Value {
+func replaceOnce(q Context, text wtf8.String, start, end int, rep wtf8.String, ascii bool) (heap.Value, bool) {
 	n := len(text) - (end - start) + len(rep)
 	if n <= maxStackReplaceBytes {
 		var buf [maxStackReplaceBytes]byte
@@ -463,7 +463,7 @@ func recordLiteralMatch(q Context, r *heap.Object, s heap.Value, text wtf8.Strin
 	q.recordRegExpMatch2(r, s, start, end)
 }
 
-func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal, rep wtf8.String, ascii, global, sticky bool) heap.Value {
+func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal, rep wtf8.String, ascii, global, sticky bool) (heap.Value, bool) {
 	var gap int
 	if sticky {
 		gap = literalByteIndex(text, literal, true)
@@ -475,15 +475,20 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		if global {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 		}
-		return s
+		return s, true
 	}
 	firstStart, firstEnd := gap, gap+len(literal)
 	if !global {
-		recordLiteralMatch(q, r, s, text, firstStart, firstEnd)
 		if q.discard {
-			return heap.Undefined
+			recordLiteralMatch(q, r, s, text, firstStart, firstEnd)
+			return heap.Undefined, true
 		}
-		return replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
+		v, ok := replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
+		if !ok {
+			return heap.Undefined, false
+		}
+		recordLiteralMatch(q, r, s, text, firstStart, firstEnd)
+		return v, true
 	}
 	if q.discard {
 		lastStart, next := firstStart, firstEnd
@@ -498,7 +503,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		}
 		q.SetRegExpLastIndex(r, heap.Number(0))
 		recordLiteralMatch(q, r, s, text, lastStart, next)
-		return heap.Undefined
+		return heap.Undefined, true
 	}
 	lastStart, next := firstStart, firstEnd
 	if sticky {
@@ -508,9 +513,13 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		gap = strings.Index(string(text[next:]), string(literal))
 	}
 	if gap < 0 {
+		v, ok := replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
+		if !ok {
+			return heap.Undefined, false
+		}
 		q.SetRegExpLastIndex(r, heap.Number(0))
 		recordLiteralMatch(q, r, s, text, lastStart, next)
-		return replaceOnce(q, text, firstStart, firstEnd, rep, ascii)
+		return v, true
 	}
 	var buf [maxStackReplaceBytes]byte
 	if firstStart+len(rep) <= len(buf) {
@@ -544,9 +553,13 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		if !overflow && len(out)+len(text)-next <= len(buf) {
 			//ekuma:bounded-alloc guarded by len(out)+len(text)-next <= len(buf) (256)
 			out = append(out, text[next:]...)
+			v, ok := replacedString(q, out, ascii)
+			if !ok {
+				return heap.Undefined, false
+			}
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			recordLiteralMatch(q, r, s, text, lastStart, next)
-			return replacedString(q, out, ascii)
+			return v, true
 		}
 		var b poll.StringBuilder
 		b.Grow(q.realm, max(literalReplaceCapacity(len(text), len(literal), len(rep)), len(out)+len(text)-next))
@@ -565,12 +578,15 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 			}
 		}
 		b.WriteString(q.realm, string(text[next:]))
+		if b.Len() > limits.StringLength() {
+			return heap.Undefined, false
+		}
 		if b.Len() > len(text) {
 			q.ChargeWork(b.Len() - len(text))
 		}
 		q.SetRegExpLastIndex(r, heap.Number(0))
 		recordLiteralMatch(q, r, s, text, lastStart, next)
-		return q.realm.NewChargedBuilderString(&b, ascii)
+		return q.realm.NewChargedBuilderString(&b, ascii), true
 	}
 	var b poll.StringBuilder
 	b.Grow(q.realm, literalReplaceCapacity(len(text), len(literal), len(rep)))
@@ -588,12 +604,15 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 		}
 	}
 	b.WriteString(q.realm, string(text[next:]))
+	if b.Len() > limits.StringLength() {
+		return heap.Undefined, false
+	}
 	if b.Len() > len(text) {
 		q.ChargeWork(b.Len() - len(text))
 	}
 	q.SetRegExpLastIndex(r, heap.Number(0))
 	recordLiteralMatch(q, r, s, text, lastStart, next)
-	return q.realm.NewChargedBuilderString(&b, ascii)
+	return q.realm.NewChargedBuilderString(&b, ascii), true
 }
 
 func recordRegExpMatch(q Context, r *heap.Object, s heap.Value, groupCount int, caps []int, start, end int) {
@@ -852,7 +871,10 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 					}
 				}
 				if wellFormed {
-					return replaceLiteralRegExp(q, rx, s, text, literal, template, templateASCII, global, sticky), UnmodifiedOK
+					if v, ok := replaceLiteralRegExp(q, rx, s, text, literal, template, templateASCII, global, sticky); ok {
+						return v, UnmodifiedOK
+					}
+					return heap.Undefined, UnmodifiedDeclined
 				}
 			}
 		}
@@ -907,8 +929,11 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		if !global && !hasDollar && !q.discard && templateASCII &&
 			len(text) <= maxRegExpKernelBytes && shortReplacement(len(text), caps[1]-caps[0], len(template), 1) {
 			pacer.Flush(q.realm)
-			q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
-			return replaceOnce(q, text, caps[0], caps[1], template, true), UnmodifiedOK
+			if v, ok := replaceOnce(q, text, caps[0], caps[1], template, true); ok {
+				q.recordRegExpMatchSnapshot(rx, s, &lastMatch)
+				return v, UnmodifiedOK
+			}
+			return heap.Undefined, UnmodifiedDeclined
 		}
 		if next >= 0 {
 			if discardBounded {

@@ -9,6 +9,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
-func ReplacedBuilder(q Context, b *strings.Builder, ascii bool) heap.Value {
+func ReplacedBuilder(q Context, b *strings.Builder, ascii bool) (heap.Value, bool) {
 	return replacedBuilder(q, b, ascii)
 }

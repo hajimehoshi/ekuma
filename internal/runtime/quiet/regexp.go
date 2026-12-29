@@ -80,7 +80,7 @@ func (q Context) LastMatchCapture(s heap.Value, caps []int, i int) heap.Value {
 	if cloned {
 		return q.realm.NewOwnedString(piece)
 	}
-	return q.sliceString(s, piece)
+	return q.realm.SliceString(s, piece)
 }
 
 // RecordRegExpMatch updates the legacy static properties of %RegExp% after a match of the RegExp

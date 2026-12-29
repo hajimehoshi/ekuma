@@ -201,8 +201,8 @@ func (cx *ExecutionContext) toStringValue(v heap.Value) heap.Value {
 		return cx.ToStringValue(cx.ToPrimitive(v, HintString))
 	}
 	if v.IsNumber() {
-		s := cx.Quiet().NumberToString(v.Number())
-		if s.StringByteLength() > limits.StringLength() {
+		s, ok := cx.Quiet().NumberToString(v.Number())
+		if !ok {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return s

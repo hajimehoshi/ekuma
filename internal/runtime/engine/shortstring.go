@@ -118,6 +118,7 @@ func (cx *ExecutionContext) trimShortString(s heap.Value, start, end bool) heap.
 	if trimmedN == 0 {
 		return heap.EmptyString()
 	}
+	cx.checkStringLength(trimmedN)
 	if trimmedN == 1 && byte(trimmed) < 0x80 {
 		return heap.Character(byte(trimmed))
 	}

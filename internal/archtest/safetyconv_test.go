@@ -1066,50 +1066,68 @@ func TestMaxStringLengthBoundary(t *testing.T) {
 
 // stringConstructorUsers lists non-test functions outside internal/runtime/internal/heap that
 // intentionally call unchecked heap string constructors ((*heap.RealmPart).New*String*,
-// SharedString, SliceString, StringFromCodeUnits, CodePointsToString, heap.RealmNew*String*,
-// heap.RealmNumberToString) instead of checked ExecutionContext wrappers.
+// SharedString, SliceString, StringFromCodeUnits, CodePointsToString, UnitString,
+// heap.RealmNew*String*, heap.RealmNumberToString, heap.RealmPackedShortString,
+// heap.RealmShortString, heap.SmallIndexString, heap.Character, heap.SpaceInternIndexString)
+// instead of checked ExecutionContext wrappers.
 var stringConstructorUsers = map[string]string{
-	"runtime/engine.ExecutionContext.NewString":                    "checked wrapper: checks limits.StringLength()",
-	"runtime/engine.ExecutionContext.NewStringWithBacking":         "checked wrapper: checks limits.StringLength()",
-	"runtime/engine.ExecutionContext.NewBackedString":              "checked wrapper: checks limits.StringLength()",
-	"runtime/engine.ExecutionContext.NewOwnedString":               "checked wrapper: checks limits.StringLength()",
-	"runtime/engine.ExecutionContext.NewBuilderString":             "checked wrapper: checks limits.StringLength()",
-	"runtime/engine.ExecutionContext.NewStdBuilderString":          "checked wrapper: checks limits.StringLength()",
+	"builtin.stringAt":                                             "extracts a single code unit from an already-allocated string",
+	"builtin.stringFromCharCode":                                   "checks checkStringLength(cx, s.StringByteLength()) before returning",
+	"builtin.unitStrings":                                          "extracts single code units from an already-allocated string",
+	"runtime/engine.ExecutionContext.CodePointsToString":           "checked wrapper: checks limits.StringLength() and uses LimitedBuilder",
+	"runtime/engine.ExecutionContext.ConcatStrings":                "checks limits.StringLength() before allocating concatenated string",
+	"runtime/engine.ExecutionContext.HostString":                   "checked wrapper: checks checkHostStringLen for ThrowOnOverflow or PanicOnOverflow",
+	"runtime/engine.ExecutionContext.HostStringUnpolled":           "host API wrapper: checks mustFitHostString",
 	"runtime/engine.ExecutionContext.NewASCIIBuilderString":        "checked wrapper: checks limits.StringLength()",
-	"runtime/engine.ExecutionContext.NewChargedBuilderString":      "checked wrapper: checks limits.StringLength()",
-	"runtime/engine.ExecutionContext.NewChargedASCIIBuilderString": "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.NewASCIIStringBytes":          "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewBackedString":              "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewBuilderString":             "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewChargedASCIIBuilderString": "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewChargedBuilderString":      "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewOwnedString":               "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewStdBuilderString":          "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewString":                    "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.NewStringBytes":               "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewStringWithBacking":         "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.SharedString":                 "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.SliceString":                  "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.StringFromCodeUnits":          "checked wrapper: checks limits.StringLength() and uses LimitedBuilder",
-	"runtime/engine.ExecutionContext.CodePointsToString":           "checked wrapper: checks limits.StringLength() and uses LimitedBuilder",
-	"runtime/engine.ExecutionContext.HostString":                   "checked wrapper: checks checkHostStringLen for ThrowOnOverflow or PanicOnOverflow",
-	"runtime/engine.ExecutionContext.HostStringUnpolled":           "host API wrapper: checks mustFitHostString",
-	"runtime/engine.ExecutionContext.newErrorBacked":               "diagnostic error message clipped to limits.MaxStringLength",
-	"runtime/engine.ExecutionContext.linkFunc":                     "links compile-time template literal strings",
-	"runtime/engine.ExecutionContext.ConcatStrings":                "checks limits.StringLength() before allocating concatenated string",
 	"runtime/engine.ExecutionContext.appendString":                 "checks limits.StringLength() before allocating tail string",
 	"runtime/engine.ExecutionContext.concat":                       "checks limits.StringLength() before allocating buffered string",
 	"runtime/engine.ExecutionContext.concatASCIIBytesString":       "checks limits.StringLength() before allocating concatenated string",
-	"runtime/engine.ExecutionContext.concatPrimitive":              "checks v.StringByteLength() <= limits.StringLength() before returning",
+	"runtime/engine.ExecutionContext.concatShort":                  "checks limits.StringLength() before packing short string",
+	"runtime/engine.ExecutionContext.concatSmall":                  "checks limits.StringLength() before packing short string",
 	"runtime/engine.ExecutionContext.concatStringASCIIBytes":       "checks limits.StringLength() before allocating concatenated string",
 	"runtime/engine.ExecutionContext.concatenated":                 "caller checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.defineOwnProperty":            "extracts a single code unit from an already-allocated string",
+	"runtime/engine.ExecutionContext.getIndex":                     "extracts a single code unit from an already-allocated string",
+	"runtime/engine.ExecutionContext.getOwnProperty":               "extracts a single code unit from an already-allocated string",
+	"runtime/engine.ExecutionContext.indexString":                  "checks checkStringLength(n) before returning index string",
+	"runtime/engine.ExecutionContext.linkFunc":                     "links compile-time template literal strings",
+	"runtime/engine.ExecutionContext.mapASCII":                     "checks limits.StringLength() before packing mapped short string",
 	"runtime/engine.ExecutionContext.memoizedConcat":               "caller checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.newBuffered":                  "caller checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.newErrorBacked":               "diagnostic error message clipped to limits.MaxStringLength",
+	"runtime/engine.ExecutionContext.padShort":                     "checks limits.StringLength() before packing padded short string",
 	"runtime/engine.ExecutionContext.prependString":                "checks limits.StringLength() before allocating deque string",
-	"runtime/engine.ExecutionContext.quietCall":                    "checks v.StringByteLength() <= limits.StringLength() before returning",
-	"runtime/engine.agent.execQuiet":                               "checks v.StringByteLength() <= limits.StringLength() before returning",
-	"runtime/quiet.Context.LastMatchCapture":                       "slices an already-allocated subject string",
-	"runtime/quiet.Context.newString":                              "quiet kernel helper; callers check limits.StringLength()",
-	"runtime/quiet.Context.newASCIIStringBytes":                    "quiet kernel helper; callers check limits.StringLength()",
-	"runtime/quiet.Context.newStringBytes":                         "quiet kernel helper; callers check limits.StringLength()",
-	"runtime/quiet.Context.newStdBuilderString":                    "quiet kernel helper; callers check limits.StringLength()",
-	"runtime/quiet.Context.sliceString":                            "quiet kernel helper; callers check limits.StringLength()",
-	"runtime/quiet.Context.NumberToString":                         "quiet kernel helper; callers check limits.StringLength()",
+	"runtime/engine.ExecutionContext.repeatShort":                  "checks limits.StringLength() before packing repeated short string",
+	"runtime/engine.ExecutionContext.toWellFormedShort":            "checks limits.StringLength() before packing repaired short string",
+	"runtime/engine.ExecutionContext.trimShortString":              "checks checkStringLength(trimmedN) before packing trimmed short string",
+	"runtime/engine.agent.execFast":                                "checks limits.StringLength() on synthesized short strings; ASCII indexed reads extract from an already-allocated string",
+	"runtime/engine.agent.execQuiet":                               "extracts a single code unit from an already-allocated string",
+	"runtime/engine.agent.receiveNotificationsWith":                "settles Atomics.waitAsync promise with fixed 2-byte \"ok\" outside JS execution",
+	"runtime/quiet.Context.LastMatchCapture":                       "slices an already-allocated subject string (NewOwnedString on surrogate-split repair is <= len(text))",
+	"runtime/quiet.Context.NumberToString":                         "self-checking quiet helper: declines if byte length exceeds limits.StringLength()",
+	"runtime/quiet.Context.newASCIIStringBytes":                    "self-checking quiet helper: declines if len(b) exceeds limits.StringLength()",
+	"runtime/quiet.Context.newStdBuilderString":                    "self-checking quiet helper: declines if b.Len() exceeds limits.StringLength()",
+	"runtime/quiet.Context.newString":                              "self-checking quiet helper: declines if len(s) exceeds limits.StringLength()",
+	"runtime/quiet.Context.newStringBytes":                         "self-checking quiet helper: declines if len(b) exceeds limits.StringLength()",
 	"runtime/quiet.ReplaceUnmodified":                              "uses wtf8.LimitedBuilder bounded by limits.StringLength()",
+	"runtime/quiet.StringFromCharCodeKernel":                       "checks s.StringByteLength() <= limits.StringLength() before returning",
+	"runtime/quiet.StringIteratorStep":                             "extracts a single code point from an already-allocated string",
 	"runtime/quiet.StringReplaceKernel":                            "uses wtf8.LimitedBuilder bounded by limits.StringLength()",
-	"runtime/quiet.replaceLiteralRegExp":                           "caller checks output length against limits.StringLength()",
+	"runtime/quiet.UnitStringAt":                                   "extracts a single code unit from an already-allocated string",
+	"runtime/quiet.replaceLiteralRegExp":                           "checks b.Len() <= limits.StringLength() before NewChargedBuilderString",
 }
 
 // TestStringConstructorBoundary checks that direct references to unchecked heap string
@@ -1131,7 +1149,13 @@ func TestStringConstructorBoundary(t *testing.T) {
 
 		guarded := map[types.Object]string{}
 		for _, name := range storagePkg.Scope().Names() {
-			if (strings.HasPrefix(name, "RealmNew") && strings.Contains(name, "String")) || name == "RealmNumberToString" {
+			if (strings.HasPrefix(name, "RealmNew") && strings.Contains(name, "String")) ||
+				name == "RealmNumberToString" ||
+				name == "RealmPackedShortString" ||
+				name == "RealmShortString" ||
+				name == "SmallIndexString" ||
+				name == "Character" ||
+				name == "SpaceInternIndexString" {
 				obj := storagePkg.Scope().Lookup(name)
 				if fn, ok := obj.(*types.Func); ok {
 					guarded[used(fn)] = "runtime/internal/heap." + name
@@ -1153,7 +1177,8 @@ func TestStringConstructorBoundary(t *testing.T) {
 				name == "SharedString" ||
 				name == "SliceString" ||
 				name == "StringFromCodeUnits" ||
-				name == "CodePointsToString" {
+				name == "CodePointsToString" ||
+				name == "UnitString" {
 				guarded[used(fn)] = "(*runtime/internal/heap.RealmPart)." + name
 			}
 		}
