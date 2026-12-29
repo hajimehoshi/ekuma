@@ -250,7 +250,9 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		}
 		kws = appendCharged(poller, kws, k)
 	}
-	poll.SortFunc(poller, kws, sortChunk, compareKeyword)
+	poll.SortFunc(poller, kws, sortChunk, func(a, b Keyword) int {
+		return compareKeyword(poller, a, b)
+	})
 	t.Keywords = kws
 
 	if t.TLang.Language != "" {
@@ -263,7 +265,9 @@ func (t Tag) Canonicalize(poller poll.Poller) Tag {
 		tfs = appendCharged(poller, tfs, k)
 	}
 	pacer.Flush(poller)
-	poll.SortFunc(poller, tfs, sortChunk, compareKeyword)
+	poll.SortFunc(poller, tfs, sortChunk, func(a, b Keyword) int {
+		return compareKeyword(poller, a, b)
+	})
 	t.TFields = tfs
 
 	//ekuma:bounded-stdlib clones Others (<= 33 singletons)
@@ -343,11 +347,11 @@ func compactStrings(poller poll.Poller, s []string) []string {
 }
 
 // compareKeyword compares two keywords by Key and then Value.
-func compareKeyword(a, b Keyword) int {
+func compareKeyword(poller poll.Poller, a, b Keyword) int {
 	if c := cmp.Compare(a.Key, b.Key); c != 0 {
 		return c
 	}
-	return cmp.Compare(a.Value, b.Value)
+	return poll.CompareString(poller, a.Value, b.Value)
 }
 
 // sortChunk is the number of elements processed between two polls.

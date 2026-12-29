@@ -156,3 +156,51 @@ func TestCanonicalizeResidualWorkPolls(t *testing.T) {
 		t.Error("repeated sub-interval Canonicalize calls did not accumulate residual work to trigger Poll")
 	}
 }
+
+func TestCanonicalizeLongTFieldValuesPoll(t *testing.T) {
+	// Construct duplicate -t- fields with long shared value prefixes so sorting
+	// exercises polled string comparison in compareKeyword.
+	prefix := strings.Repeat("abcdefgh-", poll.Interval/9+16)
+	tag := locale.Tag{
+		Language: "en",
+		TFields: []locale.Keyword{
+			{
+				Key:   "d0",
+				Value: prefix + "zzzz",
+			},
+			{
+				Key:   "d0",
+				Value: prefix + "aaaa",
+			},
+		},
+	}
+
+	var polls int
+	got := tag.Canonicalize(poll.Func(func() {
+		polls++
+	}))
+	if polls == 0 {
+		t.Error("Canonicalize did not poll while comparing long -t- field values")
+	}
+	if len(got.TFields) != 2 || got.TFields[0].Value != prefix+"aaaa" || got.TFields[1].Value != prefix+"zzzz" {
+		t.Error("Canonicalize did not sort duplicate -t- fields by value")
+	}
+
+	type stopSignal struct{}
+	var cancelled bool
+	func() {
+		defer func() {
+			if r := recover(); r == (stopSignal{}) {
+				cancelled = true
+			} else if r != nil {
+				panic(r)
+			}
+		}()
+		tag.Canonicalize(poll.Func(func() {
+			panic(stopSignal{})
+		}))
+	}()
+	if !cancelled {
+		t.Error("Canonicalize did not cancel when poller panicked")
+	}
+}
