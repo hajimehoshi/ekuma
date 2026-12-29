@@ -2909,22 +2909,28 @@ func (f *fn) method(obj int32, key ast.Expr, computed bool, fnNode *ast.Function
 	k := f.propertyKey(key, computed)
 	v := f.newReg()
 	name, static := keyName(key, computed)
-	if p, ok := key.(*ast.PrivateName); ok && !computed {
-		//ekuma:bounded-wtf8 validated JS private name UTF-8
-		name, static = wtf8.String("#"+p.Name), true
-	}
 	prefix := int32(bytecode.NamePrefixNone)
+	var namePrefix wtf8.String
 	switch kind {
 	case ast.PropertyGet:
 		prefix = bytecode.NamePrefixGet
-		if static {
-			name = "get " + name
-		}
+		namePrefix = "get "
 	case ast.PropertySet:
 		prefix = bytecode.NamePrefixSet
-		if static {
-			name = "set " + name
+		namePrefix = "set "
+	}
+	if p, ok := key.(*ast.PrivateName); ok && !computed {
+		var pfx wtf8.String = "#"
+		switch kind {
+		case ast.PropertyGet:
+			pfx = "get #"
+		case ast.PropertySet:
+			pfx = "set #"
 		}
+		name = f.prefixName(key, pfx, identWTF8(p.Name))
+		static = true
+	} else if static && namePrefix != "" {
+		name = f.prefixName(key, namePrefix, name)
 	}
 	p := f.closure(fnNode, v, name)
 	if !static {

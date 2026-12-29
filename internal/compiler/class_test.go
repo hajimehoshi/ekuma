@@ -8,20 +8,34 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+func hasFuncName(fn *bytecode.Func, want wtf8.String) bool {
+	if fn.Name == want {
+		return true
+	}
+	for _, sub := range fn.Protos {
+		if hasFuncName(sub, want) {
+			return true
+		}
+	}
+	return false
+}
+
 func TestClassNameConcatLimit(t *testing.T) {
 	prev := limits.SetStringLength(16)
 	defer limits.SetStringLength(prev)
 
 	cases := []struct {
-		name    string
-		src     string
-		wantErr bool
+		name     string
+		src      string
+		wantErr  bool
+		wantName wtf8.String
 	}{
 		{
 			name:    "PrivateFieldFits",
@@ -34,9 +48,10 @@ func TestClassNameConcatLimit(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:    "PrivateGetterFits",
-			src:     `class C { get #` + strings.Repeat("a", 11) + `() {} }`,
-			wantErr: false,
+			name:     "PrivateGetterFits",
+			src:      `class C { get #` + strings.Repeat("a", 11) + `() {} }`,
+			wantErr:  false,
+			wantName: wtf8.String("get #" + strings.Repeat("a", 11)),
 		},
 		{
 			name:    "PrivateGetterExceeds",
@@ -46,6 +61,72 @@ func TestClassNameConcatLimit(t *testing.T) {
 		{
 			name:    "PrivateSetterExceeds",
 			src:     `class C { set #` + strings.Repeat("a", 12) + `(v) {} }`,
+			wantErr: true,
+		},
+		{
+			name:     "PublicClassGetterIdentFits",
+			src:      `class C { get ` + strings.Repeat("a", 12) + `() {} }`,
+			wantErr:  false,
+			wantName: wtf8.String("get " + strings.Repeat("a", 12)),
+		},
+		{
+			name:    "PublicClassGetterIdentExceeds",
+			src:     `class C { get ` + strings.Repeat("a", 13) + `() {} }`,
+			wantErr: true,
+		},
+		{
+			name:     "PublicClassSetterIdentFits",
+			src:      `class C { set ` + strings.Repeat("a", 12) + `(v) {} }`,
+			wantErr:  false,
+			wantName: wtf8.String("set " + strings.Repeat("a", 12)),
+		},
+		{
+			name:    "PublicClassSetterIdentExceeds",
+			src:     `class C { set ` + strings.Repeat("a", 13) + `(v) {} }`,
+			wantErr: true,
+		},
+		{
+			name:     "PublicClassGetterStringFits",
+			src:      `class C { get "` + strings.Repeat("a", 12) + `"() {} }`,
+			wantErr:  false,
+			wantName: wtf8.String("get " + strings.Repeat("a", 12)),
+		},
+		{
+			name:    "PublicClassGetterStringExceeds",
+			src:     `class C { get "` + strings.Repeat("a", 13) + `"() {} }`,
+			wantErr: true,
+		},
+		{
+			name:     "PublicClassSetterStringFits",
+			src:      `class C { set "` + strings.Repeat("a", 12) + `"(v) {} }`,
+			wantErr:  false,
+			wantName: wtf8.String("set " + strings.Repeat("a", 12)),
+		},
+		{
+			name:    "PublicClassSetterStringExceeds",
+			src:     `class C { set "` + strings.Repeat("a", 13) + `"(v) {} }`,
+			wantErr: true,
+		},
+		{
+			name:     "ObjectLiteralGetterFits",
+			src:      `({ get ` + strings.Repeat("a", 12) + `() {} })`,
+			wantErr:  false,
+			wantName: wtf8.String("get " + strings.Repeat("a", 12)),
+		},
+		{
+			name:    "ObjectLiteralGetterExceeds",
+			src:     `({ get ` + strings.Repeat("a", 13) + `() {} })`,
+			wantErr: true,
+		},
+		{
+			name:     "ObjectLiteralSetterFits",
+			src:      `({ set ` + strings.Repeat("a", 12) + `(v) {} })`,
+			wantErr:  false,
+			wantName: wtf8.String("set " + strings.Repeat("a", 12)),
+		},
+		{
+			name:    "ObjectLiteralSetterExceeds",
+			src:     `({ set ` + strings.Repeat("a", 13) + `(v) {} })`,
 			wantErr: true,
 		},
 		{
@@ -66,7 +147,7 @@ func TestClassNameConcatLimit(t *testing.T) {
 			if err != nil {
 				t.Fatalf("ParseScript: %v", err)
 			}
-			_, err = compiler.CompileScript(nil, prog, "class-limit.js")
+			fn, err := compiler.CompileScript(nil, prog, "class-limit.js")
 			if tc.wantErr {
 				if _, ok := errors.AsType[*compiler.Error](err); !ok {
 					t.Errorf("CompileScript error = %v, want *compiler.Error", err)
@@ -75,6 +156,10 @@ func TestClassNameConcatLimit(t *testing.T) {
 			}
 			if err != nil {
 				t.Errorf("CompileScript unexpected error: %v", err)
+				return
+			}
+			if tc.wantName != "" && !hasFuncName(fn, tc.wantName) {
+				t.Errorf("compiled script missing function with name %q", tc.wantName)
 			}
 		})
 	}
