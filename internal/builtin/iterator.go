@@ -1195,7 +1195,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		v, ok := cx.IteratorStepValue(r.it, r.next)
 		if !ok {
 			cx.FinishPollAt(i - 1)
-			return cx.NewBuilderString(&sb.Builder)
+			return finishLimitedBuilder(cx, &sb)
 		}
 		// The value is converted before the result grows, so the string length limit throws only
 		// after the steps of the specification for the value.
@@ -1205,7 +1205,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this value.Value, args []value.Va
 				s = cx.ToString(v)
 			})
 		}
-		if (!first && !sb.TryWriteString(cx, sep)) || !sb.TryWriteString(cx, s) {
+		if !trySyncBuilderLimit(&sb) || (!first && !sb.TryWriteString(cx, sep)) || !sb.TryWriteString(cx, s) {
 			closeAndThrowRangeError(cx, it, "invalid string length")
 		}
 		first = false

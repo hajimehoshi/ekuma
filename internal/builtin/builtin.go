@@ -1189,7 +1189,7 @@ func errorToString(cx *engine.ExecutionContext, this value.Value, args []value.V
 	b.TryWriteString(cx, name)
 	b.TryWriteString(cx, ": ")
 	b.TryWriteString(cx, msg)
-	return cx.NewBuilderString(&b.Builder)
+	return finishLimitedBuilder(cx, &b)
 }
 
 var (

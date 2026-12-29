@@ -10,6 +10,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -22,6 +23,10 @@ type decodeResult struct {
 	// read is the number of code units of the input that were consumed.
 	read  int
 	bytes []byte
+
+	// overflow is true when decoded output exceeded the buffer length limit
+	// while continuing to scan the remainder of the input for syntax errors.
+	overflow bool
 
 	// err is the message of the SyntaxError, or empty.
 	err string
@@ -108,9 +113,10 @@ func chargeByteSliceGrowth(poller poll.Poller, b []byte, add int) {
 	}
 }
 
-// decodeChunk appends the bytes of the base64 chunk of up to four values to dst. When the chunk is shorter,
-// it appends only the complete bytes and reports false if strict is set and the discarded bits are not zero.
-func decodeChunk(cx *engine.ExecutionContext, dst []byte, chunk []int, strict bool) ([]byte, bool) {
+// decodeChunk appends the bytes of the base64 chunk of up to four values to r.bytes while within
+// bufLimit, or marks r.overflow without allocating further. It reports false if strict is set and
+// the discarded bits are not zero.
+func decodeChunk(cx *engine.ExecutionContext, r *decodeResult, chunk []int, strict bool, bufLimit int) bool {
 	var v uint32
 	for i := range 4 {
 		v <<= 6
@@ -121,10 +127,17 @@ func decodeChunk(cx *engine.ExecutionContext, dst []byte, chunk []int, strict bo
 	b := [3]byte{byte(v >> 16), byte(v >> 8), byte(v)}
 	n := len(chunk) - 1
 	if strict && n < 3 && b[n] != 0 {
-		return dst, false
+		return false
 	}
-	chargeByteSliceGrowth(cx, dst, n)
-	return append(dst, b[:n]...), true
+	if !r.overflow {
+		if n > bufLimit-len(r.bytes) {
+			r.overflow = true
+		} else {
+			chargeByteSliceGrowth(cx, r.bytes, n)
+			r.bytes = append(r.bytes, b[:n]...)
+		}
+	}
+	return true
 }
 
 // decodeRun is the number of bytes of the input that a decoder reads between two checks for an
@@ -135,12 +148,12 @@ const decodeRun = 1 << 16
 const maxInitialDecodeCap = decodeRun
 
 // fromBase64 implements FromBase64 for the string s, which may contain any bytes of WTF-8.
-func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkHandling wtf8.String, maxLength int) decodeResult {
+func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkHandling wtf8.String, maxLength, bufLimit int) decodeResult {
 	var r decodeResult
 	if maxLength == 0 {
 		return r
 	}
-	initCap := min(maxLength, len(s)/4*3+3, maxInitialDecodeCap)
+	initCap := min(maxLength, bufLimit, len(s)/4*3+3, maxInitialDecodeCap)
 	r.bytes = poll.MakeSliceCap[byte](cx, 0, initCap)
 	values := &base64Values
 	if url {
@@ -152,7 +165,7 @@ func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkH
 	var polled bool
 	for {
 		var done bool
-		i, chunk, done = fromBase64Run(cx, s, i, i+decodeRun, values, lastChunkHandling, maxLength, &r, chunk)
+		i, chunk, done = fromBase64Run(cx, s, i, i+decodeRun, values, lastChunkHandling, maxLength, bufLimit, &r, chunk)
 		if done {
 			if !polled {
 				if initCap < poll.WorkThreshold && i >= poll.WorkThreshold {
@@ -171,7 +184,7 @@ func fromBase64(cx *engine.ExecutionContext, s wtf8.String, url bool, lastChunkH
 // fromBase64Run is fromBase64 from the index i, with the chunk of values read so far, up to about
 // the index stop. It returns where it stopped and the chunk then, and reports whether r is the
 // result.
-func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, values *[256]int8, lastChunkHandling wtf8.String, maxLength int, r *decodeResult, chunk []int) (int, []int, bool) {
+func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, values *[256]int8, lastChunkHandling wtf8.String, maxLength, bufLimit int, r *decodeResult, chunk []int) (int, []int, bool) {
 	for {
 		if i >= stop {
 			return i, chunk, false
@@ -185,9 +198,15 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 				if a|b|c|d < 0 {
 					break
 				}
-				v := uint32(a)<<18 | uint32(b)<<12 | uint32(c)<<6 | uint32(d)
-				chargeByteSliceGrowth(cx, r.bytes, 3)
-				r.bytes = append(r.bytes, byte(v>>16), byte(v>>8), byte(v))
+				if !r.overflow {
+					if 3 > bufLimit-len(r.bytes) {
+						r.overflow = true
+					} else {
+						v := uint32(a)<<18 | uint32(b)<<12 | uint32(c)<<6 | uint32(d)
+						chargeByteSliceGrowth(cx, r.bytes, 3)
+						r.bytes = append(r.bytes, byte(v>>16), byte(v>>8), byte(v))
+					}
+				}
 				i += 4
 				r.read = i
 			}
@@ -209,7 +228,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 						r.err = "the base64 string ends with a single character"
 						return i, chunk, true
 					}
-					r.bytes, _ = decodeChunk(cx, r.bytes, chunk, false)
+					decodeChunk(cx, r, chunk, false, bufLimit)
 				default:
 					r.err = "the base64 string ends with an incomplete chunk"
 					return i, chunk, true
@@ -242,9 +261,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 				r.err = "unexpected characters after the padding of the base64 string"
 				return i, chunk, true
 			}
-			var ok bool
-			r.bytes, ok = decodeChunk(cx, r.bytes, chunk, lastChunkHandling == "strict")
-			if !ok {
+			if !decodeChunk(cx, r, chunk, lastChunkHandling == "strict", bufLimit) {
 				r.err = "the base64 string has nonzero padding bits"
 				return i, chunk, true
 			}
@@ -262,7 +279,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 		}
 		chunk = append(chunk, v)
 		if len(chunk) == 4 {
-			r.bytes, _ = decodeChunk(cx, r.bytes, chunk, false)
+			decodeChunk(cx, r, chunk, false, bufLimit)
 			chunk = chunk[:0]
 			r.read = i
 			if len(r.bytes) == maxLength {
@@ -297,7 +314,7 @@ func stringUTF16Len(cx *engine.ExecutionContext, sVal value.Value) int {
 }
 
 // fromHex implements FromHex for the string value sVal.
-func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decodeResult {
+func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength, bufLimit int) decodeResult {
 	var r decodeResult
 	if stringUTF16Len(cx, sVal)%2 != 0 {
 		r.err = "the hex string has an odd length"
@@ -306,7 +323,7 @@ func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decod
 	s := sVal.String()
 	// A character that is not ASCII starts within the first len(s)/2 pairs of bytes, and none
 	// of its bytes is a digit.
-	initCap := min(maxLength, len(s)/2, maxInitialDecodeCap)
+	initCap := min(maxLength, bufLimit, len(s)/2, maxInitialDecodeCap)
 	r.bytes = poll.MakeSliceCap[byte](cx, 0, initCap)
 	var polled bool
 	for r.read < len(s) && len(r.bytes) < maxLength && r.err == "" {
@@ -314,7 +331,7 @@ func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decod
 			cx.Poll()
 			polled = true
 		}
-		fromHexRun(cx, s, r.read+decodeRun, maxLength, &r)
+		fromHexRun(cx, s, r.read+decodeRun, maxLength, bufLimit, &r)
 	}
 	if !polled && initCap < poll.WorkThreshold && r.read >= poll.WorkThreshold {
 		poll.Work(cx, r.read)
@@ -323,7 +340,7 @@ func fromHex(cx *engine.ExecutionContext, sVal value.Value, maxLength int) decod
 }
 
 // fromHexRun is fromHex from the index r.read up to stop.
-func fromHexRun(cx *engine.ExecutionContext, s wtf8.String, stop, maxLength int, r *decodeResult) {
+func fromHexRun(cx *engine.ExecutionContext, s wtf8.String, stop, maxLength, bufLimit int, r *decodeResult) {
 	//ekuma:bounded-loop caller fromHex chunks stop - r.read <= decodeRun and calls cx.Poll() between chunks
 	for r.read < len(s) && r.read < stop && len(r.bytes) < maxLength {
 		hi, lo := hexValues[s[r.read]], hexValues[s[r.read+1]]
@@ -332,8 +349,14 @@ func fromHexRun(cx *engine.ExecutionContext, s wtf8.String, stop, maxLength int,
 			return
 		}
 		r.read += 2
-		chargeByteSliceGrowth(cx, r.bytes, 1)
-		r.bytes = append(r.bytes, byte(hi<<4|lo))
+		if !r.overflow {
+			if len(r.bytes) >= bufLimit {
+				r.overflow = true
+			} else {
+				chargeByteSliceGrowth(cx, r.bytes, 1)
+				r.bytes = append(r.bytes, byte(hi<<4|lo))
+			}
+		}
 	}
 }
 
@@ -482,17 +505,25 @@ func initUint8ArrayBase64(cx *engine.ExecutionContext) {
 func uint8ArrayFromBase64(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := encodedStringArg(cx, args)
 	url, last := base64DecodeOptions(cx, arg(args, 1))
-	r := fromBase64(cx, s, url, last, math.MaxInt)
+	bufLimit := limits.ClampInt(limits.BufferLength(), 0, math.MaxInt)
+	r := fromBase64(cx, s, url, last, math.MaxInt, bufLimit)
 	if r.err != "" {
 		cx.ThrowSyntaxError(r.err)
+	}
+	if r.overflow {
+		cx.ThrowRangeError("invalid array buffer length")
 	}
 	return newUint8Array(cx, r.bytes)
 }
 
 func uint8ArrayFromHex(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	r := fromHex(cx, encodedStringValueArg(cx, args), math.MaxInt)
+	bufLimit := limits.ClampInt(limits.BufferLength(), 0, math.MaxInt)
+	r := fromHex(cx, encodedStringValueArg(cx, args), math.MaxInt, bufLimit)
 	if r.err != "" {
 		cx.ThrowSyntaxError(r.err)
+	}
+	if r.overflow {
+		cx.ThrowRangeError("invalid array buffer length")
 	}
 	return newUint8Array(cx, r.bytes)
 }
@@ -503,7 +534,7 @@ func uint8ArraySetFromBase64(cx *engine.ExecutionContext, this value.Value, args
 	url, last := base64DecodeOptions(cx, arg(args, 1))
 	n, ok := t.Length()
 	requireUint8ArrayInBounds(cx, ok, "setFromBase64")
-	return storeDecodeResult(cx, t, fromBase64(cx, s, url, last, n))
+	return storeDecodeResult(cx, t, fromBase64(cx, s, url, last, n, n))
 }
 
 func uint8ArraySetFromHex(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -511,7 +542,7 @@ func uint8ArraySetFromHex(cx *engine.ExecutionContext, this value.Value, args []
 	s := encodedStringValueArg(cx, args)
 	n, ok := t.Length()
 	requireUint8ArrayInBounds(cx, ok, "setFromHex")
-	return storeDecodeResult(cx, t, fromHex(cx, s, n))
+	return storeDecodeResult(cx, t, fromHex(cx, s, n, n))
 }
 
 func uint8ArrayToBase64(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

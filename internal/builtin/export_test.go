@@ -7,6 +7,7 @@ import (
 	"math"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -18,11 +19,13 @@ import (
 const MaxInitialDecodeCap = maxInitialDecodeCap
 
 func FromBase64CapForTest(cx *engine.ExecutionContext, s wtf8.String) int {
-	return cap(fromBase64(cx, s, false, "loose", math.MaxInt).bytes)
+	bufLimit := limits.ClampInt(limits.BufferLength(), 0, math.MaxInt)
+	return cap(fromBase64(cx, s, false, "loose", math.MaxInt, bufLimit).bytes)
 }
 
 func FromHexCapForTest(cx *engine.ExecutionContext, sVal value.Value) int {
-	return cap(fromHex(cx, sVal, math.MaxInt).bytes)
+	bufLimit := limits.ClampInt(limits.BufferLength(), 0, math.MaxInt)
+	return cap(fromHex(cx, sVal, math.MaxInt, bufLimit).bytes)
 }
 
 func MapInChunksLimitedForTest(cx *engine.ExecutionContext, s string, limit int, fLimited func(poller poll.Poller, s string, start, end, rem int) (string, bool)) (string, bool) {

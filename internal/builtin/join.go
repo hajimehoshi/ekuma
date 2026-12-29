@@ -109,6 +109,22 @@ func (jb *JoinBuilder) Len() int {
 	return jb.b.Len()
 }
 
+// syncLimit updates jb's active length limit and throws RangeError if accumulated output already exceeds it.
+func (jb *JoinBuilder) syncLimit(cx *engine.ExecutionContext) {
+	limit := limits.StringLength()
+	jb.b.Limit = limit
+	jb.counter.limit = int64(limit)
+	if jb.overflow {
+		if jb.counter.length > jb.counter.limit {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return
+	}
+	if jb.b.Len() > jb.b.Limit {
+		cx.ThrowRangeError("invalid string length")
+	}
+}
+
 // WriteSeparator appends one separator, throwing RangeError on overflow.
 func (jb *JoinBuilder) WriteSeparator(cx *engine.ExecutionContext) {
 	jb.WriteString(cx, jb.sep)
@@ -119,6 +135,7 @@ func (jb *JoinBuilder) WriteRepeatedSeparator(cx *engine.ExecutionContext, count
 	if count <= 0 || len(jb.sep) == 0 {
 		return
 	}
+	jb.syncLimit(cx)
 	if jb.overflow {
 		if !jb.counter.addRepeated(jb.sep, count) {
 			cx.ThrowRangeError("invalid string length")
@@ -142,6 +159,7 @@ func (jb *JoinBuilder) SkipHoles(cx *engine.ExecutionContext, o *value.Object, i
 
 // WriteString appends s, throwing RangeError on overflow.
 func (jb *JoinBuilder) WriteString(cx *engine.ExecutionContext, s wtf8.String) {
+	jb.syncLimit(cx)
 	if jb.overflow {
 		if !jb.counter.addString(s) {
 			cx.ThrowRangeError("invalid string length")
@@ -156,12 +174,23 @@ func (jb *JoinBuilder) WriteString(cx *engine.ExecutionContext, s wtf8.String) {
 // WriteValue converts v with ToString and appends it, throwing RangeError on overflow.
 func (jb *JoinBuilder) WriteValue(cx *engine.ExecutionContext, v value.Value) {
 	if jb.overflow {
-		if !jb.counter.addString(cx.ToString(v)) {
+		s := cx.ToString(v)
+		jb.syncLimit(cx)
+		if !jb.counter.addString(s) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return
 	}
-	if !tryWriteString(cx, &jb.b, v) {
+	if v.IsString() || v.IsNumber() {
+		jb.syncLimit(cx)
+		if !tryWriteString(cx, &jb.b, v) {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return
+	}
+	s := cx.ToString(v)
+	jb.syncLimit(cx)
+	if !jb.b.TryWriteString(cx, s) {
 		cx.ThrowRangeError("invalid string length")
 	}
 }
@@ -171,7 +200,7 @@ func (jb *JoinBuilder) Finish(cx *engine.ExecutionContext) value.Value {
 	if jb.overflow {
 		cx.ThrowRangeError("invalid string length")
 	}
-	return cx.NewBuilderString(&jb.b.Builder)
+	return finishLimitedBuilder(cx, &jb.b)
 }
 
 // tryWriteString writes ToString(v) to b, reporting false if it would exceed b.Limit.

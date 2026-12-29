@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -201,4 +202,86 @@ func TestBase64HexEarlyFailureBoundedCap(t *testing.T) {
 	if got := builtin.FromHexCapForTest(cx, bigInvalidHex); got > builtin.MaxInitialDecodeCap {
 		t.Errorf("fromHex invalid cap = %d, want <= %d", got, builtin.MaxInitialDecodeCap)
 	}
+}
+
+func TestBase64HexBufferLengthLimit(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	t.Run("SyntaxErrorPrecedenceAndRangeError", func(t *testing.T) {
+		prev := limits.SetBufferLength(4)
+		defer limits.SetBufferLength(prev)
+
+		cases := []struct {
+			name string
+			src  string
+			want string
+		}{
+			{
+				name: "fromBase64_fits",
+				src:  `Uint8Array.fromBase64("AAAA").length === 3 ? "ok" : "wrong"`,
+				want: "ok",
+			},
+			{
+				name: "fromBase64_overflow",
+				src:  `Uint8Array.fromBase64("AAAAAAAA")`,
+				want: "RangeError",
+			},
+			{
+				name: "fromBase64_overflow_then_invalid_char",
+				src:  `Uint8Array.fromBase64("AAAAAAAA!!!!")`,
+				want: "SyntaxError",
+			},
+			{
+				name: "fromBase64_overflow_then_strict_padding_bits",
+				src:  `Uint8Array.fromBase64("AAAAAAAAAB==", { lastChunkHandling: "strict" })`,
+				want: "SyntaxError",
+			},
+			{
+				name: "fromHex_fits",
+				src:  `Uint8Array.fromHex("00112233").length === 4 ? "ok" : "wrong"`,
+				want: "ok",
+			},
+			{
+				name: "fromHex_overflow",
+				src:  `Uint8Array.fromHex("0011223344")`,
+				want: "RangeError",
+			},
+			{
+				name: "fromHex_overflow_then_invalid_char",
+				src:  `Uint8Array.fromHex("0011223344zz")`,
+				want: "SyntaxError",
+			},
+		}
+
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(`(() => { try { return `+tc.src+`; } catch (e) { return e.name; } })()`))
+				if err != nil {
+					t.Fatalf("ParseScript: %v", err)
+				}
+				v, _, err := script.ScriptEvaluation()
+				if err != nil {
+					t.Fatalf("ScriptEvaluation: %v", err)
+				}
+				if !v.IsString() || string(v.String()) != tc.want {
+					t.Errorf("%s = %s, want %s", tc.name, value.DisplayString(v), tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("BoundedAllocationUnderSmallLimit", func(t *testing.T) {
+		bigB64 := wtf8.String(strings.Repeat("AAAA", 1<<14))
+		bigHex := cx.NewString(wtf8.String(strings.Repeat("ab", 1<<14)))
+		prev := limits.SetBufferLength(16)
+		defer limits.SetBufferLength(prev)
+
+		if got := builtin.FromBase64CapForTest(cx, bigB64); got > 16 {
+			t.Errorf("fromBase64 cap under BufferLength(16) = %d, want <= 16", got)
+		}
+		if got := builtin.FromHexCapForTest(cx, bigHex); got > 16 {
+			t.Errorf("fromHex cap under BufferLength(16) = %d, want <= 16", got)
+		}
+	})
 }

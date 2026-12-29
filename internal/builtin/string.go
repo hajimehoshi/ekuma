@@ -312,7 +312,7 @@ func stringRaw(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	}
 	cx.FinishPollAt(n)
 	if usingBuilder {
-		return cx.NewBuilderString(&b.Builder)
+		return finishLimitedBuilder(cx, &b)
 	}
 	return cx.ConcatStrings(parts)
 }
@@ -459,7 +459,7 @@ func stringConcat(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	}
 	cx.FinishPollAt(int64(len(args)))
 	if usingBuilder {
-		return cx.NewBuilderString(&b.Builder)
+		return finishLimitedBuilder(cx, &b)
 	}
 	return cx.ConcatStrings(parts)
 }
@@ -493,7 +493,7 @@ func stringRepeat(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		if !b.TryWriteRepeated(cx, text, int(n)) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewBuilderString(&b.Builder)
+		return finishLimitedBuilder(cx, &b)
 	}
 	if int64(int(n))*int64(byteLength) > int64(maxLen) {
 		cx.ThrowRangeError("invalid string length")
@@ -570,7 +570,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if atStart && !b.TryWriteRepeated(cx, s.String(), 1) {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewBuilderString(&b.Builder)
+		return finishLimitedBuilder(cx, &b)
 	}
 }
 
@@ -712,12 +712,14 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		// CreateHTML.
 		s := thisStringValue(cx, this, name)
-		maxLen := limits.StringLength()
-		b := wtf8.LimitedBuilder{Limit: maxLen}
+		b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 		b.WriteString("<" + tag)
 		if attr != "" {
 			v := cx.ToString(arg(args, 0))
-			b.WriteString(" " + attr + "=\"")
+			syncBuilderLimit(cx, &b)
+			if !b.TryWriteString(cx, " "+attr+"=\"") {
+				cx.ThrowRangeError("invalid string length")
+			}
 			var pacer poll.Pacer
 			for i := 0; i < len(v); {
 				pacer.Step(cx)
@@ -744,13 +746,13 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
-		if b.Len()+1+s.StringByteLength()+2+len(tag)+1 > maxLen {
+		if 1+s.StringByteLength()+2+len(tag)+1 > b.Limit-b.Len() {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if !b.TryWriteString(cx, ">") || !tryWriteString(cx, &b, s) || !b.TryWriteString(cx, "</"+tag+">") {
 			cx.ThrowRangeError("invalid string length")
 		}
-		return cx.NewBuilderString(&b.Builder)
+		return finishLimitedBuilder(cx, &b)
 	}
 }
 
@@ -1096,7 +1098,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			if end < n {
 				writeLimited(cx, &b, s.Substring(cx, end, n))
 			}
-			return cx.NewBuilderString(&b.Builder)
+			return finishLimitedBuilder(cx, &b)
 		}
 		var pacer poll.Pacer
 		// Both strings are immutable. Calling the replacer cannot change the remaining matches.
@@ -1109,6 +1111,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		for pos >= 0 {
 			pacer.Steps(cx, pos+advance-end)
 			replacement := cx.ToString(cx.Call(rep.Object(), value.Undefined, search, value.Number(float64(pos)), s))
+			syncBuilderLimit(cx, &b)
 			writeLimited(cx, &b, s.Substring(cx, end, pos))
 			writeLimited(cx, &b, replacement)
 			end = pos + searchLen
@@ -1122,7 +1125,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		if end < n {
 			writeLimited(cx, &b, s.Substring(cx, end, n))
 		}
-		return cx.NewBuilderString(&b.Builder)
+		return finishLimitedBuilder(cx, &b)
 	}
 }
 
@@ -1206,10 +1209,30 @@ func checkStringLength(cx *engine.ExecutionContext, n int) {
 	}
 }
 
+// trySyncBuilderLimit updates b.Limit to the active string length limit and reports whether b.Len() still fits.
+func trySyncBuilderLimit(b *wtf8.LimitedBuilder) bool {
+	b.Limit = limits.StringLength()
+	return b.Len() <= b.Limit
+}
+
+// syncBuilderLimit updates b.Limit to the active string length limit and throws RangeError if b.Len() exceeds it.
+func syncBuilderLimit(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder) {
+	if !trySyncBuilderLimit(b) {
+		cx.ThrowRangeError("invalid string length")
+	}
+}
+
+// finishLimitedBuilder checks b.Len() against the active string length limit and returns the built string.
+func finishLimitedBuilder(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder) value.Value {
+	checkStringLength(cx, b.Len())
+	return cx.NewBuilderString(&b.Builder)
+}
+
 // appendStringPartOrBuild appends s to the stack-backed parts slice while it fits, and
 // transitions once to a single non-shared LimitedBuilder when parts is full.
 func appendStringPartOrBuild(cx *engine.ExecutionContext, parts []value.Value, length int, b *wtf8.LimitedBuilder, usingBuilder bool, s value.Value) ([]value.Value, int, bool) {
 	if usingBuilder {
+		syncBuilderLimit(cx, b)
 		if !tryWriteString(cx, b, s) {
 			cx.ThrowRangeError("invalid string length")
 		}
@@ -1416,6 +1439,7 @@ func mapASCIICase(cx *engine.ExecutionContext, s value.Value, toUpper bool) valu
 	if first < 0 {
 		return s
 	}
+	checkStringLength(cx, len(str))
 	if len(str) <= 256 {
 		var buf [256]byte
 		copy(buf[:first], str[:first])

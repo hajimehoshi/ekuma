@@ -638,7 +638,7 @@ func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	b.TryWriteString(cx, src)
 	b.TryWriteByte(cx, '/')
 	b.TryWriteString(cx, fl)
-	return cx.NewBuilderString(&b.Builder)
+	return finishLimitedBuilder(cx, &b)
 }
 
 func regExpCompile(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -953,8 +953,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 		length:   length,
 		template: template,
 	}
-	maxLen := limits.StringLength()
-	b := wtf8.LimitedBuilder{Limit: maxLen}
+	b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
 	found := false
@@ -987,6 +986,9 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 				}
 				// When the result gets too long, the remaining matches are found before the
 				// error is thrown, as they can be observed.
+				if next >= 0 && !trySyncBuilderLimit(&b) {
+					next = -1
+				}
 				if next >= 0 {
 					if !hasDollar {
 						if caps[0] >= next {
@@ -1090,28 +1092,28 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			}
 			if next < 0 {
 				if !named.IsUndefined() && hasDollar {
-					rb := wtf8.LimitedBuilder{Limit: maxLen}
+					rb := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 					subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				}
 				continue
 			}
 			if position < next {
 				// The replacement is unused, but computing it can run JavaScript.
-				rb := wtf8.LimitedBuilder{Limit: maxLen}
+				rb := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				continue
 			}
 			if !named.IsUndefined() && hasDollar {
-				rb := wtf8.LimitedBuilder{Limit: maxLen}
+				rb := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				replacement := rb.String()
-				if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
+				if !trySyncBuilderLimit(&b) || !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
 					next = -1
 				} else {
 					next = end
 				}
 			} else {
-				if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !subst.tryWrite(cx, &b, matched, position, end, subCaptures, named) {
+				if !trySyncBuilderLimit(&b) || !b.TryWriteString(cx, s.Substring(cx, next, position)) || !subst.tryWrite(cx, &b, matched, position, end, subCaptures, named) {
 					next = -1
 				} else {
 					next = end
@@ -1135,6 +1137,9 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			callArgs = append(callArgs, named)
 		}
 		replacement := cx.ToString(cx.Call(replaceValue.Object(), value.Undefined, callArgs...))
+		if next >= 0 && !trySyncBuilderLimit(&b) {
+			next = -1
+		}
 		if next >= 0 && position >= next {
 			if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
 				next = -1
@@ -1148,10 +1153,11 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 	}
 	subst.pacer.Flush(cx)
 	if next >= length {
-		return cx.NewBuilderString(&b.Builder)
+		return finishLimitedBuilder(cx, &b)
 	}
+	syncBuilderLimit(cx, &b)
 	writeLimited(cx, &b, s.Substring(cx, next, length))
-	return cx.NewBuilderString(&b.Builder)
+	return finishLimitedBuilder(cx, &b)
 }
 
 // replaceUnmodified is regExpReplace with the string template for a RegExp object rx whose

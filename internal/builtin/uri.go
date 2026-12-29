@@ -212,7 +212,7 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 		i = uriDecodeRun(cx, &b, s, i, i+uriRun, preserveEscapeSet)
 		cx.Poll()
 	}
-	return cx.NewBuilderString(&b.Builder), true
+	return finishLimitedBuilder(cx, &b), true
 }
 
 // uriDecodeRun writes s to b from the index i on as uriDecode decodes it, up to about the index
@@ -339,7 +339,7 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
 		i = unescapeRun(cx, &b, s, i, i+uriRun)
 		cx.Poll()
 	}
-	return cx.NewBuilderString(&b.Builder), true
+	return finishLimitedBuilder(cx, &b), true
 }
 
 // unescapeRun writes s to b from the index i on as unescape converts it, up to about the index

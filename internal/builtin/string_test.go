@@ -812,3 +812,222 @@ func TestStringFromCharCodeAndCodePointAllocPoll(t *testing.T) {
 		})
 	}
 }
+
+func TestDynamicStringLimitReductionCallbacks(t *testing.T) {
+	prev := limits.SetStringLength(limits.MaxStringLength)
+	defer limits.SetStringLength(prev)
+
+	newContext := func(t *testing.T) *engine.ExecutionContext {
+		t.Helper()
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		cx.Run(func() {
+			cx.Set(cx.Global(), cx.KeyOfString("shrinkLimit"), cx.NewFunction("shrinkLimit", func(cx *engine.ExecutionContext, _ value.Value, args []value.Value) value.Value {
+				if len(args) > 0 && args[0].IsNumber() {
+					limits.SetStringLength(int(args[0].Number()))
+				}
+				return value.Undefined
+			}))
+		})
+		return cx
+	}
+
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "ArrayJoin",
+			src:  `["abcdef", { toString() { shrinkLimit(4); return ""; } }].join("")`,
+		},
+		{
+			name: "TypedArrayToLocaleString",
+			src: `(() => {
+				const orig = Number.prototype.toLocaleString;
+				let n = 0;
+				Number.prototype.toLocaleString = function() {
+					n++;
+					if (n === 1) return "abcdef";
+					shrinkLimit(4);
+					return "";
+				};
+				try {
+					return new Uint8Array([1, 2]).toLocaleString();
+				} finally {
+					Number.prototype.toLocaleString = orig;
+				}
+			})()`,
+		},
+		{
+			name: "IteratorJoinOnDone",
+			src: `(() => {
+				let step = 0;
+				const it = {
+					next() {
+						step++;
+						if (step === 1) return { value: "abcdef", done: false };
+						shrinkLimit(4);
+						return { value: undefined, done: true };
+					},
+				};
+				return Iterator.prototype.join.call(it, "");
+			})()`,
+		},
+		{
+			name: "IteratorJoinOnToString",
+			src: `(() => {
+				let closed = false;
+				let step = 0;
+				const it = {
+					next() {
+						step++;
+						if (step === 1) return { value: "abcdef", done: false };
+						if (step === 2) return { value: { toString() { shrinkLimit(4); return ""; } }, done: false };
+						return { value: undefined, done: true };
+					},
+					return() {
+						closed = true;
+						return { done: true };
+					},
+				};
+				try {
+					Iterator.prototype.join.call(it, "");
+				} catch (e) {
+					if (!closed) throw new Error("iterator not closed");
+					throw e;
+				}
+			})()`,
+		},
+		{
+			name: "StringReplaceFunctional",
+			src:  `"abcdef".replace("f", () => { shrinkLimit(4); return ""; })`,
+		},
+		{
+			name: "StringReplaceAllFunctional",
+			src:  `"abcdefX".replaceAll("X", () => { shrinkLimit(4); return ""; })`,
+		},
+		{
+			name: "RegExpReplaceFunctional",
+			src:  `"abcdef".replace(/f/g, () => { shrinkLimit(4); return ""; })`,
+		},
+		{
+			name: "RegExpReplaceNamedGroupGetter",
+			src: `(() => {
+				const rx = {
+					exec() {
+						if (this.done) return null;
+						this.done = true;
+						const res = ["x"];
+						res.index = 6;
+						res.groups = {
+							get g() {
+								shrinkLimit(4);
+								return "";
+							},
+						};
+						return res;
+					},
+				};
+				return RegExp.prototype[Symbol.replace].call(rx, "abcdefx", "$<g>");
+			})()`,
+		},
+		{
+			name: "StringHTMLAttr",
+			src:  `"ab".link({ toString() { shrinkLimit(4); return "cd"; } })`,
+		},
+		{
+			name: "StringConcatBuilder",
+			src: `(() => {
+				const args = [];
+				for (let i = 0; i < 16; i++) args.push("a");
+				args.push({ toString() { shrinkLimit(4); return ""; } });
+				return "a".concat(...args);
+			})()`,
+		},
+		{
+			name: "StringRawBuilder",
+			src: `(() => {
+				const raw = [];
+				const subs = [];
+				for (let i = 0; i < 17; i++) raw.push("a");
+				for (let i = 0; i < 15; i++) subs.push("");
+				subs.push({ toString() { shrinkLimit(4); return ""; } });
+				return String.raw({ raw }, ...subs);
+			})()`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			limits.SetStringLength(limits.MaxStringLength)
+			defer limits.SetStringLength(limits.MaxStringLength)
+			cx := newContext(t)
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(`(() => { try { `+tc.src+`; return "no error"; } catch (e) { return e instanceof RangeError ? "ok" : e.name + ": " + e.message; } })()`))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			v, _, err := script.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("ScriptEvaluation: %v", err)
+			}
+			if !v.IsString() || v.String() != "ok" {
+				t.Errorf("%s = %s, want RangeError", tc.name, value.DisplayString(v))
+			}
+		})
+	}
+}
+
+func TestMapASCIICaseDynamicStringLimit(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	setup, err := cx.ParseScript(nil, "setup.js", `
+		var lower32 = "a".repeat(32);
+		var upper32 = "A".repeat(32);
+		var lower300 = "a".repeat(300);
+		var upper300 = "A".repeat(300);
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := setup.ScriptEvaluation(); err != nil {
+		t.Fatal(err)
+	}
+
+	prev := limits.SetStringLength(4)
+	defer limits.SetStringLength(prev)
+
+	check, err := cx.ParseScript(nil, "check.js", `(() => {
+		if (lower32.toLowerCase() !== lower32) return "lower32 unchanged failed";
+		if (upper32.toUpperCase() !== upper32) return "upper32 unchanged failed";
+		if (lower300.toLowerCase() !== lower300) return "lower300 unchanged failed";
+		if (upper300.toUpperCase() !== upper300) return "upper300 unchanged failed";
+
+		for (const [name, fn] of [
+			["lower32.toUpperCase", () => lower32.toUpperCase()],
+			["upper32.toLowerCase", () => upper32.toLowerCase()],
+			["lower300.toUpperCase", () => lower300.toUpperCase()],
+			["upper300.toLowerCase", () => upper300.toLowerCase()],
+		]) {
+			let threw = false;
+			try {
+				fn();
+			} catch (e) {
+				if (!(e instanceof RangeError)) return name + " threw " + e.name;
+				threw = true;
+			}
+			if (!threw) return name + " did not throw";
+		}
+		return "ok";
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, _, err := check.ScriptEvaluation()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.IsString() || v.String() != "ok" {
+		t.Errorf("got %s, want ok", value.DisplayString(v))
+	}
+}
