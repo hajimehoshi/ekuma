@@ -12,6 +12,8 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 func TestCompileEvalEnvDepthLimit(t *testing.T) {
@@ -163,4 +165,50 @@ func TestClassFieldKeyExcludedFromDirectEval(t *testing.T) {
 		}
 	}
 	walk(fn)
+}
+
+func TestSortedBindsLongNamesPoll(t *testing.T) {
+	prefix := strings.Repeat("a", poll.Interval+16)
+	var sb strings.Builder
+	sb.WriteString("function f() {\n")
+	for i := range 8 {
+		sb.WriteString("let ")
+		sb.WriteString(prefix)
+		sb.WriteByte(byte('h' - i))
+		sb.WriteString(" = 0;\n")
+	}
+	sb.WriteString("eval('');\n}\n")
+
+	prog, err := parser.ParseScript(wtf8.String(sb.String()), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+
+	var polls int
+	if _, err := compiler.CompileScript(poll.Func(func() {
+		polls++
+	}), prog, "long-binds.js"); err != nil {
+		t.Fatalf("CompileScript: %v", err)
+	}
+	if polls == 0 {
+		t.Error("CompileScript did not poll while sorting long binding names")
+	}
+
+	type stopSignal struct{}
+	var cancelled bool
+	func() {
+		defer func() {
+			if r := recover(); r == (stopSignal{}) {
+				cancelled = true
+			} else if r != nil {
+				panic(r)
+			}
+		}()
+		_, _ = compiler.CompileScript(poll.Func(func() {
+			panic(stopSignal{})
+		}), prog, "long-binds.js")
+	}()
+	if !cancelled {
+		t.Error("CompileScript did not cancel when poller panicked during sortedBinds")
+	}
 }

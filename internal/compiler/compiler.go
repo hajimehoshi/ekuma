@@ -19,7 +19,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
@@ -1768,7 +1767,7 @@ func (s *scope) sortedBinds() []*binding {
 		return nil
 	}
 	poll.SortFunc(s.fn.c.poll, bs, poll.Interval, func(a, b *binding) int {
-		return strings.Compare(a.name, b.name)
+		return poll.CompareString(s.fn.c.poll, a.name, b.name)
 	})
 	s.sortedBindsCache = bs
 	return bs

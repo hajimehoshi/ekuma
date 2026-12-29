@@ -164,3 +164,83 @@ func TestClassNameConcatLimit(t *testing.T) {
 		})
 	}
 }
+
+func TestPrivateExprNameConcatLimit(t *testing.T) {
+	name16 := strings.Repeat("a", 16)
+	name15 := strings.Repeat("a", 15)
+
+	scope := &bytecode.EvalScope{
+		Bindings: &bytecode.EvalBindings{
+			Vars: []bytecode.EvalVar{
+				{
+					Name: "#" + name15,
+				},
+				{
+					Name: "#" + name16,
+				},
+			},
+		},
+	}
+
+	prev := limits.SetStringLength(16)
+	defer limits.SetStringLength(prev)
+
+	cases := []struct {
+		name    string
+		priv    string
+		src     string
+		wantErr bool
+	}{
+		{
+			name:    "PrivateInFits",
+			priv:    name15,
+			src:     `#` + name15 + ` in this`,
+			wantErr: false,
+		},
+		{
+			name:    "PrivateInExceeds",
+			priv:    name16,
+			src:     `#` + name16 + ` in this`,
+			wantErr: true,
+		},
+		{
+			name:    "PrivateAssignExceeds",
+			priv:    name16,
+			src:     `this.#` + name16 + ` = 1`,
+			wantErr: true,
+		},
+		{
+			name:    "PrivateMemberReadExceeds",
+			priv:    name16,
+			src:     `this.#` + name16,
+			wantErr: true,
+		},
+		{
+			name:    "PrivateMethodCallExceeds",
+			priv:    name16,
+			src:     `this.#` + name16 + `()`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := parser.ParseScript(wtf8.String(tc.src), parser.Options{
+				PrivateNames: []string{tc.priv},
+			})
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			_, err = compiler.CompileEval(nil, prog, "private-expr-limit.js", scope)
+			if tc.wantErr {
+				if _, ok := errors.AsType[*compiler.Error](err); !ok {
+					t.Errorf("CompileEval error = %v, want *compiler.Error", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Errorf("CompileEval unexpected error: %v", err)
+			}
+		})
+	}
+}

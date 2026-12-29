@@ -423,7 +423,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 	case *ast.PrivateInExpr:
 		mark := f.top
 		name := f.newReg()
-		f.loadVar("#"+e.Name.Name, name, false)
+		f.loadVar(f.privateBindName(e.Name), name, false)
 		obj := f.immediateOperand(e.Right)
 		f.emit(bytecode.OpHasPrivate, dst, obj, name)
 		f.free(mark)
@@ -1495,7 +1495,7 @@ func (f *fn) targetBefore(n *ast.MemberExpr, next ast.Expr, storeOnly, opaque, r
 	})
 	if p, ok := n.Property.(*ast.PrivateName); ok && !n.Computed {
 		t.key = f.newReg()
-		f.loadVar("#"+p.Name, t.key, false)
+		f.loadVar(f.privateBindName(p), t.key, false)
 		return t
 	}
 	if n.Computed {
@@ -1715,7 +1715,7 @@ func (f *fn) memberStep(m *ast.MemberExpr, acc, out int32) {
 	f.chainCheck(m.Optional, acc)
 	if p, ok := m.Property.(*ast.PrivateName); ok && !m.Computed {
 		name := f.newReg()
-		f.loadVar("#"+p.Name, name, false)
+		f.loadVar(f.privateBindName(p), name, false)
 		f.setPos(m.Property.Start())
 		f.emit(bytecode.OpGetPrivate, out, acc, name)
 		return
@@ -2009,7 +2009,7 @@ func (f *fn) methodProperty(c *ast.MemberExpr, base int32) {
 	switch p := c.Property.(type) {
 	case *ast.PrivateName:
 		name := f.newReg()
-		f.loadVar("#"+p.Name, name, false)
+		f.loadVar(f.privateBindName(p), name, false)
 		f.setPos(p.Start())
 		f.emit(bytecode.OpGetPrivate, base, base+1, name)
 		return
@@ -2675,7 +2675,7 @@ func (f *fn) propertyKey(key ast.Expr, computed bool) int32 {
 	case *ast.Identifier:
 		f.emit(bytecode.OpLoadK, k, f.constStr(identWTF8(key.Name)), 0)
 	case *ast.PrivateName:
-		f.loadVar("#"+key.Name, k, false)
+		f.loadVar(f.privateBindName(key), k, false)
 	default:
 		f.expr(key, k)
 		f.emit(bytecode.OpToPropertyKey, k, k, -1)
