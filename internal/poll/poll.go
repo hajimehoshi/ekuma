@@ -30,8 +30,10 @@ type Noop struct{}
 func (Noop) Poll()       {}
 func (Noop) isPollMode() {}
 
+type boundedPoller struct{}
+
 // Bounded is a no-op [Poller] for operations whose input size is statically bounded.
-var Bounded Poller = Noop{}
+var Bounded Poller = boundedPoller{}
 
 // Span is a slice bounded to at most [ChunkFor] elements.
 type Span[T any] []T
@@ -135,6 +137,7 @@ func Work(p Poller, bytes int) {
 //go:noinline
 func chargeWork(p Poller, bytes int) {
 	if p == Bounded {
+		checkBoundedWork(bytes)
 		return
 	}
 	if bytes >= Interval {
@@ -164,7 +167,11 @@ func AllocLimit[T any]() int {
 //
 //go:noinline
 func chargeAllocBytes(p Poller, bytes int64) {
-	if p == Bounded || bytes <= 0 {
+	if p == Bounded {
+		checkBoundedAllocBytes(bytes)
+		return
+	}
+	if bytes <= 0 {
 		return
 	}
 	if bytes > Interval {
@@ -178,7 +185,11 @@ func chargeAllocBytes(p Poller, bytes int64) {
 
 //go:noinline
 func chargeAllocElems(p Poller, n int64, elemSize int) {
-	if p == Bounded || n <= 0 {
+	if p == Bounded {
+		checkBoundedAllocElems(n, elemSize)
+		return
+	}
+	if n <= 0 {
 		return
 	}
 	if elemSize < 1 {
@@ -324,7 +335,11 @@ func Copy[T any](poller Poller, dst, src []T) int {
 //go:noinline
 func copySlow[T any](poller Poller, dst, src []T) int {
 	n := min(len(dst), len(src))
-	if poller == nil || poller == Bounded {
+	if poller == nil {
+		return copy(dst, src)
+	}
+	if poller == Bounded {
+		checkBoundedChunk(n, ChunkFor[T]())
 		return copy(dst, src)
 	}
 	chunk := ChunkFor[T]()
@@ -355,7 +370,11 @@ func CopyString[S ~string](poller Poller, dst []byte, src S) int {
 //go:noinline
 func copyStringSlow[S ~string](poller Poller, dst []byte, src S) int {
 	n := min(len(dst), len(src))
-	if poller == nil || poller == Bounded {
+	if poller == nil {
+		return copy(dst, src)
+	}
+	if poller == Bounded {
+		checkBoundedChunk(n, Chunk)
 		return copy(dst, src)
 	}
 	if n <= Chunk {
@@ -376,10 +395,7 @@ func copyStringSlow[S ~string](poller Poller, dst []byte, src S) int {
 // CompareString compares a and b lexicographically by byte, polling poller along a long
 // common prefix. A nil poller skips polling.
 func CompareString[S ~string](poller Poller, a, b S) int {
-	if poller == nil || poller == Bounded {
-		return cmp.Compare(a, b)
-	}
-	if min(len(a), len(b)) < WorkThreshold {
+	if poller == nil || min(len(a), len(b)) < WorkThreshold {
 		return cmp.Compare(a, b)
 	}
 	return compareStringSlow(poller, a, b)
@@ -387,6 +403,10 @@ func CompareString[S ~string](poller Poller, a, b S) int {
 
 //go:noinline
 func compareStringSlow[S ~string](poller Poller, a, b S) int {
+	if poller == Bounded {
+		checkBoundedStringCompare(min(len(a), len(b)))
+		return cmp.Compare(a, b)
+	}
 	polled := false
 	for min(len(a), len(b)) > Interval {
 		if a[:Interval] != b[:Interval] {
@@ -413,7 +433,7 @@ func EqualString[S ~string](poller Poller, a, b S) bool {
 	if len(a) != len(b) {
 		return false
 	}
-	if poller == nil || poller == Bounded || len(a) < WorkThreshold {
+	if poller == nil || len(a) < WorkThreshold {
 		return a == b
 	}
 	return equalStringSlow(poller, a, b)
@@ -421,6 +441,10 @@ func EqualString[S ~string](poller Poller, a, b S) bool {
 
 //go:noinline
 func equalStringSlow[S ~string](poller Poller, a, b S) bool {
+	if poller == Bounded {
+		checkBoundedStringCompare(len(a))
+		return a == b
+	}
 	if len(a) <= Interval {
 		chargeWork(poller, len(a))
 		return a == b
@@ -479,7 +503,12 @@ func Clear[T any](poller Poller, s []T) {
 
 //go:noinline
 func clearSlow[T any](poller Poller, s []T) {
-	if poller == nil || poller == Bounded {
+	if poller == nil {
+		clear(s)
+		return
+	}
+	if poller == Bounded {
+		checkBoundedChunk(len(s), ChunkFor[T]())
 		clear(s)
 		return
 	}

@@ -1265,7 +1265,7 @@ func (q *jobQueue) isEmpty() bool {
 }
 
 func (q *jobQueue) beforeEnqueue(poller poll.Poller) {
-	q.jobs.BeforePush(poller)
+	q.jobs.ReservePush(poller)
 }
 
 func (q *jobQueue) enqueue(poller poll.Poller, j job) {

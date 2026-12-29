@@ -5,4 +5,16 @@
 
 package poll
 
+func (boundedPoller) Poll() {}
+
 func checkSpan[T any]([]T) {}
+
+func checkBoundedWork(int) {}
+
+func checkBoundedAllocBytes(int64) {}
+
+func checkBoundedAllocElems(int64, int) {}
+
+func checkBoundedChunk(int, int) {}
+
+func checkBoundedStringCompare(int) {}

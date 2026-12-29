@@ -511,3 +511,39 @@ func TestCompareStringAndEqualString(t *testing.T) {
 		})
 	}
 }
+
+func TestBoundedWithinLimit(t *testing.T) {
+	t.Parallel()
+
+	poll.Work(poll.Bounded, poll.Interval-1)
+	poll.BeforeAllocBytes(poll.Bounded, poll.Interval)
+	poll.BeforeAllocFor[uint64](poll.Bounded, poll.AllocLimit[uint64]())
+
+	var p poll.Pacer
+	p.Steps(poll.Bounded, poll.Interval-1)
+	p.Flush(poll.Bounded)
+
+	for range poll.Ranges(poll.Bounded, poll.Interval-1, poll.Interval) {
+	}
+
+	type block [64 << 10]byte
+	chunk := poll.ChunkFor[block]()
+	src := make([]block, chunk)
+	dst := make([]block, chunk)
+	if got := poll.Copy(poll.Bounded, dst, src); got != chunk {
+		t.Errorf("Copy(Bounded) = %d, want %d", got, chunk)
+	}
+	poll.Clear(poll.Bounded, dst)
+
+	str := strings.Repeat("a", poll.Interval)
+	strDst := make([]byte, len(str))
+	if got := poll.CopyString(poll.Bounded, strDst, str); got != len(str) {
+		t.Errorf("CopyString(Bounded) = %d, want %d", got, len(str))
+	}
+	if got := poll.CompareString(poll.Bounded, str, str); got != 0 {
+		t.Errorf("CompareString(Bounded) = %d, want 0", got)
+	}
+	if !poll.EqualString(poll.Bounded, str, str) {
+		t.Error("EqualString(Bounded) = false, want true")
+	}
+}

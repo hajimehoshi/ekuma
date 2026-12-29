@@ -1158,7 +1158,7 @@ func SplitUnmodified(qx Context, r *heap.Object, re *regexp.Regexp, s heap.Value
 		return heap.Undefined, heap.FastDeclined
 	}
 	maxLen := heap.MaxValueSliceLen()
-	size := s.StringLength()
+	size := heap.RealmStringLength(qx.realm, s)
 	if size == 0 {
 		// The splitter is sticky and its lastIndex is 0, so it can only match at 0.
 		caps, err := qx.findRegExp(re, s, 0)

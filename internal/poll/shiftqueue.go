@@ -50,6 +50,15 @@ func (q *ShiftQueue[T]) BeforePush(p Poller) {
 	}
 }
 
+// ReservePush ensures room for one more element, charging and polling p before growing.
+func (q *ShiftQueue[T]) ReservePush(p Poller) {
+	if len(q.buf) == cap(q.buf) {
+		dst := MakeSliceCap[T](p, len(q.buf), q.nextCap())
+		Copy(p, dst, q.buf)
+		q.buf = dst
+	}
+}
+
 // Push appends v to the back of q, charging p before the backing slice grows.
 func (q *ShiftQueue[T]) Push(p Poller, v T) {
 	if len(q.buf) == cap(q.buf) {
