@@ -701,6 +701,17 @@ func ClearUnconditionalWrites(code []Instr, pc int, dst []uint64, limit int) {
 	}
 }
 
+// UnconditionallyWrites reports whether code[pc] unconditionally overwrites register r on normal
+// completion.
+func UnconditionallyWrites(code []Instr, pc, r int) bool {
+	in, x, ops := instrAt(code, pc)
+	meta := opcodes[in.Op].meta
+	if meta&metaUnconditionalWritesAll != 0 {
+		return ops.covers(in, x, ops.Writes, r)
+	}
+	return meta&metaUnconditionalDefA != 0 && in.A >= 0 && int(in.A) == r
+}
+
 func (ops *operands) clearRegs(in, x Instr, rs []Regs, dst []uint64, limit int) {
 	//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 	for _, r := range rs {

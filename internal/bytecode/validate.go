@@ -149,6 +149,9 @@ func validateFunc(f, parent *Func) error {
 	if err := v.positions(); err != nil {
 		return err
 	}
+	if err := v.suspendTable(); err != nil {
+		return err
+	}
 	return v.shortcuts()
 }
 
@@ -903,6 +906,52 @@ func (v *validator) shortcuts() error {
 			if err := checkParam(p, "SimpleNewWrapper.Params"); err != nil {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+func (v *validator) suspendTable() error {
+	f := v.f
+	if len(f.SuspendPCs) == 0 {
+		if f.SuspendStride != 0 || len(f.SuspendLive) != 0 {
+			return v.errorf(-1, errValue, "empty SuspendPCs with stride %d and %d words", f.SuspendStride, len(f.SuspendLive))
+		}
+		return nil
+	}
+	wantStride := (f.NumRegs + 63) / 64
+	if f.NumRegs <= 0 || f.SuspendStride != wantStride {
+		return v.errorf(-1, errValue, "suspend stride %d, want %d for %d registers", f.SuspendStride, wantStride, f.NumRegs)
+	}
+	if int64(len(f.SuspendLive)) != int64(len(f.SuspendPCs))*int64(f.SuspendStride) {
+		return v.errorf(-1, errValue, "suspend live word count %d, want %d", len(f.SuspendLive), len(f.SuspendPCs)*f.SuspendStride)
+	}
+	for i, pc := range f.SuspendPCs {
+		if pc < 0 || int(pc) >= len(f.Code) || v.extra[pc] {
+			return v.errorf(-1, errTarget, "suspend PC %d is not a valid instruction", pc)
+		}
+		if i > 0 && pc <= f.SuspendPCs[i-1] {
+			return v.errorf(int(pc), errValue, "suspend PCs not strictly increasing at index %d", i)
+		}
+		in := f.Code[pc]
+		switch in.Op {
+		case OpInitialYield:
+		case OpYield, OpAwait:
+			mask := f.SuspendLive[i*f.SuspendStride : (i+1)*f.SuspendStride]
+			for w, bits := range mask {
+				if bits == 0 {
+					continue
+				}
+				base := w * 64
+				if base >= int(in.C) {
+					return v.errorf(int(pc), errRegister, "suspend live mask sets register >= ceiling %d", in.C)
+				}
+				if rem := int(in.C) - base; rem < 64 && bits>>uint(rem) != 0 {
+					return v.errorf(int(pc), errRegister, "suspend live mask sets register >= ceiling %d", in.C)
+				}
+			}
+		default:
+			return v.errorf(int(pc), errOpcode, "suspend PC points to non-suspension opcode %s", in.Op)
 		}
 	}
 	return nil

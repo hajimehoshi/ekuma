@@ -58,15 +58,82 @@ func TestClearDeadAtSuspensionsBoundedGrowth(t *testing.T) {
 	if err := gen.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
-	// Without a linear cap, ~200 dead locals * 200 yields would insert ~40,000 OpLoadUndef instructions.
+	// Dead-register clearing at suspensions uses SuspendLiveMask instead of inserting
+	// OpLoadUndef instructions before every yield.
 	var loadUndefs int
-	for _, in := range gen.Code {
+	var yieldCount int
+	for pc, in := range gen.Code {
 		if in.Op == bytecode.OpLoadUndef {
 			loadUndefs++
 		}
+		if in.Op == bytecode.OpYield {
+			yieldCount++
+			mask := gen.SuspendLiveMask(pc)
+			if mask == nil {
+				t.Errorf("yield at pc %d has nil SuspendLiveMask", pc)
+				continue
+			}
+			// Only keep should remain live across each yield; the 200 dead locals must be 0.
+			var liveBits int
+			for _, w := range mask {
+				for x := w; x != 0; x &= x - 1 {
+					liveBits++
+				}
+			}
+			if liveBits > 2 {
+				t.Errorf("yield at pc %d has %d live bits in SuspendLiveMask, want <= 2", pc, liveBits)
+			}
+		}
 	}
-	if loadUndefs > 2000 {
-		t.Errorf("inserted %d OpLoadUndef instructions (code len %d), want bounded linear growth", loadUndefs, len(gen.Code))
+	if yieldCount != n {
+		t.Errorf("yield count = %d, want %d", yieldCount, n)
+	}
+	if loadUndefs > 10 {
+		t.Errorf("found %d OpLoadUndef instructions (code len %d), want no per-yield clearing inserts", loadUndefs, len(gen.Code))
+	}
+}
+
+func TestSuspendLiveMaskWithDynamicScope(t *testing.T) {
+	src := `
+function* g() {
+	if (false) eval("");
+	let keep = 1;
+	{
+		let dead = { big: 1 };
+		keep += dead.big;
+	}
+	yield keep;
+	return keep;
+}
+`
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	fn, err := compiler.CompileScript(nil, prog, "dynamic-scope.js")
+	if err != nil {
+		t.Fatalf("CompileScript: %v", err)
+	}
+	gen := fn.Protos[0]
+	if err := gen.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(gen.SuspendPCs) < 2 {
+		t.Fatalf("len(SuspendPCs) = %d, want >= 2 (OpInitialYield + OpYield)", len(gen.SuspendPCs))
+	}
+	var checkedYield bool
+	for pc, in := range gen.Code {
+		if in.Op != bytecode.OpYield {
+			continue
+		}
+		checkedYield = true
+		mask := gen.SuspendLiveMask(pc)
+		if mask == nil {
+			t.Errorf("OpYield at pc %d has nil SuspendLiveMask in dynamic-scope generator", pc)
+		}
+	}
+	if !checkedYield {
+		t.Error("expected OpYield in compiled generator")
 	}
 }
 

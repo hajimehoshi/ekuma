@@ -190,10 +190,12 @@ func poisonFrameRegs(regs []heap.Value, fp *heap.FuncProto) {
 func (ag *agent) checkUninitRegs(fp *heap.FuncProto, fr *frame, pc int, regs []heap.Value) {
 	nparams := fp.Nparams()
 	clearFrom := fp.ClearFrom()
-	prefixEnd := min(clearFrom, nparams+pc)
-	for r := nparams; r < prefixEnd; r++ {
-		if heap.IsUninit(regs[r]) {
-			panic(validationFailure(fp, pc, fmt.Sprintf("entry prefix register %d is still uninitialized", r)))
+	if pc <= clearFrom-nparams {
+		prefixEnd := min(clearFrom, nparams+pc)
+		for r := nparams; r < prefixEnd; r++ {
+			if heap.IsUninit(regs[r]) {
+				panic(validationFailure(fp, pc, fmt.Sprintf("entry prefix register %d is still uninitialized", r)))
+			}
 		}
 	}
 	code := fp.Code()
@@ -403,12 +405,14 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []heap.Value) {
 	code := s.fp.Code()
 	bad, reached := ag.fits(s, regs, pc, s.pc, -1)
 	if reached && bad < 0 {
+		ag.checkPostStep(s, regs, pc, s.pc, -1, -1)
 		return
 	}
 	if second := bytecode.NextPC(code, s.pc); second < len(code) {
 		if bytecode.CanFusePair(code, s.pc) {
 			b, r := ag.fits(s, regs, pc, s.pc, second)
 			if r && b < 0 {
+				ag.checkPostStep(s, regs, pc, s.pc, second, -1)
 				return
 			}
 			if r && !reached {
@@ -418,6 +422,7 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []heap.Value) {
 		if third := bytecode.NextPC(code, second); third < len(code) && bytecode.CanFuseTriple(code, s.pc) {
 			b, r := ag.fits3(s, regs, pc, s.pc, second, third)
 			if r && b < 0 {
+				ag.checkPostStep(s, regs, pc, s.pc, second, third)
 				return
 			}
 			if r && !reached {
@@ -432,6 +437,122 @@ func (ag *agent) checkInstr(s *execStep, pc int, regs []heap.Value) {
 		panic(validationFailure(s.fp, s.pc, fmt.Sprintf("continued at %d", pc)))
 	default:
 		panic(validationFailure(s.fp, s.pc, fmt.Sprintf("changed the register %d and continued at %d", bad, pc)))
+	}
+}
+
+// checkPostStep verifies post-clear and ClearUnconditionalWrites contracts after normal
+// non-throwing completion of the executed instruction(s).
+func (ag *agent) checkPostStep(s *execStep, regs []heap.Value, to, first, second, third int) {
+	code := s.fp.Code()
+	last := first
+	if third >= 0 {
+		last = third
+	} else if second >= 0 {
+		last = second
+	}
+	if !bytecode.CanContinueAt(code, last, to) {
+		return
+	}
+	ag.checkPostClear(s, regs, to, first, second, third)
+	if second >= 0 {
+		ag.checkPostClear(s, regs, to, second, third, -1)
+	}
+	if third >= 0 {
+		ag.checkPostClear(s, regs, to, third, -1, -1)
+	}
+	ag.checkUnconditionalWrites(s, regs, first, second, third)
+}
+
+func (ag *agent) checkPostClear(s *execStep, regs []heap.Value, to, pc, next1, next2 int) {
+	code := s.fp.Code()
+	in := code[pc]
+	checkCleared := func(r int) {
+		if r < 0 || r >= len(regs) || ag.sharesReg(s, r) {
+			return
+		}
+		if next1 >= 0 && bytecode.MayWrite(code, next1, r) {
+			return
+		}
+		if next2 >= 0 && bytecode.MayWrite(code, next2, r) {
+			return
+		}
+		if !regs[r].IsUndefined() {
+			panic(validationFailure(s.fp, pc, fmt.Sprintf("register %d was not cleared to undefined", r)))
+		}
+	}
+	switch in.Op {
+	case bytecode.OpLoadUndef:
+		checkCleared(int(in.A))
+	case bytecode.OpIterClose:
+		checkCleared(int(in.A))
+		checkCleared(int(in.A) + 1)
+	case bytecode.OpIterReturn, bytecode.OpIterRest:
+		checkCleared(int(in.B))
+		checkCleared(int(in.B) + 1)
+	case bytecode.OpIterNext:
+		if next1 < 0 && to == int(in.C) && to != bytecode.NextPC(code, pc) {
+			checkCleared(int(in.B))
+			checkCleared(int(in.B) + 1)
+		}
+	}
+}
+
+func (ag *agent) checkUnconditionalWrites(s *execStep, regs []heap.Value, first, second, third int) {
+	code := s.fp.Code()
+	check := func(pc int) {
+		for r := range regs {
+			if heap.IsUninit(regs[r]) && bytecode.UnconditionallyWrites(code, pc, r) {
+				panic(validationFailure(s.fp, pc, fmt.Sprintf("unconditionally written register %d is still uninitialized", r)))
+			}
+		}
+	}
+	if second < 0 {
+		check(first)
+		return
+	}
+	if code[first].Op != bytecode.OpGetMethod {
+		check(first)
+	}
+	check(second)
+	if third >= 0 {
+		check(third)
+	}
+}
+
+// checkSuspend verifies suspension clearing invariants at suspendPC and poisons dead non-open-upvalue
+// registers with [heap.UninitPoison] so any resumed read of a register marked dead panics immediately.
+func (ag *agent) checkSuspend(g *generator, fp *heap.FuncProto, regs []heap.Value, suspendPC, nextPC, resumeReg int) {
+	in := fp.Code()[suspendPC]
+	nregs := fp.Nregs()
+	if nregs < len(regs) && !regs[nregs].IsUndefined() {
+		panic(validationFailure(fp, suspendPC, "discard slot was not cleared at suspension"))
+	}
+	if in.Flags&bytecode.FlagClearExtra != 0 && g.extra != nil {
+		panic(validationFailure(fp, suspendPC, "extra arguments were not cleared at suspension"))
+	}
+	if mask := fp.SuspendLiveMask(suspendPC); mask != nil {
+		for r := range nregs {
+			if mask[r/64]&(1<<uint(r%64)) != 0 {
+				continue
+			}
+			if g.hasOpenUpval(r) {
+				panic(validationFailure(fp, suspendPC, fmt.Sprintf("open-upvalue register %d marked dead at suspension", r)))
+			}
+			if !regs[r].IsUndefined() {
+				panic(validationFailure(fp, suspendPC, fmt.Sprintf("dead register %d was not cleared at suspension", r)))
+			}
+			if r != resumeReg {
+				regs[r] = heap.UninitPoison
+			}
+		}
+		return
+	}
+	if in.Op == bytecode.OpYield || in.Op == bytecode.OpAwait {
+		for r := int(in.C); r < nregs; r++ {
+			if !regs[r].IsUndefined() {
+				panic(validationFailure(fp, suspendPC, fmt.Sprintf("register %d above live ceiling %d was not cleared at suspension", r, in.C)))
+			}
+		}
 	}
 }
 

@@ -689,6 +689,31 @@ func TestClearUnconditionalWrites(t *testing.T) {
 			},
 			want: ^uint64(1<<1) & 0xff,
 		},
+		{
+			name: "OpIterRest clears A, B, and B+1",
+			code: []bytecode.Instr{{Op: bytecode.OpIterRest, A: 1, B: 4}},
+			want: ^uint64((1<<1)|(1<<4)|(1<<5)) & 0xff,
+		},
+		{
+			name: "OpIterNext does not unconditionally clear A or B",
+			code: []bytecode.Instr{{Op: bytecode.OpIterNext, A: 1, B: 4, C: 2}},
+			want: 0xff,
+		},
+		{
+			name: "OpForInNext does not unconditionally clear A or B",
+			code: []bytecode.Instr{{Op: bytecode.OpForInNext, A: 1, B: 4, C: 2}},
+			want: 0xff,
+		},
+		{
+			name: "OpIterClose does not unconditionally clear A or A+1",
+			code: []bytecode.Instr{{Op: bytecode.OpIterClose, A: 2, B: -1}},
+			want: 0xff,
+		},
+		{
+			name: "OpLoadUndef clears A",
+			code: []bytecode.Instr{{Op: bytecode.OpLoadUndef, A: 3}},
+			want: ^uint64(1<<3) & 0xff,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dst := []uint64{0xff}
@@ -696,7 +721,142 @@ func TestClearUnconditionalWrites(t *testing.T) {
 			if dst[0] != tc.want {
 				t.Errorf("got %#08b, want %#08b", dst[0], tc.want)
 			}
+			for r := range 8 {
+				wantWrite := tc.want&(1<<uint(r)) == 0
+				if got := bytecode.UnconditionallyWrites(tc.code, 0, r); got != wantWrite {
+					t.Errorf("UnconditionallyWrites(reg %d) = %t, want %t", r, got, wantWrite)
+				}
+			}
 		})
+	}
+}
+
+func TestClearUnconditionalWritesFlowNextOrSkip(t *testing.T) {
+	// Verify that FlowNextOrSkip pairs preserve conditional iterator writes (OpIterNext,
+	// OpForInNext) and clear unconditional writes (OpGetProp) when skipped.
+	for _, tc := range []struct {
+		name      string
+		code      []bytecode.Instr
+		wantClear int
+	}{
+		{
+			name: "OpIterNextPair skipping OpIterNext keeps A live",
+			code: []bytecode.Instr{
+				{
+					Op: bytecode.OpIterNextPair,
+					A:  1,
+					B:  2,
+					C:  4,
+				},
+				{
+					Op: bytecode.OpExtra,
+					A:  1,
+				},
+				{
+					Op: bytecode.OpIterNext,
+					A:  4,
+					B:  2,
+					C:  4,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  4,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  1,
+				},
+			},
+			wantClear: 5,
+		},
+		{
+			name: "OpForInNext does not trim register A before jump",
+			code: []bytecode.Instr{
+				{
+					Op: bytecode.OpForIn,
+					A:  1,
+					B:  0,
+				},
+				{
+					Op: bytecode.OpForInNext,
+					A:  3,
+					B:  1,
+					C:  3,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  3,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  3,
+				},
+			},
+			wantClear: 4,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &bytecode.Func{
+				NumParams: 1,
+				NumClear:  tc.wantClear,
+				NumRegs:   tc.wantClear,
+				Code:      tc.code,
+			}
+			if got := bytecode.TrimClear(nil, f, 1); got != tc.wantClear {
+				t.Errorf("TrimClear = %d, want %d", got, tc.wantClear)
+			}
+		})
+	}
+}
+
+func TestSuspendLiveMaskLookupAndValidate(t *testing.T) {
+	f := &bytecode.Func{
+		NumRegs:     4,
+		IsGenerator: true,
+		Code: []bytecode.Instr{
+			{
+				Op: bytecode.OpInitialYield,
+			},
+			{
+				Op: bytecode.OpYield,
+				A:  1,
+				B:  0,
+				C:  1,
+			},
+			{
+				Op: bytecode.OpReturn,
+				A:  0,
+			},
+		},
+		SuspendPCs:    []int32{0, 1},
+		SuspendStride: 1,
+		SuspendLive:   []uint64{0b0011, 0b0001},
+	}
+	if err := f.Validate(); err != nil {
+		t.Errorf("Validate() = %v, want nil", err)
+	}
+	if got := f.SuspendLiveMask(0); len(got) != 1 || got[0] != 0b0011 {
+		t.Errorf("SuspendLiveMask(0) = %v, want [3]", got)
+	}
+	if got := f.SuspendLiveMask(1); len(got) != 1 || got[0] != 0b0001 {
+		t.Errorf("SuspendLiveMask(1) = %v, want [1]", got)
+	}
+	if got := f.SuspendLiveMask(2); got != nil {
+		t.Errorf("SuspendLiveMask(2) = %v, want nil", got)
+	}
+
+	// Setting a bit at or above OpYield's ceiling C must fail validation.
+	badCeiling := *f
+	badCeiling.SuspendLive = []uint64{0b0011, 0b0010}
+	if err := badCeiling.Validate(); err == nil {
+		t.Error("Validate() with bit >= ceiling succeeded, want error")
+	}
+
+	// Non-monotonic SuspendPCs must fail validation.
+	badOrder := *f
+	badOrder.SuspendPCs = []int32{1, 0}
+	if err := badOrder.Validate(); err == nil {
+		t.Error("Validate() with unsorted SuspendPCs succeeded, want error")
 	}
 }
 

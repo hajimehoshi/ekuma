@@ -1372,3 +1372,176 @@ func TestForAwaitReleasesIterOnNormalExitAndValueOnAbruptExit(t *testing.T) {
 		if (resThrow !== "stop:25") throw new Error("unexpected throw result: " + resThrow);
 	`)
 }
+
+func TestManySuspensionsAndLoopReleaseDeadNonTailRegs(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	// Exceed the old linear bytecode-insertion budget with many dead locals and many yields,
+	// plus a loop holding a dead non-tail object across yield and await.
+	var sb strings.Builder
+	sb.WriteString("function* manyGen() {\n")
+	for i := range 80 {
+		fmt.Fprintf(&sb, "let dead%d = track({ id: %d });\n", i, i)
+	}
+	sb.WriteString("let keep = dead0.id + dead79.id;\n")
+	sb.WriteString("for (let i = 0; i < 2; i++) {\n")
+	sb.WriteString("\tlet loopDead = track({ iter: i });\n")
+	sb.WriteString("\tkeep += loopDead.iter;\n")
+	sb.WriteString("\tyield keep;\n")
+	sb.WriteString("}\n")
+	for range 120 {
+		sb.WriteString("yield keep;\n")
+	}
+	sb.WriteString("return keep;\n}\n")
+	sb.WriteString(`
+		var mg = manyGen();
+		var r1 = mg.next();
+		if (r1.value !== 79 || r1.done) throw new Error("unexpected first yield: " + r1.value);
+		var r2 = mg.next();
+		if (r2.value !== 80 || r2.done) throw new Error("unexpected second yield: " + r2.value);
+		var r3 = mg.next();
+		if (r3.value !== 80 || r3.done) throw new Error("unexpected third yield: " + r3.value);
+	`)
+
+	evalHelperTestScript(t, cx, "many-suspensions.js", sb.String())
+	waitForAllWeakNil(t, tracked, "dead non-tail locals across many yields and loop suspension")
+
+	evalHelperTestScript(t, cx, "many-suspensions-finish.js", `
+		var last;
+		for (let i = 0; i < 120; i++) {
+			last = mg.next();
+		}
+		if (!last.done || last.value !== 80) throw new Error("unexpected final return: " + last.value);
+	`)
+
+	// Async loop with dead non-tail register across await.
+	tracked = nil
+	evalHelperTestScript(t, cx, "many-await.js", `
+		var resolvers = [];
+		function nextPromise() {
+			return new Promise(r => { resolvers.push(r); });
+		}
+		async function runAsyncLoop() {
+			let acc = 0;
+			for (let i = 0; i < 2; i++) {
+				let dead = track({ payload: i + 10 });
+				let live = acc + dead.payload;
+				acc = live + (await nextPromise());
+			}
+			return acc;
+		}
+		var ap = runAsyncLoop();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	waitForAllWeakNil(t, tracked, "dead non-tail local across await in loop")
+
+	evalHelperTestScript(t, cx, "many-await-finish.js", `
+		var asyncOut = 0;
+		ap.then(v => { asyncOut = v; });
+		resolvers[0](1);
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "many-await-finish2.js", `
+		resolvers[1](2);
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "many-await-finish3.js", `
+		if (asyncOut !== 24) throw new Error("unexpected async loop result: " + asyncOut);
+	`)
+}
+
+func TestYieldAndAwaitClearDiscardSlot(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	// Setter return values are written to the +1 discard slot regs[fp.Nregs()].
+	evalHelperTestScript(t, cx, "yield-discard.js", `
+		var holder = {
+			set prop(v) {
+				return track({ discarded: v });
+			}
+		};
+		function* gen() {
+			let keep = 5;
+			holder.prop = 1;
+			yield keep;
+			return keep + 1;
+		}
+		var g = gen();
+		if (g.next().value !== 5) throw new Error("unexpected yield");
+	`)
+	waitForAllWeakNil(t, tracked, "discard slot across yield")
+	evalHelperTestScript(t, cx, "yield-discard2.js", `
+		if (g.next().value !== 6) throw new Error("unexpected return");
+	`)
+
+	tracked = nil
+	evalHelperTestScript(t, cx, "await-discard.js", `
+		var resolveP;
+		var pending = new Promise(r => { resolveP = r; });
+		async function run() {
+			let keep = 9;
+			holder.prop = 2;
+			let v = await pending;
+			return keep + v;
+		}
+		var out = run();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	waitForAllWeakNil(t, tracked, "discard slot across await")
+	evalHelperTestScript(t, cx, "await-discard2.js", `
+		var res = 0;
+		out.then(v => { res = v; });
+		resolveP(3);
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "await-discard3.js", `
+		if (res !== 12) throw new Error("unexpected await result: " + res);
+	`)
+}
+
+func TestGeneratorCloseValueClearedOnCaughtFinallyThrow(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "closeval-finally-catch.js", `
+		function* gen() {
+			try {
+				try {
+					yield 1;
+				} finally {
+					throw new Error("finally override");
+				}
+			} catch (e) {
+				yield "caught:" + e.message;
+			}
+			return "done";
+		}
+		var g = gen();
+		if (g.next().value !== 1) throw new Error("expected 1");
+		var r = g.return(track({ secret: "close-payload" }));
+		if (r.value !== "caught:finally override" || r.done) throw new Error("unexpected yield: " + r.value);
+		r = null;
+	`)
+
+	waitForAllWeakNil(t, tracked, "generator closeValue after finally throw caught by outer catch")
+
+	evalHelperTestScript(t, cx, "closeval-finally-catch2.js", `
+		var end = g.next();
+		if (!end.done || end.value !== "done") throw new Error("unexpected completion: " + end.value);
+	`)
+}

@@ -28,9 +28,9 @@ func suspendBitsetWithinBudget(codeLen, handlerLen, numRegs int) bool {
 }
 
 // clearDeadAtSuspensions computes exact backward register liveness for a generator or async
-// function, tightens the live register ceiling C of OpYield and OpAwait, and inserts
-// OpLoadUndef before OpInitialYield, OpYield, and OpAwait for dead written registers that lie
-// below the ceiling.
+// function, tightens the live register ceiling C of OpYield and OpAwait, sets FlagClearExtra
+// where extra arguments are dead, and populates the compact per-suspension live-register bitmask
+// table on f.f.
 func (f *fn) clearDeadAtSuspensions() {
 	b := f.f
 	code := b.Code
@@ -40,28 +40,25 @@ func (f *fn) clearDeadAtSuspensions() {
 	}
 
 	pcs := poll.MakeSliceCap[int](f.c.poll, 0, len(code))
-	hasSuspend := false
+	suspendCount := 0
 	mappedArgs := false
-	initialYieldPC := -1
+	pinAllRegs := false
 	for pc := 0; pc < len(code); pc = bytecode.NextPC(code, pc) {
 		f.c.step()
 		in := code[pc]
-		if in.Op.HasDynamicScope() {
-			return
+		if in.Op.HasDynamicScope() && !isKnownDynamicScopeOp(in.Op) {
+			pinAllRegs = true
 		}
 		switch in.Op {
-		case bytecode.OpInitialYield:
-			hasSuspend = true
-			initialYieldPC = pc
-		case bytecode.OpYield, bytecode.OpAwait:
-			hasSuspend = true
+		case bytecode.OpInitialYield, bytecode.OpYield, bytecode.OpAwait:
+			suspendCount++
 		}
-		if mayMapParams(in, b.Strict) {
+		if mayMapParams(in, b, pc) {
 			mappedArgs = true
 		}
 		pcs = append(pcs, pc)
 	}
-	if !hasSuspend {
+	if suspendCount == 0 {
 		return
 	}
 
@@ -71,21 +68,29 @@ func (f *fn) clearDeadAtSuspensions() {
 	words := (numRegs + 63) / 64
 
 	pinned := poll.MakeSlice[uint64](f.c.poll, words)
-	if mappedArgs {
+	if pinAllRegs {
+		setRangeBits(f.c, pinned, numRegs)
+	} else if mappedArgs {
 		setRangeBits(f.c, pinned, min(b.NumParams, numRegs))
 	}
-	hasByRefCapture := false
-	for _, p := range b.Protos {
-		f.c.step()
-		for _, u := range p.Upvals {
+	hasByRefCapture := len(b.EvalScopes) > 0 || len(b.EvalEnvs) > 0
+	if !hasByRefCapture {
+		for _, p := range b.Protos {
 			f.c.step()
-			if u.Local && !u.ByValue && int(u.Index) < numRegs {
-				hasByRefCapture = true
+			for _, u := range p.Upvals {
+				f.c.step()
+				if u.Local && !u.ByValue && int(u.Index) < numRegs {
+					hasByRefCapture = true
+					break
+				}
+			}
+			if hasByRefCapture {
+				break
 			}
 		}
 	}
 	var openAt []uint64
-	if hasByRefCapture {
+	if hasByRefCapture && !pinAllRegs {
 		var ok bool
 		openAt, ok = f.computeOpenUpvals(pcs, numRegs, words)
 		if !ok {
@@ -98,29 +103,18 @@ func (f *fn) clearDeadAtSuspensions() {
 					}
 				}
 			}
-		}
-	}
-
-	everWritten := poll.MakeSlice[uint64](f.c.poll, words)
-	setRangeBits(f.c, everWritten, min(b.NumParams, numRegs))
-	var writtenBeforeInit []uint64
-	if initialYieldPC >= 0 {
-		writtenBeforeInit = poll.MakeSlice[uint64](f.c.poll, words)
-		setRangeBits(f.c, writtenBeforeInit, min(b.NumParams, numRegs))
-	}
-	for _, pc := range pcs {
-		f.c.step()
-		bytecode.MarkWrites(code, pc, everWritten, numRegs)
-		if initialYieldPC >= 0 && pc < initialYieldPC {
-			bytecode.MarkWrites(code, pc, writtenBeforeInit, numRegs)
-		}
-	}
-	for _, h := range b.Handlers {
-		f.c.step()
-		if h.Reg >= 0 && int(h.Reg) < numRegs {
-			everWritten[h.Reg/64] |= 1 << uint(h.Reg%64)
-			if initialYieldPC >= 0 && int(h.Target) < initialYieldPC {
-				writtenBeforeInit[h.Reg/64] |= 1 << uint(h.Reg%64)
+			for i := range b.EvalScopes {
+				f.c.step()
+				markEvalScopeRegs(f.c, &b.EvalScopes[i], pinned, numRegs)
+			}
+			for _, env := range b.EvalEnvs {
+				f.c.step()
+				for _, r := range env.Regs {
+					f.c.step()
+					if r >= 0 && int(r) < numRegs {
+						pinned[r/64] |= 1 << uint(r%64)
+					}
+				}
 			}
 		}
 	}
@@ -297,15 +291,33 @@ func (f *fn) clearDeadAtSuspensions() {
 					extraOut = true
 				}
 			}
-			if in.Op == bytecode.OpClosure {
+			switch {
+			case in.Op == bytecode.OpClosure:
 				for _, u := range b.Protos[in.B].Upvals {
 					f.c.step()
 					if u.Local && int(u.Index) < numRegs {
 						outBuf[u.Index/64] |= 1 << uint(u.Index%64)
 					}
 				}
-			} else if in.Op != bytecode.OpCloseUpvals {
+			case in.Op != bytecode.OpCloseUpvals:
 				bytecode.MarkReads(code, pc, outBuf, numRegs)
+			}
+			if isDirectEvalOp(in.Op) {
+				es := &b.EvalScopes[code[pc+1].A]
+				markEvalScopeRegs(f.c, es, outBuf, numRegs)
+				if es.LazyArguments {
+					setRangeBits(f.c, outBuf, min(b.NumParams, numRegs))
+					if b.NeedsExtra {
+						extraOut = true
+					}
+				}
+			} else if in.Op == bytecode.OpEvalEnv {
+				for _, r := range b.EvalEnvs[in.B].Regs {
+					f.c.step()
+					if r >= 0 && int(r) < numRegs {
+						outBuf[r/64] |= 1 << uint(r%64)
+					}
+				}
 			}
 			if readsParamRegs(in) {
 				setRangeBits(f.c, outBuf, min(b.NumParams, numRegs))
@@ -336,17 +348,9 @@ func (f *fn) clearDeadAtSuspensions() {
 		return
 	}
 
-	type suspendPatch struct {
-		pc       int
-		moveDst  int32
-		moveSrc  int32
-		clearReg []int32
-	}
-	var patches []suspendPatch
-	// Bound inserted clearing instructions linearly in the function size to prevent quadratic
-	// bytecode blowup when many registers are dead across many suspension points.
-	maxInserted := len(code) + b.NumParams
-	totalInserted := 0
+	suspendPCs := poll.MakeSlice[int32](f.c.poll, suspendCount)
+	suspendLive := poll.MakeSlice[uint64](f.c.poll, suspendCount*words)
+	si := suspendCount
 
 	if hasHandlers {
 		poll.Clear(f.c.poll, activeMask)
@@ -362,7 +366,7 @@ func (f *fn) clearDeadAtSuspensions() {
 		in := code[pc]
 		switch in.Op {
 		case bytecode.OpInitialYield:
-			if b.NeedsExtra {
+			if b.NeedsExtra && !pinAllRegs {
 				extraNeeded := hasHandlers && activeExtraCount > 0
 				if next := bytecode.NextPC(code, pc); next < len(code) && extraLive[next] {
 					extraNeeded = true
@@ -375,35 +379,17 @@ func (f *fn) clearDeadAtSuspensions() {
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
 			}
+			if hasHandlers {
+				orBits(f.c, outBuf, activeMask)
+			}
 			if next := bytecode.NextPC(code, pc); next < len(code) {
 				orBits(f.c, outBuf, live[next*words:(next+1)*words])
 			}
-			remaining := maxInserted - totalInserted
-			var clears []int32
-			for w := range words {
-				f.c.step()
-				if len(clears) >= remaining {
-					break
-				}
-				dead := writtenBeforeInit[w] &^ outBuf[w]
-				for x := dead; x != 0 && len(clears) < remaining; x &= x - 1 {
-					f.c.step()
-					r := w*64 + bits.TrailingZeros64(x)
-					if r < numRegs {
-						clears = append(clears, int32(r))
-					}
-				}
-			}
-			if len(clears) > 0 {
-				patches = append(patches, suspendPatch{
-					pc:       pc,
-					moveDst:  -1,
-					clearReg: clears,
-				})
-				totalInserted += len(clears)
-			}
+			si--
+			suspendPCs[si] = int32(pc)
+			poll.Copy(f.c.poll, suspendLive[si*words:(si+1)*words], outBuf)
 		case bytecode.OpYield, bytecode.OpAwait:
-			if b.NeedsExtra {
+			if b.NeedsExtra && !pinAllRegs {
 				extraNeeded := hasHandlers && activeExtraCount > 0
 				if next := bytecode.NextPC(code, pc); next < len(code) && extraLive[next] {
 					extraNeeded = true
@@ -426,93 +412,66 @@ func (f *fn) clearDeadAtSuspensions() {
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
 			}
-
-			newC := min(highestBitPlusOne(f.c, outBuf, numRegs), int(in.C))
+			newC := highestBitPlusOne(f.c, outBuf, numRegs)
 			code[pc].C = int32(newC)
-
-			remaining := maxInserted - totalInserted
-			var clears []int32
-			moveDst := int32(-1)
-			moveSrc := int32(-1)
-			insertedHere := 0
-			for w := range words {
-				f.c.step()
-				if w*64 >= newC || insertedHere >= remaining {
-					break
-				}
-				dead := everWritten[w] &^ outBuf[w]
-				for x := dead; x != 0 && insertedHere < remaining; x &= x - 1 {
-					f.c.step()
-					r := w*64 + bits.TrailingZeros64(x)
-					if r >= newC {
-						break
-					}
-					if r == int(in.B) {
-						if newC < maxRegs && insertedHere+2 <= remaining {
-							moveDst = int32(newC)
-							moveSrc = in.B
-							code[pc].B = moveDst
-							if newC >= b.NumRegs {
-								b.NumRegs = newC + 1
-							}
-							clears = append(clears, int32(r))
-							insertedHere += 2
-						}
-						continue
-					}
-					clears = append(clears, int32(r))
-					insertedHere++
-				}
-			}
-			if moveDst >= 0 || len(clears) > 0 {
-				patches = append(patches, suspendPatch{
-					pc:       pc,
-					moveDst:  moveDst,
-					moveSrc:  moveSrc,
-					clearReg: clears,
-				})
-				totalInserted += insertedHere
-			}
+			si--
+			suspendPCs[si] = int32(pc)
+			poll.Copy(f.c.poll, suspendLive[si*words:(si+1)*words], outBuf)
 		}
 	}
 
-	if totalInserted == 0 {
-		return
-	}
+	b.SuspendPCs = suspendPCs
+	b.SuspendStride = words
+	b.SuspendLive = suspendLive
+}
 
-	// patches were collected in reverse PC order; reverse them for the forward rewrite pass.
-	for i, j := 0, len(patches)-1; i < j; i, j = i+1, j-1 {
-		f.c.step()
-		patches[i], patches[j] = patches[j], patches[i]
+func isDirectEvalOp(op bytecode.Opcode) bool {
+	switch op {
+	case bytecode.OpCallEval, bytecode.OpCallEvalSpread, bytecode.OpTailCallEval, bytecode.OpTailCallEvalSpread:
+		return true
+	default:
+		return false
 	}
-	out := poll.MakeSliceCap[bytecode.Instr](f.c.poll, 0, len(code)+totalInserted)
-	newPCs := poll.MakeSlice[int32](f.c.poll, len(code)+1)
-	pi := 0
-	for pc, in := range code {
-		f.c.step()
-		newPCs[pc] = int32(len(out))
-		if pi < len(patches) && patches[pi].pc == pc {
-			p := patches[pi]
-			pi++
-			if p.moveDst >= 0 {
-				out = append(out, bytecode.Instr{
-					Op: bytecode.OpMove,
-					A:  p.moveDst,
-					B:  p.moveSrc,
-				})
-			}
-			for _, r := range p.clearReg {
-				f.c.step()
-				out = append(out, bytecode.Instr{
-					Op: bytecode.OpLoadUndef,
-					A:  r,
-				})
-			}
+}
+
+func isKnownDynamicScopeOp(op bytecode.Opcode) bool {
+	switch op {
+	case bytecode.OpCallEval, bytecode.OpCallEvalSpread, bytecode.OpTailCallEval, bytecode.OpTailCallEvalSpread,
+		bytecode.OpEvalEnv, bytecode.OpWith, bytecode.OpPopScope, bytecode.OpResolveName,
+		bytecode.OpGetScoped, bytecode.OpSetScoped, bytecode.OpDeleteScoped,
+		bytecode.OpCaptureScopes, bytecode.OpEvalScope, bytecode.OpScopeThis, bytecode.OpDeclareEvalVar:
+		return true
+	default:
+		return false
+	}
+}
+
+func markEvalScopeRegs(c *compiler, es *bytecode.EvalScope, dst []uint64, numRegs int) {
+	markVar := func(v *bytecode.EvalVar) {
+		if v.Local && v.EnvDepth == 0 && v.Index >= 0 && int(v.Index) < numRegs {
+			dst[v.Index/64] |= 1 << uint(v.Index%64)
 		}
-		out = append(out, in)
+		if v.InVarEnv && v.VarLocal && v.VarEnvDepth == 0 && v.VarIndex >= 0 && int(v.VarIndex) < numRegs {
+			dst[v.VarIndex/64] |= 1 << uint(v.VarIndex%64)
+		}
 	}
-	newPCs[len(code)] = int32(len(out))
-	remapBytecode(f.c, b, out, newPCs)
+	for i := range es.Vars {
+		c.step()
+		markVar(&es.Vars[i])
+	}
+	for node := es.Bindings; node != nil && !node.EnvLink; node = node.Parent {
+		c.step()
+		for i := range node.Vars {
+			c.step()
+			markVar(&node.Vars[i])
+		}
+		if node.CrossFunc {
+			break
+		}
+	}
+	if es.LazyArguments && es.LazyArgsReg >= 0 && int(es.LazyArgsReg) < numRegs {
+		dst[es.LazyArgsReg/64] |= 1 << uint(es.LazyArgsReg%64)
+	}
 }
 
 func readsParamRegs(in bytecode.Instr) bool {
@@ -529,11 +488,17 @@ func readsParamRegs(in bytecode.Instr) bool {
 	}
 }
 
-func mayMapParams(in bytecode.Instr, strict bool) bool {
+func mayMapParams(in bytecode.Instr, b *bytecode.Func, pc int) bool {
 	if in.Op == bytecode.OpArguments {
 		return in.B != 0
 	}
-	return !strict && in.Op.UsesForwardedArgs()
+	if !b.Strict && in.Op.UsesForwardedArgs() {
+		return true
+	}
+	if !b.Strict && isDirectEvalOp(in.Op) {
+		return b.EvalScopes[b.Code[pc+1].A].LazyArguments
+	}
+	return false
 }
 
 func setRangeBits(c *compiler, dst []uint64, n int) {
@@ -694,16 +659,25 @@ func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int) ([]uint64, bool) {
 
 			poll.Copy(f.c.poll, afterBuf, cur)
 			in := code[pc]
-			switch in.Op {
-			case bytecode.OpClosure:
+			switch {
+			case in.Op == bytecode.OpClosure:
 				for _, u := range b.Protos[in.B].Upvals {
 					f.c.step()
 					if u.Local && !u.ByValue && int(u.Index) < numRegs {
 						afterBuf[u.Index/64] |= 1 << uint(u.Index%64)
 					}
 				}
-			case bytecode.OpCloseUpvals:
+			case in.Op == bytecode.OpCloseUpvals:
 				clearRangeBitsFrom(f.c, afterBuf, int(in.A), numRegs)
+			case isDirectEvalOp(in.Op):
+				markEvalScopeRegs(f.c, &b.EvalScopes[code[pc+1].A], afterBuf, numRegs)
+			case in.Op == bytecode.OpEvalEnv:
+				for _, r := range b.EvalEnvs[in.B].Regs {
+					f.c.step()
+					if r >= 0 && int(r) < numRegs {
+						afterBuf[r/64] |= 1 << uint(r%64)
+					}
+				}
 			}
 
 			if flow := in.Op.Flow(); flow != bytecode.FlowEnd {

@@ -4,6 +4,10 @@
 package engine
 
 import (
+	"cmp"
+	"math/bits"
+	"slices"
+
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -105,6 +109,63 @@ func (g *generator) findUpval(poller poll.Poller, index int) *heap.Upvalue {
 	var u *heap.Upvalue
 	g.openUpvals, u = insertOpenUpval(poller, g.openUpvals, &g.regs[index], index)
 	return u
+}
+
+func (g *generator) hasOpenUpval(index int) bool {
+	_, ok := slices.BinarySearchFunc(g.openUpvals, index, func(u *heap.Upvalue, i int) int {
+		return cmp.Compare(u.Index(), i)
+	})
+	return ok
+}
+
+// suspend clears dead registers and extra arguments for the suspension at suspendPC and records
+// the resumption PC and optional resume register.
+func (g *generator) suspend(ag *agent, fp *heap.FuncProto, regs []heap.Value, suspendPC, nextPC, resumeReg, liveCeiling int) {
+	in := fp.Code()[suspendPC]
+	if in.Flags&bytecode.FlagClearExtra != 0 {
+		g.extra = nil
+	}
+	nregs := fp.Nregs()
+	if nregs < len(regs) {
+		regs[nregs] = heap.Undefined
+	}
+	if mask := fp.SuspendLiveMask(suspendPC); mask != nil {
+		limit := min(liveCeiling, nregs)
+		if limit < len(regs) {
+			poll.Clear(ag, regs[limit:])
+		}
+		var pacer poll.Pacer
+		for w := range mask {
+			pacer.Step(ag)
+			base := w * 64
+			if base >= limit {
+				break
+			}
+			dead := ^mask[w]
+			if rem := limit - base; rem < 64 {
+				dead &= (uint64(1) << uint(rem)) - 1
+			}
+			for dead != 0 {
+				pacer.Step(ag)
+				r := base + bits.TrailingZeros64(dead)
+				dead &= dead - 1
+				if len(g.openUpvals) > 0 && g.hasOpenUpval(r) {
+					continue
+				}
+				regs[r] = heap.Undefined
+			}
+		}
+		pacer.Flush(ag)
+	} else if liveCeiling < len(regs) {
+		poll.Clear(ag, regs[liveCeiling:])
+	}
+	g.pc = nextPC
+	if resumeReg >= 0 {
+		g.resumeReg = int32(resumeReg)
+	}
+	if validateExec {
+		ag.checkSuspend(g, fp, regs, suspendPC, nextPC, resumeReg)
+	}
 }
 
 // closeUpvals detaches the upvalues that refer to the registers from index from on.

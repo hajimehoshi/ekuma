@@ -1773,15 +1773,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpInitialYield:
 			n := ag.frames.len() - 1
 			g := curFr.gen
-			if i.Flags&bytecode.FlagClearExtra != 0 {
-				g.extra = nil
-			}
-			if nregs := fp.Nregs(); nregs < len(g.regs) {
-				g.regs[nregs] = heap.Undefined
-			}
-			g.pc = pc
 			g.scopes = curFr.scopes
 			g.state = genSuspendedStart
+			g.suspend(ag, fp, regs, pc-1, pc, -1, fp.Nregs())
 			o := ag.active.newGeneratorObject(g)
 			ret = curFr.ret
 			*curFr = frame{}
@@ -1800,18 +1794,11 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpYield, bytecode.OpAwait:
 			g := curFr.gen
 			v := regs[i.B]
-			if i.Flags&bytecode.FlagClearExtra != 0 {
-				g.extra = nil
-			}
-			if live := int(i.C); live < len(g.regs) {
-				poll.Clear(ag, g.regs[live:])
-			}
-			g.resumeReg = i.A
-			g.pc = pc
 			g.scopes = curFr.scopes
 			g.state = genSuspendedYield
 			g.awaiting = i.Op == bytecode.OpAwait
 			g.delegating = i.Flags&bytecode.FlagYieldDelegate != 0
+			g.suspend(ag, fp, regs, pc-1, pc, int(i.A), int(i.C))
 			*curFr = frame{}
 			ag.frames.pop()
 			// A generator only ever runs as the frame its loop was started for.

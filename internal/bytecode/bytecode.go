@@ -19,6 +19,7 @@ package bytecode
 import (
 	"cmp"
 	"math/big"
+	"slices"
 	"sort"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -330,6 +331,12 @@ type Func struct {
 	HandlerSpans []HandlerSpan
 	Upvals       []UpvalDesc
 	Protos       []*Func
+
+	// SuspendPCs holds the sorted instruction indices of suspension points with live-register
+	// bitmasks stored in SuspendLive, each spanning SuspendStride uint64 words.
+	SuspendPCs    []int32
+	SuspendStride int
+	SuspendLive   []uint64
 
 	// Keys are the property names and variable names that instructions refer to.
 	Keys []wtf8.String
@@ -682,6 +689,20 @@ func (f *Func) FindHandler(pc int32, closing bool) int {
 		}
 	}
 	return -1
+}
+
+// SuspendLiveMask returns the live-register bitmask for the suspension instruction at pc,
+// or nil when no bitmask is recorded for pc.
+func (f *Func) SuspendLiveMask(pc int) []uint64 {
+	if len(f.SuspendPCs) == 0 || f.SuspendStride <= 0 {
+		return nil
+	}
+	i, ok := slices.BinarySearch(f.SuspendPCs, int32(pc))
+	if !ok {
+		return nil
+	}
+	start := i * f.SuspendStride
+	return f.SuspendLive[start : start+f.SuspendStride]
 }
 
 // Position returns the 1-based source line and column of the instruction at pc,
