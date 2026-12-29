@@ -48,9 +48,13 @@ func assertFastPathContractDiff(t *testing.T, name, src string, setup func(cx *e
 	}
 
 	gotFast := run(engine.ExecTierDefault, false, false)
+	gotQuiet := run(engine.ExecTierQuiet, false, false)
 	gotRef := run(engine.ExecTierSlow, true, true)
 	if gotFast != gotRef {
 		t.Errorf("%s: fast vs slow-unfused-bypass mismatch:\n  fast: %s\n  ref:  %s", name, gotFast, gotRef)
+	}
+	if gotQuiet != gotRef {
+		t.Errorf("%s: quiet vs slow-unfused-bypass mismatch:\n  quiet: %s\n  ref:   %s", name, gotQuiet, gotRef)
 	}
 }
 
@@ -476,6 +480,207 @@ func TestFastPathAdversarialMatrix(t *testing.T) {
 					}
 				}
 				out.push(run(() => Object.prototype.toString.call([])));
+				return out;
+			})()`,
+		},
+		{
+			name: "ShrunkStringLengthTiersAndConversions",
+			setup: func(cx *engine.ExecutionContext) func() {
+				prevStr := limits.StringLength()
+				g := cx.GlobalObject().Object()
+				cx.Define(g, cx.Intern("__setStrLimit"), cx.NewFunction("__setStrLimit", func(cx *engine.ExecutionContext, this heap.Value, args []heap.Value) heap.Value {
+					limits.SetStringLength(int(args[0].Number()))
+					return heap.Undefined
+				}), heap.FlagsData)
+				cx.Define(g, cx.Intern("__restoreStrLimit"), cx.NewFunction("__restoreStrLimit", func(cx *engine.ExecutionContext, this heap.Value, args []heap.Value) heap.Value {
+					limits.SetStringLength(prevStr)
+					return heap.Undefined
+				}), heap.FlagsData)
+				return func() {
+					limits.SetStringLength(prevStr)
+				}
+			},
+			src: `(() => {
+				const out = [];
+				function run(fn) {
+					try {
+						return ["ok", fn()];
+					} catch (e) {
+						return ["err", e.name];
+					}
+				}
+
+				// Helper functions warmed across execFast, execQuiet, and execTierSlow.
+				function strCall(x) { return String(x); }
+				function emptyPlus(x) { return "" + x; }
+				function plusEmpty(x) { return x + ""; }
+				function tpl(x) { return ` + "`${x}`" + `; }
+				function numToStr(x) { return x.toString(); }
+				function appendK(s) { const alias = s; s += "efgh"; return [alias, s]; }
+				function appendReg(s, r) { const alias = s; s += r; return [alias, s]; }
+				function prependK(s) { const alias = s; s = "ef" + s; return [alias, s]; }
+				function prependReg(s, l) { const alias = s; s = l + s; return [alias, s]; }
+				function appendEmptyK(s) { s += ""; return s; }
+				function prependEmptyK(s) { s = "" + s; return s; }
+
+				// Pre-allocated strings before shrinking limits.
+				const preShortOK = "abcdef";
+				const preShortSurr = "ab\uD800c";
+				const preLongOK = "abcdefghij";
+				const preLongSurr = "abcdef\uD800gh";
+				const preShortLower = "abcdef";
+				const preShortUpper = "ABCDEF";
+				const preShortMixed = "Abcdef";
+				const preShortFit = "AbCd";
+				const preShortSeven = "abcdefg";
+
+				// Warm up all helper paths.
+				for (let i = 0; i < 6; i++) {
+					strCall(123456789);
+					strCall(undefined);
+					strCall(false);
+					strCall(true);
+					strCall(null);
+					emptyPlus(123456789);
+					plusEmpty(123456789);
+					emptyPlus(5);
+					plusEmpty(5);
+					emptyPlus(42);
+					plusEmpty(42);
+					emptyPlus(500);
+					plusEmpty(500);
+					tpl(123456789);
+					numToStr(123456789);
+					appendK("abcd");
+					appendReg("abcd", "efgh");
+					prependK("abcd");
+					prependReg("abcd", "ef");
+					appendEmptyK("abcd");
+					prependEmptyK("abcd");
+				}
+
+				const expectRange = [];
+				const expectOK = [];
+
+				// 1. Primitive-to-string conversions under limit 4.
+				__setStrLimit(4);
+				const rStrNum = run(() => strCall(123456789));
+				const rStrUndef = run(() => strCall(undefined));
+				const rStrFalse = run(() => strCall(false));
+				const rStrTrue = run(() => strCall(true));
+				const rStrNull = run(() => strCall(null));
+				const rEmptyNum = run(() => emptyPlus(123456789));
+				const rNumEmpty = run(() => plusEmpty(123456789));
+				const rEmptyUndef = run(() => emptyPlus(undefined));
+				const rTplNum = run(() => tpl(123456789));
+				const rNumToStr = run(() => numToStr(123456789));
+				const rObjPreStr = run(() => strCall({ toString() { return preLongOK; } }));
+				const rObjNum = run(() => strCall({ toString() { return 123456789; } }));
+				out.push(rStrNum, rStrUndef, rStrFalse, rStrTrue, rStrNull, rEmptyNum, rNumEmpty, rEmptyUndef, rTplNum, rNumToStr, rObjPreStr, rObjNum);
+				expectRange.push(
+					["String(123456789)@4", rStrNum],
+					["String(undefined)@4", rStrUndef],
+					["String(false)@4", rStrFalse],
+					["''+123456789@4", rEmptyNum],
+					["123456789+''@4", rNumEmpty],
+					["''+undefined@4", rEmptyUndef],
+					["tpl(123456789)@4", rTplNum],
+					["(123456789).toString()@4", rNumToStr],
+					["String(obj->num)@4", rObjNum],
+				);
+				expectOK.push(
+					["String(true)@4", rStrTrue, "true"],
+					["String(null)@4", rStrNull, "null"],
+					["String(obj->preLong)@4", rObjPreStr, preLongOK],
+				);
+
+				// 2. Small integer OpConcatK / OpPrependK (n < 1000) under limits 0, 1, 2, 4.
+				for (const lim of [0, 1, 2, 4]) {
+					__setStrLimit(lim);
+					for (const [val, want] of [[5, "5"], [42, "42"], [500, "500"]]) {
+						const rL = run(() => emptyPlus(val));
+						const rR = run(() => plusEmpty(val));
+						out.push(rL, rR);
+						if (want.length > lim) {
+							expectRange.push(["''+" + val + "@" + lim, rL], [val + "+''@" + lim, rR]);
+						} else {
+							expectOK.push(["''+" + val + "@" + lim, rL, want], [val + "+''@" + lim, rR, want]);
+						}
+					}
+				}
+
+				// 3. Short-string OpAppend/OpAppendK/OpPrepend/OpPrependK under limit 6 (< shortstrings.MaxBytes == 8)
+				//    plus empty-operand identity.
+				__setStrLimit(6);
+				const rAppKOver = run(() => appendK("abcd"));
+				const rAppKFit = run(() => appendK("ab"));
+				const rAppRegOver = run(() => appendReg("abcd", "efgh"));
+				const rPrepKOver = run(() => prependK("abcde"));
+				const rPrepKFit = run(() => prependK("abcd"));
+				const rPrepRegOver = run(() => prependReg("abcde", "ef"));
+				const rIdLongR = run(() => plusEmpty(preLongOK));
+				const rIdLongL = run(() => emptyPlus(preLongOK));
+				const rIdShortApp = run(() => appendEmptyK(preShortSeven));
+				const rIdShortPrep = run(() => prependEmptyK(preShortSeven));
+				out.push(rAppKOver, rAppKFit, rAppRegOver, rPrepKOver, rPrepKFit, rPrepRegOver, rIdLongR, rIdLongL, rIdShortApp, rIdShortPrep);
+				expectRange.push(
+					["appendK over@6", rAppKOver],
+					["appendReg over@6", rAppRegOver],
+					["prependK over@6", rPrepKOver],
+					["prependReg over@6", rPrepRegOver],
+				);
+				expectOK.push(
+					["preLong+''@6", rIdLongR, preLongOK],
+					["''+preLong@6", rIdLongL, preLongOK],
+					["short7+=''@6", rIdShortApp, preShortSeven],
+					["''+short7@6", rIdShortPrep, preShortSeven],
+				);
+
+				// 4. Pre-allocated strings with toWellFormed and short ASCII toLowerCase/toUpperCase under limit 4.
+				__setStrLimit(4);
+				const rWFShortOK = run(() => preShortOK.toWellFormed());
+				const rWFShortSurr = run(() => preShortSurr.toWellFormed());
+				const rWFLongOK = run(() => preLongOK.toWellFormed());
+				const rWFLongSurr = run(() => preLongSurr.toWellFormed());
+				const rLowerId = run(() => preShortLower.toLowerCase());
+				const rUpperId = run(() => preShortUpper.toUpperCase());
+				const rLowerChg = run(() => preShortMixed.toLowerCase());
+				const rUpperChg = run(() => preShortMixed.toUpperCase());
+				const rLowerFit = run(() => preShortFit.toLowerCase());
+				const rUpperFit = run(() => preShortFit.toUpperCase());
+				out.push(rWFShortOK, rWFShortSurr, rWFLongOK, rWFLongSurr, rLowerId, rUpperId, rLowerChg, rUpperChg, rLowerFit, rUpperFit);
+				expectOK.push(
+					["shortOK.toWellFormed@4", rWFShortOK, preShortOK],
+					["longOK.toWellFormed@4", rWFLongOK, preLongOK],
+					["shortLower.toLowerCase@4", rLowerId, preShortLower],
+					["shortUpper.toUpperCase@4", rUpperId, preShortUpper],
+					["shortFit.toLowerCase@4", rLowerFit, "abcd"],
+					["shortFit.toUpperCase@4", rUpperFit, "ABCD"],
+				);
+				expectRange.push(
+					["shortSurr.toWellFormed@4", rWFShortSurr],
+					["longSurr.toWellFormed@4", rWFLongSurr],
+					["shortMixed.toLowerCase@4", rLowerChg],
+					["shortMixed.toUpperCase@4", rUpperChg],
+				);
+
+				__restoreStrLimit();
+				if (rAppKFit[0] !== "ok" || rAppKFit[1][1] !== "abefgh") {
+					throw new Error("appendK fit@6: " + JSON.stringify(rAppKFit));
+				}
+				if (rPrepKFit[0] !== "ok" || rPrepKFit[1][1] !== "efabcd") {
+					throw new Error("prependK fit@6: " + JSON.stringify(rPrepKFit));
+				}
+				for (const [label, r] of expectRange) {
+					if (r[0] !== "err" || r[1] !== "RangeError") {
+						throw new Error(label + ": expected RangeError, got " + JSON.stringify(r));
+					}
+				}
+				for (const [label, r, want] of expectOK) {
+					if (r[0] !== "ok" || r[1] !== want) {
+						throw new Error(label + ": expected " + want + ", got " + JSON.stringify(r));
+					}
+				}
 				return out;
 			})()`,
 		},

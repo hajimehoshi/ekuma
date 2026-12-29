@@ -660,7 +660,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				regs[i.A] = ag.active.prependString(x, y)
 				continue
 			case x.IsNumber() && y.StringByteLength() == 0:
-				regs[i.A] = heap.RealmNumberToString(ag.active.realmPart, x.Number())
+				v := ag.active.toStringValue(x)
+				regs = ag.reload(regs, curFr.base, fp)
+				regs[i.A] = v
 				enterQuiet = true
 				continue
 			default:
@@ -674,7 +676,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			case x.IsString():
 				regs[i.A] = ag.active.Concat(x, suffix)
 			case x.IsNumber() && suffix.StringByteLength() == 0:
-				regs[i.A] = heap.RealmNumberToString(ag.active.realmPart, x.Number())
+				v := ag.active.toStringValue(x)
+				regs = ag.reload(regs, curFr.base, fp)
+				regs[i.A] = v
 			default:
 				v := ag.active.addValues(x, suffix)
 				regs = ag.reload(regs, curFr.base, fp)

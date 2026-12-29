@@ -1743,9 +1743,11 @@ if x.IsString() {
 	continue
 }
 if x.IsNumber() && y.StringByteLength() == 0 {
-	quietOp = true
-	regs[i.A] = heap.RealmNumberToString(cx.realmPart, x.Number())
-	continue
+	if v := heap.RealmNumberToString(cx.realmPart, x.Number()); v.StringByteLength() <= limits.StringLength() {
+		quietOp = true
+		regs[i.A] = v
+		continue
+	}
 }
 goto retry`,
 		},
@@ -1763,11 +1765,13 @@ if x.IsString() {
 	continue
 }
 if x.IsNumber() && suffix.StringByteLength() == 0 {
-	if n := x.Number(); n < 0 || n >= 1000 || n != math.Trunc(n) {
-		quietOp = true
+	if v := heap.RealmNumberToString(cx.realmPart, x.Number()); v.StringByteLength() <= limits.StringLength() {
+		if n := x.Number(); n < 0 || n >= 1000 || n != math.Trunc(n) {
+			quietOp = true
+		}
+		regs[i.A] = v
+		continue
 	}
-	regs[i.A] = heap.RealmNumberToString(cx.realmPart, x.Number())
-	continue
 }
 goto retry`,
 		},

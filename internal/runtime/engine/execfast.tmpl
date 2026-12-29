@@ -756,6 +756,9 @@ outer:
 					if n := uint64(x.Number()); n < 1000 && float64(n) == x.Number() {
 						r := ag.active.realm
 						if n < 10 {
+							if limits.StringLength() < 1 {
+								break
+							}
 							regs[i.A] = heap.Character('0' + byte(n))
 							continue
 						}
@@ -765,6 +768,9 @@ outer:
 						if tens >= 10 {
 							data = data<<8 | (tens/10 + '0')
 							length = 3
+						}
+						if length > limits.StringLength() {
+							break
 						}
 						regs[i.A] = heap.RealmPackedShortString(&r.realmPart, data, length)
 						continue
@@ -924,6 +930,9 @@ outer:
 				if xLen == 0 {
 					regs[i.A] = y
 					continue
+				}
+				if length > limits.StringLength() {
+					break
 				}
 				a, b := heap.ValueShortStringBits(x), heap.ValueShortStringBits(y)
 				if !shortstrings.IsASCII(a | b) {

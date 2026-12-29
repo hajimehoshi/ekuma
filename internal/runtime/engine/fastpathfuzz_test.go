@@ -285,7 +285,15 @@ func buildLimitOrderScript(data []byte, bufLimit int64, strLimit int) string {
 	fmt.Fprintf(&b, "  res.push(run(() => new BigInt64Array(new Uint8Array(%d))));\n", underCount)
 	fmt.Fprintf(&b, "  res.push(run(() => new ArrayBuffer(%d)));\n", bufLimit+1)
 
-	// 4. String.repeat / concat / TypedArray.join under shrunk string limit.
+	// 4. String.repeat / concat / TypedArray.join / conversions / short-string += / toWellFormed under shrunk string limit.
+	num := []int{5, 42, 500, 12345, 123456789}[int(data[1])%5]
+	fmt.Fprintf(&b, "  res.push(run(() => String(%d)));\n", num)
+	fmt.Fprintf(&b, "  res.push(run(() => '' + %d));\n", num)
+	fmt.Fprintf(&b, "  res.push(run(() => %d + ''));\n", num)
+	fmt.Fprintf(&b, "  res.push(run(() => (%d).toString()));\n", num)
+	b.WriteString("  res.push(run(() => { let s = 'abc'; const a = s; s += 'defg'; return [a, s]; }));\n")
+	b.WriteString("  res.push(run(() => { let s = 'abc'; const a = s; s = 'de' + s; return [a, s]; }));\n")
+	b.WriteString("  res.push(run(() => 'ab\\uD800cd'.toWellFormed()));\n")
 	switch sel {
 	case 0:
 		fmt.Fprintf(&b, "  res.push(run(() => 'ab'.repeat(%d)));\n", strLimit+1)

@@ -32,6 +32,9 @@ func (cx *ExecutionContext) ToWellFormed(s heap.Value) heap.Value {
 	if repaired == text {
 		return s
 	}
+	if len(repaired) > limits.StringLength() {
+		cx.ThrowRangeError("invalid string length")
+	}
 	return cx.NewString(repaired)
 }
 
@@ -39,6 +42,9 @@ func (cx *ExecutionContext) toWellFormedShort(s heap.Value, data uint64, n int) 
 	repaired := shortstrings.ToWellFormed(data)
 	if repaired == data {
 		return s
+	}
+	if n > limits.StringLength() {
+		cx.ThrowRangeError("invalid string length")
 	}
 	return heap.RealmPackedShortString(&cx.realm.realmPart, repaired, n)
 }
@@ -67,6 +73,9 @@ func (cx *ExecutionContext) mapASCII(s heap.Value, upper bool) (heap.Value, bool
 	}
 	if mapped == data {
 		return s, true
+	}
+	if n > limits.StringLength() {
+		cx.ThrowRangeError("invalid string length")
 	}
 	if n == 1 {
 		return heap.Character(byte(mapped)), true

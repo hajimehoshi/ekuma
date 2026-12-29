@@ -16,7 +16,7 @@ func StringConstructorKernel(q Context, this, x heap.Value) (heap.Value, bool) {
 		return x, true
 	}
 	if x.IsNumber() {
-		return q.NumberToString(x.Number()), true
+		return numberToStringWithinLimit(q, x.Number())
 	}
 	return heap.Undefined, false
 }

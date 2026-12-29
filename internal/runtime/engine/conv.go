@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -200,12 +201,20 @@ func (cx *ExecutionContext) toStringValue(v heap.Value) heap.Value {
 		return cx.ToStringValue(cx.ToPrimitive(v, HintString))
 	}
 	if v.IsNumber() {
-		return cx.Quiet().NumberToString(v.Number())
+		s := cx.Quiet().NumberToString(v.Number())
+		if s.StringByteLength() > limits.StringLength() {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return s
 	}
 	if v.IsBigInt() {
 		return cx.NewBackedString(cx.BigIntToStringBacked(v, 10))
 	}
-	return cx.NewString(cx.ToString(v))
+	s := cx.ToString(v)
+	if len(s) > limits.StringLength() {
+		cx.ThrowRangeError("invalid string length")
+	}
+	return cx.NewString(s)
 }
 
 // ToObject implements ToObject.

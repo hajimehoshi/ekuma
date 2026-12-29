@@ -7,6 +7,7 @@ package engine
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -27,8 +28,12 @@ func fastPrepend(x, prefix heap.Value) bool {
 	n := prefix.StringByteLength()
 	o := heap.ValueRawObject(x)
 	if !heap.ObjectIsExclusiveASCII(o) {
-		return x.StringByteLength()+n <= shortstrings.MaxBytes &&
-			(n == 0 || x.StringByteLength() == 0 || shortstrings.IsASCII(heap.ValueShortStringBits(x)|heap.ValueShortStringBits(prefix)))
+		length := x.StringByteLength() + n
+		if length > shortstrings.MaxBytes {
+			return false
+		}
+		return n == 0 || x.StringByteLength() == 0 ||
+			(length <= limits.StringLength() && shortstrings.IsASCII(heap.ValueShortStringBits(x)|heap.ValueShortStringBits(prefix)))
 	}
 	if n == 0 {
 		return true
@@ -154,8 +159,11 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 	if fn == nil {
 		return heap.Value{}, false
 	}
-	if len(args) == 0 && this.IsNumber() && f == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicNumberPrototypeToString) {
-		return heap.RealmNumberToString(cx.realmPart, this.Number()), true
+	if !cx.disableQuietKernels && len(args) == 0 && this.IsNumber() && f == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicNumberPrototypeToString) {
+		if v := heap.RealmNumberToString(cx.realmPart, this.Number()); v.StringByteLength() <= limits.StringLength() {
+			return v, true
+		}
+		return heap.Value{}, false
 	}
 	info := fn.Info()
 	if info == nil {
@@ -220,11 +228,17 @@ func (cx *ExecutionContext) concatPrimitive(x, y heap.Value, pc int) (heap.Value
 			return cx.Concat(x, y), true
 		}
 		if y.IsNumber() && x.StringByteLength() == 0 {
-			return heap.RealmNumberToString(cx.realmPart, y.Number()), true
+			if v := heap.RealmNumberToString(cx.realmPart, y.Number()); v.StringByteLength() <= limits.StringLength() {
+				return v, true
+			}
+			return heap.Value{}, false
 		}
 	}
 	if x.IsNumber() && y.IsString() && y.StringByteLength() == 0 {
-		return heap.RealmNumberToString(cx.realmPart, x.Number()), true
+		if v := heap.RealmNumberToString(cx.realmPart, x.Number()); v.StringByteLength() <= limits.StringLength() {
+			return v, true
+		}
+		return heap.Value{}, false
 	}
 	return heap.Value{}, false
 }
