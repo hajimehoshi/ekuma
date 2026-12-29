@@ -910,3 +910,236 @@ func f(p poll.Poller, h *holder) {
 		t.Errorf("unexpected error messages: %v", errs)
 	}
 }
+
+func findCheckedPackage(pkgs []checkedPackage, path string) *checkedPackage {
+	for i := range pkgs {
+		if pkgs[i].path == path {
+			return &pkgs[i]
+		}
+	}
+	return nil
+}
+
+func findMethodDecl(pkg *checkedPackage, recvName, methodName string) *ast.FuncDecl {
+	for _, file := range pkg.files {
+		for _, decl := range file.Decls {
+			fd, ok := decl.(*ast.FuncDecl)
+			if !ok || fd.Recv == nil || len(fd.Recv.List) != 1 || fd.Name.Name != methodName {
+				continue
+			}
+			t := pkg.info.TypeOf(fd.Recv.List[0].Type)
+			if ptr, ok := t.(*types.Pointer); ok {
+				t = ptr.Elem()
+			}
+			if named, ok := t.(*types.Named); ok && named.Obj().Name() == recvName {
+				return fd
+			}
+		}
+	}
+	return nil
+}
+
+// TestCacheableObjectClassExhaustive verifies that (*RealmPart).isCacheableObject explicitly
+// handles every ObjectClass constant declared in internal/runtime/internal/heap and has a
+// defensive default clause.
+func TestCacheableObjectClassExhaustive(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		heapPkg := findCheckedPackage(prog.pkgs, storagePath)
+		if heapPkg == nil {
+			t.Fatalf("package %s not found", storagePath)
+		}
+		classObj := heapPkg.pkg.Scope().Lookup("class")
+		if classObj == nil {
+			t.Fatalf("type class not found in %s", storagePath)
+		}
+		classType := classObj.Type()
+
+		var allClasses []*types.Const
+		for _, name := range heapPkg.pkg.Scope().Names() {
+			c, ok := heapPkg.pkg.Scope().Lookup(name).(*types.Const)
+			if ok && types.Identical(c.Type(), classType) {
+				allClasses = append(allClasses, c)
+			}
+		}
+		if len(allClasses) == 0 {
+			t.Fatalf("no class constants found in %s", storagePath)
+		}
+
+		fn := findMethodDecl(heapPkg, "RealmPart", "isCacheableObject")
+		if fn == nil || fn.Body == nil {
+			t.Fatalf("(*RealmPart).isCacheableObject not found in %s", storagePath)
+		}
+
+		var sw *ast.SwitchStmt
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			if sw != nil {
+				return false
+			}
+			s, ok := n.(*ast.SwitchStmt)
+			if !ok || s.Tag == nil {
+				return true
+			}
+			if tagType := heapPkg.info.TypeOf(s.Tag); tagType != nil && types.Identical(tagType, classType) {
+				sw = s
+				return false
+			}
+			return true
+		})
+		if sw == nil {
+			t.Fatalf("(*RealmPart).isCacheableObject has no switch on object class")
+		}
+
+		handled := map[*types.Const]bool{}
+		hasDefault := false
+		for _, stmt := range sw.Body.List {
+			cc, ok := stmt.(*ast.CaseClause)
+			if !ok {
+				continue
+			}
+			if len(cc.List) == 0 {
+				hasDefault = true
+				continue
+			}
+			for _, expr := range cc.List {
+				id, ok := ast.Unparen(expr).(*ast.Ident)
+				if !ok {
+					continue
+				}
+				if c, ok := heapPkg.info.Uses[id].(*types.Const); ok && types.Identical(c.Type(), classType) {
+					handled[c] = true
+				}
+			}
+		}
+		if !hasDefault {
+			t.Error("(*RealmPart).isCacheableObject switch on object class must include a default clause")
+		}
+		for _, c := range allClasses {
+			if !handled[c] {
+				t.Errorf("(*RealmPart).isCacheableObject does not handle object class %s", c.Name())
+			}
+		}
+	})
+}
+
+var funcProtoCacheTypeNames = map[string]bool{
+	"PropCache":        true,
+	"GlobalCache":      true,
+	"LeafInfo":         true,
+	"simpleCtor":       true,
+	"forwardCtor":      true,
+	"simpleNewWrapper": true,
+	"classFields":      true,
+}
+
+func typeReferencesFuncProtoCache(typ types.Type, visited map[types.Type]bool) bool {
+	if typ == nil {
+		return false
+	}
+	typ = types.Unalias(typ)
+	if visited[typ] {
+		return false
+	}
+	switch t := typ.(type) {
+	case *types.Named:
+		obj := t.Origin().Obj()
+		if obj != nil && obj.Pkg() != nil && obj.Pkg().Path() == storagePath && funcProtoCacheTypeNames[obj.Name()] {
+			return true
+		}
+		visited[t] = true
+		if args := t.TypeArgs(); args != nil {
+			for arg := range args.Types() {
+				if typeReferencesFuncProtoCache(arg, visited) {
+					return true
+				}
+			}
+		}
+		return false
+	case *types.Pointer:
+		visited[t] = true
+		return typeReferencesFuncProtoCache(t.Elem(), visited)
+	case *types.Slice:
+		visited[t] = true
+		return typeReferencesFuncProtoCache(t.Elem(), visited)
+	case *types.Array:
+		visited[t] = true
+		return typeReferencesFuncProtoCache(t.Elem(), visited)
+	case *types.Map:
+		visited[t] = true
+		return typeReferencesFuncProtoCache(t.Key(), visited) || typeReferencesFuncProtoCache(t.Elem(), visited)
+	case *types.Struct:
+		visited[t] = true
+		for f := range t.Fields() {
+			if typeReferencesFuncProtoCache(f.Type(), visited) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func selectedFieldsInFunc(pkg *checkedPackage, fn *ast.FuncDecl) map[types.Object]bool {
+	refs := map[types.Object]bool{}
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		sel, ok := n.(*ast.SelectorExpr)
+		if !ok {
+			return true
+		}
+		if s := pkg.info.Selections[sel]; s != nil && s.Kind() == types.FieldVal {
+			refs[s.Obj()] = true
+		}
+		return true
+	})
+	return refs
+}
+
+// TestFuncProtoCacheFieldsPruned verifies that every inline-cache or shortcut field on
+// heap.FuncProto is referenced in both (*FuncProto).PruneInlineCaches and
+// (*FuncProto).ClearInlineCaches.
+func TestFuncProtoCacheFieldsPruned(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		heapPkg := findCheckedPackage(prog.pkgs, storagePath)
+		if heapPkg == nil {
+			t.Fatalf("package %s not found", storagePath)
+		}
+		fpObj := heapPkg.pkg.Scope().Lookup("FuncProto")
+		if fpObj == nil {
+			t.Fatalf("type FuncProto not found in %s", storagePath)
+		}
+		fpStruct, ok := fpObj.Type().Underlying().(*types.Struct)
+		if !ok {
+			t.Fatalf("FuncProto is not a struct")
+		}
+		pruneFn := findMethodDecl(heapPkg, "FuncProto", "PruneInlineCaches")
+		if pruneFn == nil || pruneFn.Body == nil {
+			t.Fatalf("(*FuncProto).PruneInlineCaches not found in %s", storagePath)
+		}
+		clearFn := findMethodDecl(heapPkg, "FuncProto", "ClearInlineCaches")
+		if clearFn == nil || clearFn.Body == nil {
+			t.Fatalf("(*FuncProto).ClearInlineCaches not found in %s", storagePath)
+		}
+
+		pruneRefs := selectedFieldsInFunc(heapPkg, pruneFn)
+		clearRefs := selectedFieldsInFunc(heapPkg, clearFn)
+
+		checkedCount := 0
+		for f := range fpStruct.Fields() {
+			if !typeReferencesFuncProtoCache(f.Type(), map[types.Type]bool{}) {
+				continue
+			}
+			checkedCount++
+			if !pruneRefs[f] {
+				t.Errorf("FuncProto.%s (%s) is not referenced in (*FuncProto).PruneInlineCaches", f.Name(), f.Type())
+			}
+			if !clearRefs[f] {
+				t.Errorf("FuncProto.%s (%s) is not referenced in (*FuncProto).ClearInlineCaches", f.Name(), f.Type())
+			}
+		}
+		if checkedCount == 0 {
+			t.Fatal("expected at least one cache/shortcut field on FuncProto")
+		}
+	})
+}

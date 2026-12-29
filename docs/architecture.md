@@ -191,8 +191,9 @@ Source text flows through `srcpos` / `parser` -> `ast` -> `compiler` -> `bytecod
    `bytecode.WritesAUnconditionally` follows `Opcode.UnconditionalDefA` without destination-elision
    special cases.
 6. Before finishing a function, the compiler computes `bytecode.ClearFrom`, runs
-   `bytecode.TrimClear` to clear only registers that may be read before definition, and runs
-   `AnalyzeShortcuts` for leaf/constructor fast paths.
+   `bytecode.TrimClear` to clear only registers that may be read before definition, computes
+   per-suspension live-register bitmasks on `bytecode.Func` so dead registers are cleared before
+   generator/async suspension, and runs `AnalyzeShortcuts` for leaf/constructor fast paths.
 7. Building or testing with `-tags=ekumavalidate` enables static bytecode validation
    (`(*bytecode.Func).Validate`), poisons uncleared frame registers (`[NumParams, ClearFrom)` and
    `[NumClear, NumRegs)`) with `heap.UninitPoison`, and enables runtime execution checks
@@ -244,6 +245,11 @@ fewer invariants to remember:
   `internal/runtime/internal/heap` instead of exposing split mutators that can leave a `Value`
   half-written across the package boundary.
 - **Only `RealmPart` operations fill inline caches**, so that no cache keeps another realm alive.
+  `FuncProto` shortcut accessors (`Leaf`, `ReturnedProperty`, `SimpleCtor`, `ResolveSimpleCtor`,
+  `ForwardCtor`, `SimpleNewWrapper`) and `Function.SyncedFields` self-sync against
+  `Space.crossRealmProtoEpoch` (and under `-tags=ekumavalidate`, `Caches()`, `Globals()`, and
+  `LeafFast()` assert that the `FuncProto` epoch is current). `(*RealmPart).isCacheableObject`
+  uses an exhaustive `switch` over every `heap` object class.
 - **`execFast` must not gain register pressure on `amd64`.** A single case with too many live
   variables can add a spill to the dispatch of every instruction. Keep code for other architectures
   behind architecture-specific constants.
@@ -362,9 +368,12 @@ and binary DWARF tests. The 25 Go files in `internal/archtest/` cover the follow
   references to GC-sensitive runtime objects (`*heap.Object`, `*heap.RealmPart`, `*heap.FuncProto`,
   `*heap.Shape`, `value.Value`, `*engine.realm`, `*engine.Module`, `*engine.ExecutionContext`) to
   use an exempt safe bounded/weak container (`weak.Pointer`, `poll.PeakMap`, `poll.ShiftQueue`,
-  `cache.WeakMRU`, `weakWatcherList`, `cleanupChannel`), be tracked by `TestValueStorageOwnership`,
+  `cache.WeakList`, `cache.WeakMRU`, `weakWatcherList`, `cleanupChannel`), be tracked by `TestValueStorageOwnership`,
   or carry a non-empty, staleness-checked `//ekuma:retention-policy <reason>` comment directly
-  above the field.
+  above the field. It also verifies that `(*RealmPart).isCacheableObject` handles every object
+  class exhaustively (`TestCacheableObjectClassExhaustive`) and that every `FuncProto` inline-cache
+  and shortcut field is handled in both `PruneInlineCaches` and `ClearInlineCaches`
+  (`TestFuncProtoCacheFieldsPruned`).
 - `pollatomicity_test.go`: Enforces Prepare/Commit separation (`TestPollAtomicityBoundary`, with
   analyzer self-tests in `TestPollAtomicityUnit`) on GC/cleanup-coupled and shared-state mutation
   types (`WeakTable`, `FinalizationRegistry`, `finalizationQueue`, `dedupCleanupTable`,
