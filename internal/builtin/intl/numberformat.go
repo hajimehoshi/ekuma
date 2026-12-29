@@ -62,6 +62,7 @@ func defaultNumberOption(cx *engine.ExecutionContext, v rtvalue.Value, name stri
 	}
 	n := cx.ToNumber(v)
 	if math.IsNaN(n) || math.IsInf(n, 0) || n < float64(minimum) || n > float64(maximum) {
+		//ekuma:bounded-alloc name is a static Intl.NumberFormat option name
 		cx.ThrowRangeError(name + " value is out of range")
 	}
 	return int(math.Trunc(n))

@@ -25,6 +25,7 @@ func newDuration(cx *engine.ExecutionContext, d temporal.Duration, nt *value.Obj
 func thisDuration(cx *engine.ExecutionContext, this value.Value, name string) *durationSlots {
 	s, ok := value.TemporalData(this).(*durationSlots)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Temporal.Duration method name
 		incompatible(cx, "Temporal.Duration.prototype."+name, this)
 	}
 	return s

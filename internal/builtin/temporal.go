@@ -169,6 +169,7 @@ func temporalASCII(cx *engine.ExecutionContext, raw wtf8.String, what string, ma
 func toIntegerWithTruncation(cx *engine.ExecutionContext, v value.Value, what string) float64 {
 	n := cx.ToNumber(v)
 	if math.IsNaN(n) || math.IsInf(n, 0) {
+		//ekuma:bounded-alloc what is a static Temporal option/field name
 		cx.ThrowRangeError(what + " must be a finite number")
 	}
 	return math.Trunc(n) + 0
@@ -178,6 +179,7 @@ func toIntegerWithTruncation(cx *engine.ExecutionContext, v value.Value, what st
 func toPositiveIntegerWithTruncation(cx *engine.ExecutionContext, v value.Value, what string) float64 {
 	n := toIntegerWithTruncation(cx, v, what)
 	if n <= 0 {
+		//ekuma:bounded-alloc what is a static Temporal option/field name
 		cx.ThrowRangeError(what + " must be positive")
 	}
 	return n
@@ -187,6 +189,7 @@ func toPositiveIntegerWithTruncation(cx *engine.ExecutionContext, v value.Value,
 func toIntegerIfIntegral(cx *engine.ExecutionContext, v value.Value, what string) float64 {
 	n := cx.ToNumber(v)
 	if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+		//ekuma:bounded-alloc what is a static Temporal option/field name
 		cx.ThrowRangeError(what + " must be an integer")
 	}
 	return n + 0
@@ -708,6 +711,7 @@ var nativeTemporalValueOf = engine.RegisterNative(temporalValueOf)
 // Temporal type name.
 func temporalValueOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	name := cx.ActiveNativeState().(string)
+	//ekuma:bounded-alloc name is a static Temporal type name
 	cx.ThrowTypeError("use Temporal." + name + ".compare or equals to compare Temporal." + name + " values, and toString to convert them")
 	return value.Undefined
 }
@@ -718,6 +722,7 @@ func temporalValueOfMethod(cx *engine.ExecutionContext, proto *value.Object, nam
 
 // incompatible throws the TypeError of a method called on a receiver of a wrong type.
 func incompatible(cx *engine.ExecutionContext, what string, this value.Value) {
+	//ekuma:bounded-alloc what is a static Temporal method name
 	cx.ThrowTypeError(what + " called on incompatible receiver " + cx.DisplayString(this))
 }
 

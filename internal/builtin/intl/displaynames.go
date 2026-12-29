@@ -70,6 +70,7 @@ func thisDisplayNames(cx *engine.ExecutionContext, this value.Value, name string
 // of implements Intl.DisplayNames.prototype.of after the conversion of code to a String.
 func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value) value.Value {
 	invalid := func() {
+		//ekuma:bounded-alloc dn.typ is a fixed DisplayNames type enum string
 		cx.ThrowRangeError(cx.DisplayString(codeVal) + " is not a valid code for the type " + dn.typ)
 	}
 	var limit int
@@ -111,6 +112,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 			invalid()
 		}
 		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
+		//ekuma:bounded-alloc script code is 4 ASCII bytes
 		code = strings.ToUpper(code[:1]) + strings.ToLower(code[1:])
 		name, ok = dn.names.Script(code)
 	case "calendar":

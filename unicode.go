@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // UnicodeVersion identifies a Unicode Standard version (Major.Minor.Update),
@@ -74,7 +75,7 @@ func (v *UnicodeVersion) UnmarshalText(text []byte) error {
 		return nil
 	}
 	if len(text) > len("255.255.255") {
-		return fmt.Errorf("ekuma: invalid Unicode version %q", string(text))
+		return fmt.Errorf("ekuma: invalid Unicode version %q", wtf8.DisplayUTF8(string(text[:min(len(text), 1025)])))
 	}
 	a, rest, ok := bytes.Cut(text, []byte{'.'})
 	if !ok {

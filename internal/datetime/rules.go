@@ -358,6 +358,7 @@ func CountryOfZone(zone string) string {
 
 func lookupZoneTab(zone string) (zoneTabEntry, bool) {
 	i, ok := slices.BinarySearchFunc(zoneTab, zone, func(e zoneTabEntry, target string) int {
+		//ekuma:bounded-stdlib e.zone is a short static IANA time zone name
 		return cmp.Compare(e.zone, target)
 	})
 	if !ok {

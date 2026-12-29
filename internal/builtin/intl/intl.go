@@ -252,6 +252,7 @@ func enumString(cx *engine.ExecutionContext, text value.Value, name string, valu
 		}
 	}
 	pace.Flush(cx)
+	//ekuma:bounded-alloc name is a static Intl option name
 	cx.ThrowRangeError(cx.DisplayString(text) + " is not a valid value for " + name)
 	return ""
 }
@@ -285,6 +286,7 @@ func getOption(cx *engine.ExecutionContext, options *value.Object, name string, 
 	}
 	s, ok := ownedASCII(cx, text, limit)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Intl option name
 		cx.ThrowRangeError("invalid value for " + name)
 	}
 	return s, true

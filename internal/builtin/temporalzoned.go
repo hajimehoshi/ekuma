@@ -20,6 +20,7 @@ func newZonedDateTime(cx *engine.ExecutionContext, ns temporal.Int128, tz tempor
 func thisZonedDateTime(cx *engine.ExecutionContext, this value.Value, name string) *zonedDateTimeSlots {
 	s, ok := value.TemporalData(this).(*zonedDateTimeSlots)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Temporal.ZonedDateTime method name
 		incompatible(cx, "Temporal.ZonedDateTime.prototype."+name, this)
 	}
 	return s

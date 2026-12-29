@@ -221,6 +221,7 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	t.Language = subtagOption(cx, options, "language", localetag.IsLanguageSubtag, t.Language)
 	//ekuma:bounded-stdlib bounded subtag options (<= 4 chars) and small keyword slice
 	if s := subtagOption(cx, options, "script", localetag.IsScriptSubtag, strings.ToLower(t.Script)); s != "" {
+		//ekuma:bounded-alloc script subtag is 4 ASCII bytes
 		t.Script = strings.ToUpper(s[:1]) + s[1:]
 	}
 	//ekuma:bounded-stdlib bounded subtag options (<= 4 chars) and small keyword slice
@@ -252,6 +253,7 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 		l, ok := asciiLower(cx, s)
 		if !ok || !localetag.IsType(cx, l.Str) {
 			//ekuma:bounded-wtf8 ASCII option values validated by getOption
+			//ekuma:bounded-alloc name is a static Intl.Locale option name
 			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
 		}
 		kws = append(kws, locale.Keyword{

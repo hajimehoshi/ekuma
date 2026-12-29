@@ -113,10 +113,13 @@ func getDurationUnitOptions(cx *engine.ExecutionContext, unit, displayKey string
 	// ValidateDurationUnitStyle.
 	switch {
 	case display == "always" && style == "fractional":
+		//ekuma:bounded-alloc unit is a static duration unit name
 		cx.ThrowRangeError(unit + " cannot be displayed always with a fractional style")
 	case prevStyle == "fractional" && style != "fractional":
+		//ekuma:bounded-alloc unit is a static duration unit name
 		cx.ThrowRangeError(unit + " must be fractional after a fractional unit")
 	case (prevStyle == "numeric" || prevStyle == "2-digit") && style != "fractional" && style != "numeric" && style != "2-digit":
+		//ekuma:bounded-alloc unit is a static duration unit name
 		cx.ThrowRangeError(unit + " must be numeric after a numeric unit")
 	}
 	if unit == "hours" && twoDigitHours && style == "numeric" {
@@ -167,6 +170,7 @@ func toDurationRecord(cx *engine.ExecutionContext, v value.Value) duration.Durat
 		// ToIntegerIfIntegral.
 		n := cx.ToNumber(x)
 		if math.IsNaN(n) || math.IsInf(n, 0) || n != math.Trunc(n) {
+			//ekuma:bounded-alloc duration.Units contains static duration unit names
 			cx.ThrowRangeError(duration.Units[i] + " must be an integer")
 		}
 		d[i] = n + 0

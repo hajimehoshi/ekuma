@@ -93,19 +93,24 @@ func functionDescription(cx *ExecutionContext, f *heap.Object) wtf8.String {
 				suffix = raw[len(raw)-s1-s2:]
 			}
 		}
+		//ekuma:bounded-alloc bounded to 128 UTF-16 code units
 		return prefix + "...<omitted>..." + suffix
 	}
 	name := nativeFunctionSourceName(cx, fn)
 	maxName := 128 - len(nativeFuncSourcePrefix) - len(nativeFuncSourceSuffix)
 	if len(name) <= maxName {
+		//ekuma:bounded-alloc bounded to 128 bytes
 		return nativeFuncSourcePrefix + name + nativeFuncSourceSuffix
 	}
 	if p := wtf8.Seek(name, wtf8.Pos{}, maxName); p.Byte == len(name) && !p.Low {
+		//ekuma:bounded-alloc bounded to 128 UTF-16 code units
 		return nativeFuncSourcePrefix + name + nativeFuncSourceSuffix
 	}
 	pPrefix := wtf8.Seek(name, wtf8.Pos{}, 111-len(nativeFuncSourcePrefix))
 	sub, _ := wtf8.Slice(poll.Bounded, name, wtf8.Pos{}, pPrefix)
+	//ekuma:bounded-alloc bounded to 111 UTF-16 code units
 	prefix := nativeFuncSourcePrefix + sub
+	//ekuma:bounded-alloc bounded to 128 UTF-16 code units
 	return prefix + "...<omitted>..." + nativeFuncSourceTail
 }
 
@@ -192,6 +197,7 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		ctor, _ := heap.DiagnosticDataProperty(o, cx.Key(heap.KeyConstructor))
 		if ctor.IsCallable() && heap.ObjectClass(heap.ValueRawObject(ctor)) != heap.ClassProxy {
 			if name := diagnosticFunctionName(heap.ObjectFn(heap.ValueRawObject(ctor))); name != "" {
+				//ekuma:bounded-alloc diagnosticFunctionName is bounded to 1000 UTF-16 code units
 				return cx.NewString("#<" + name + ">")
 			}
 		}
@@ -215,6 +221,7 @@ func diagnosticFunctionName(fn *heap.Function) wtf8.String {
 	}
 	end := wtf8.Seek(name, wtf8.Pos{}, limit-prefix.Len())
 	sub, _ := wtf8.Slice(poll.Bounded, name, wtf8.Pos{}, end)
+	//ekuma:bounded-alloc prefix and sub combined are bounded to limit (1000) UTF-16 code units
 	return prefix.String(poll.Bounded) + sub
 }
 

@@ -30,6 +30,7 @@ const (
 func thisDate(cx *engine.ExecutionContext, this value.Value, name string) float64 {
 	tv, ok := value.ThisTimeValue(this)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Date.prototype method name
 		cx.ThrowTypeError("Date.prototype." + name + " called on incompatible receiver " + cx.DisplayString(this))
 	}
 	return tv

@@ -255,6 +255,7 @@ func (cx *ExecutionContext) NewStringObject(s heap.Value, proto *heap.Object) *h
 // RequireObjectCoercible throws a TypeError when v is undefined or null.
 func (cx *ExecutionContext) RequireObjectCoercible(v heap.Value, what string) {
 	if v.IsNullish() {
+		//ekuma:bounded-alloc what is a static built-in method name
 		cx.ThrowTypeError(what + " called on null or undefined")
 	}
 }

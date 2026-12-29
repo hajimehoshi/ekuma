@@ -191,6 +191,7 @@ type relTimePatterns struct {
 func relTimePatternsOf(l locale.CLDR, unit, style string) relTimePatterns {
 	return relTimePatterns{
 		locale: l,
+		//ekuma:bounded-alloc unit and style are short CLDR relative-time enum strings
 		prefix: unit + style[:1] + "|",
 	}
 }
@@ -198,6 +199,7 @@ func relTimePatternsOf(l locale.CLDR, unit, style string) relTimePatterns {
 // named returns the name of the relative time at offset, such as "-1" for "yesterday" with
 // the unit day, and reports whether there is one.
 func (p relTimePatterns) named(offset string) (string, bool) {
+	//ekuma:bounded-alloc CLDR relative-time key (<= 16 bytes)
 	return locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+offset)
 }
 
@@ -218,9 +220,11 @@ func (p relTimePatterns) pattern(past bool, category string) string {
 	if past {
 		tense = "p"
 	}
+	//ekuma:bounded-alloc CLDR relative-time key (<= 16 bytes)
 	if v, ok := locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+tense+relTimePluralLetters[category]); ok {
 		return v
 	}
+	//ekuma:bounded-alloc CLDR relative-time key (<= 16 bytes)
 	v, _ := locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+tense+"x")
 	return v
 }

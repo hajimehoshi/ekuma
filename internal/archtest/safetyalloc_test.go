@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/constant"
+	"go/importer"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -376,15 +377,57 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 		}
 		chunkAcc := newChunkAccountingChecker(t, prog)
 		checkBoundedBulkStdlibCalls(t, prog, dirs, chunkAcc, true)
+		checkBoundedFmtStringArgs(t, prog, dirs, false)
 		dirs.reportErrors(t, dirBoundedStdlib)
 	})
 }
 
+func isStringUnderlying(t types.Type) bool {
+	if t == nil {
+		return false
+	}
+	if b, ok := t.Underlying().(*types.Basic); ok {
+		return b.Kind() == types.String
+	}
+	if tp, ok := types.Unalias(t).(*types.TypeParam); ok {
+		if iface, ok := tp.Constraint().Underlying().(*types.Interface); ok {
+			for etyp := range iface.EmbeddedTypes() {
+				if u, ok := etyp.(*types.Union); ok {
+					for term := range u.Terms() {
+						if isStringUnderlying(term.Type()) {
+							return true
+						}
+					}
+				} else if isStringUnderlying(etyp) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func checkBoundedBulkStdlibCalls(t *testing.T, prog *program, dirs *directiveIndex, chunkAcc *chunkAccountingChecker, report bool) {
 	t.Helper()
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isBulkStdlibTargetPkg(p.path) {
+			continue
+		}
+		errs := checkBoundedBulkStdlibCallsPkg(p, dirs, chunkAcc)
+		if report {
+			for _, msg := range errs {
+				t.Error(msg)
+			}
+		}
+	}
+}
 
+func checkBoundedBulkStdlibCallsPkg(p *checkedPackage, dirs *directiveIndex, chunkAcc *chunkAccountingChecker) []string {
+	var errs []string
 	flaggedFuncs := map[string]map[string]bool{
 		"strings": {
+			"Compare":   true,
 			"IndexByte": true, "Index": true, "IndexAny": true, "LastIndex": true, "LastIndexByte": true,
 			"Contains": true, "ContainsAny": true, "ContainsRune": true, "Count": true,
 			"ToLower": true, "ToUpper": true, "ToValidUTF8": true,
@@ -419,545 +462,633 @@ func checkBoundedBulkStdlibCalls(t *testing.T, prog *program, dirs *directiveInd
 		},
 	}
 
-	for i := range prog.pkgs {
-		p := &prog.pkgs[i]
-		if !isBulkStdlibTargetPkg(p.path) {
-			continue
-		}
-		roTables := collectReadOnlyPkgTables(p)
-		onceOnly := collectOnceOnlyFuncs(p)
+	roTables := collectReadOnlyPkgTables(p)
+	onceOnly := collectOnceOnlyFuncs(p)
 
-		constInt := func(expr ast.Expr) (int64, bool) {
-			if expr == nil {
-				return 0, false
-			}
-			tv, ok := p.info.Types[expr]
-			if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
-				return 0, false
-			}
-			return constant.Int64Val(tv.Value)
+	constInt := func(expr ast.Expr) (int64, bool) {
+		if expr == nil {
+			return 0, false
 		}
+		tv, ok := p.info.Types[expr]
+		if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+			return 0, false
+		}
+		return constant.Int64Val(tv.Value)
+	}
 
-		isSmallTableOrConst := func(expr ast.Expr, limit int64) bool {
-			expr = ast.Unparen(expr)
-			if isBoundedSpanType(p.info.TypeOf(expr)) {
+	isSmallTableOrConst := func(expr ast.Expr, limit int64) bool {
+		expr = ast.Unparen(expr)
+		if isBoundedSpanType(p.info.TypeOf(expr)) {
+			return true
+		}
+		if tv, ok := p.info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.String && int64(len(constant.StringVal(tv.Value))) <= limit {
+			return true
+		}
+		if n, ok := compositeLitLen(p, expr); ok && n <= limit {
+			return true
+		}
+		if t := p.info.TypeOf(expr); t != nil {
+			t = types.Unalias(t)
+			if ptr, ok := t.(*types.Pointer); ok {
+				t = types.Unalias(ptr.Elem())
+			}
+			if arr, ok := t.(*types.Array); ok && arr.Len() <= limit {
 				return true
 			}
-			if tv, ok := p.info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.String && int64(len(constant.StringVal(tv.Value))) <= limit {
-				return true
-			}
-			if n, ok := compositeLitLen(p, expr); ok && n <= limit {
-				return true
-			}
-			if t := p.info.TypeOf(expr); t != nil {
-				t = types.Unalias(t)
-				if ptr, ok := t.(*types.Pointer); ok {
-					t = types.Unalias(ptr.Elem())
-				}
-				if arr, ok := t.(*types.Array); ok && arr.Len() <= limit {
+		}
+		if id, ok := expr.(*ast.Ident); ok {
+			if v, ok := p.info.Uses[id].(*types.Var); ok {
+				if n, ok := roTables[v]; ok && n <= limit {
 					return true
 				}
 			}
-			if id, ok := expr.(*ast.Ident); ok {
-				if v, ok := p.info.Uses[id].(*types.Var); ok {
-					if n, ok := roTables[v]; ok && n <= limit {
-						return true
-					}
-				}
-			}
+		}
+		return false
+	}
+
+	var isBoundedIntArg func(expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, depth int) bool
+	isBoundedIntArg = func(expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, depth int) bool {
+		if expr == nil || depth > 4 {
 			return false
 		}
-
-		var isBoundedIntArg func(expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, depth int) bool
-		isBoundedIntArg = func(expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, depth int) bool {
-			if expr == nil || depth > 4 {
-				return false
+		expr = ast.Unparen(expr)
+		if v, ok := constInt(expr); ok && v >= 0 && v <= limit {
+			return true
+		}
+		if id, ok := expr.(*ast.Ident); ok {
+			if v, ok := p.info.Uses[id].(*types.Var); ok && blockVars[v] != nil {
+				return isBoundedIntArg(blockVars[v], limit, blockVars, depth+1)
 			}
-			expr = ast.Unparen(expr)
-			if v, ok := constInt(expr); ok && v >= 0 && v <= limit {
-				return true
-			}
-			if id, ok := expr.(*ast.Ident); ok {
-				if v, ok := p.info.Uses[id].(*types.Var); ok && blockVars[v] != nil {
-					return isBoundedIntArg(blockVars[v], limit, blockVars, depth+1)
-				}
-			}
-			if call, ok := expr.(*ast.CallExpr); ok {
-				if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
-					if bi, ok := p.info.Uses[id].(*types.Builtin); ok {
-						switch bi.Name() {
-						case "min":
-							for _, arg := range call.Args {
-								if isBoundedIntArg(arg, limit, blockVars, depth+1) {
-									return true
-								}
-							}
-						case "len":
-							if len(call.Args) == 1 && isSmallTableOrConst(call.Args[0], limit) {
+		}
+		if call, ok := expr.(*ast.CallExpr); ok {
+			if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+				if bi, ok := p.info.Uses[id].(*types.Builtin); ok {
+					switch bi.Name() {
+					case "min":
+						for _, arg := range call.Args {
+							if isBoundedIntArg(arg, limit, blockVars, depth+1) {
 								return true
 							}
+						}
+					case "len":
+						if len(call.Args) == 1 && isSmallTableOrConst(call.Args[0], limit) {
+							return true
 						}
 					}
 				}
 			}
-			return false
 		}
+		return false
+	}
 
-		isChunkArg := func(expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, rangePairs map[*types.Var]*types.Var, chunkVars map[*types.Var]bool) bool {
-			expr = ast.Unparen(expr)
+	isChunkArg := func(expr ast.Expr, limit int64, blockVars map[*types.Var]ast.Expr, rangePairs map[*types.Var]*types.Var, chunkVars map[*types.Var]bool) bool {
+		expr = ast.Unparen(expr)
+		if isSmallTableOrConst(expr, limit) {
+			return true
+		}
+		// Unwrap string(...) or wtf8.String(...) conversions around chunk expressions.
+		if call, ok := expr.(*ast.CallExpr); ok && len(call.Args) == 1 && p.info.Types[call.Fun].IsType() {
+			expr = ast.Unparen(call.Args[0])
 			if isSmallTableOrConst(expr, limit) {
 				return true
 			}
-			// Unwrap string(...) or wtf8.String(...) conversions around chunk expressions.
-			if call, ok := expr.(*ast.CallExpr); ok && len(call.Args) == 1 && p.info.Types[call.Fun].IsType() {
-				expr = ast.Unparen(call.Args[0])
-				if isSmallTableOrConst(expr, limit) {
+		}
+		if id, ok := expr.(*ast.Ident); ok {
+			if v, ok := p.info.Uses[id].(*types.Var); ok {
+				if chunkVars[v] {
 					return true
 				}
-			}
-			if id, ok := expr.(*ast.Ident); ok {
-				if v, ok := p.info.Uses[id].(*types.Var); ok {
-					if chunkVars[v] {
-						return true
-					}
-					if blockVars[v] != nil {
-						expr = ast.Unparen(blockVars[v])
-					}
+				if blockVars[v] != nil {
+					expr = ast.Unparen(blockVars[v])
 				}
 			}
-			se, ok := expr.(*ast.SliceExpr)
-			if !ok {
-				return false
-			}
-			if isSmallTableOrConst(se.X, limit) {
-				return true
-			}
-			if xid, ok := ast.Unparen(se.X).(*ast.Ident); ok {
-				if xv, ok := p.info.Uses[xid].(*types.Var); ok && chunkVars[xv] {
-					return true
-				}
-			}
-			if se.High == nil {
-				return false
-			}
-			if se.Low == nil {
-				return isBoundedIntArg(se.High, limit, blockVars, 0)
-			}
-			// Check s[start:end] where (start, end) came from poll.Ranges(..., chunk)
-			// or end = min(start+K, ...).
-			if loID, ok := ast.Unparen(se.Low).(*ast.Ident); ok {
-				if loVar, ok := p.info.Uses[loID].(*types.Var); ok {
-					if hiID, ok := ast.Unparen(se.High).(*ast.Ident); ok {
-						if hiVar, ok := p.info.Uses[hiID].(*types.Var); ok {
-							if rangePairs[loVar] == hiVar {
-								return true
-							}
-						}
-					}
-					// Check hi = min(lo+K, ...) or lo+K.
-					var checkOff func(e ast.Expr, d int) bool
-					checkOff = func(e ast.Expr, d int) bool {
-						if e == nil || d > 4 {
-							return false
-						}
-						e = ast.Unparen(e)
-						if id, ok := e.(*ast.Ident); ok {
-							if v, ok := p.info.Uses[id].(*types.Var); ok && blockVars[v] != nil {
-								return checkOff(blockVars[v], d+1)
-							}
-						}
-						if call, ok := e.(*ast.CallExpr); ok {
-							if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
-								if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "min" {
-									for _, arg := range call.Args {
-										if checkOff(arg, d+1) {
-											return true
-										}
-									}
-								}
-							}
-						}
-						if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
-							matchesLo := func(side ast.Expr) bool {
-								sid, ok := ast.Unparen(side).(*ast.Ident)
-								return ok && p.info.Uses[sid] == loVar
-							}
-							if matchesLo(bin.X) && isBoundedIntArg(bin.Y, limit, blockVars, 0) {
-								return true
-							}
-							if matchesLo(bin.Y) && isBoundedIntArg(bin.X, limit, blockVars, 0) {
-								return true
-							}
-						}
-						return false
-					}
-					if checkOff(se.High, 0) {
-						return true
-					}
-				}
-			}
+		}
+		se, ok := expr.(*ast.SliceExpr)
+		if !ok {
 			return false
 		}
-
-		for _, file := range p.files {
-			if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
-				continue
-			}
-			for _, decl := range file.Decls {
-				fn, ok := decl.(*ast.FuncDecl)
-				if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
-					continue
-				}
-				if fn.Name.Name == "init" {
-					continue
-				}
-				fnObj, _ := p.info.Defs[fn.Name].(*types.Func)
-				if fnObj != nil && onceOnly[fnObj] {
-					continue
-				}
-				owner := shortOwner(p, fn)
-
-				var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool)
-				checkExpr := func(root ast.Node, blockVars map[*types.Var]ast.Expr, rangePairs map[*types.Var]*types.Var, chunkVars map[*types.Var]bool) {
-					if root == nil {
-						return
-					}
-					ast.Inspect(root, func(n ast.Node) bool {
-						call, ok := n.(*ast.CallExpr)
-						if !ok {
-							return true
-						}
-						if isSyncOnceCall(p, call) {
-							return false
-						}
-						var id *ast.Ident
-						switch fun := ast.Unparen(call.Fun).(type) {
-						case *ast.Ident:
-							id = fun
-						case *ast.SelectorExpr:
-							id = fun.Sel
-						case *ast.IndexExpr:
-							if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
-								id = sel.Sel
-							}
-						case *ast.IndexListExpr:
-							if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
-								id = sel.Sel
-							}
-						}
-						if id == nil {
-							return true
-						}
-						fobj, ok := used(p.info.Uses[id]).(*types.Func)
-						if !ok || fobj.Pkg() == nil {
-							return true
-						}
-						pkgPath := fobj.Pkg().Path()
-						var matched string
-						if recv := fobj.Signature().Recv(); recv != nil {
-							if nt := namedType(recv.Type()); nt != nil {
-								typeKey := pkgPath + "." + nt.Obj().Name()
-								if flaggedMethods[typeKey][fobj.Name()] {
-									matched = "(*" + typeKey + ")." + fobj.Name()
-								}
-							}
-						} else if flaggedFuncs[pkgPath][fobj.Name()] {
-							matched = pkgPath + "." + fobj.Name()
-						}
-						if matched == "" {
-							return true
-						}
-						const maxChunk = int64(poll.Chunk)
-						const maxGrow = int64(poll.Interval)
-						switch matched {
-						case "(*strings.Builder).WriteString":
-							if len(call.Args) == 1 && isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) {
-								return true
-							}
-						case "(*strings.Builder).Grow", "(*bytes.Buffer).Grow":
-							if len(call.Args) == 1 && isBoundedIntArg(call.Args[0], maxGrow, blockVars, 0) {
-								return true
-							}
-						case "slices.Contains", "slices.Clone", "slices.Reverse", "slices.Sort", "slices.SortFunc", "slices.SortStableFunc":
-							if len(call.Args) >= 1 && isChunkArg(call.Args[0], maxGrow, blockVars, rangePairs, chunkVars) {
-								return true
-							}
-						case "slices.Equal", "slices.Compare":
-							if len(call.Args) >= 2 && (isChunkArg(call.Args[0], maxGrow, blockVars, rangePairs, chunkVars) || isChunkArg(call.Args[1], maxGrow, blockVars, rangePairs, chunkVars)) {
-								return true
-							}
-						case "strings.IndexByte", "strings.Index", "strings.IndexAny", "strings.LastIndex", "strings.LastIndexByte",
-							"strings.Contains", "strings.ContainsAny", "strings.ContainsRune", "strings.Count",
-							"strings.ToLower", "strings.ToUpper", "strings.ToValidUTF8", "strings.Clone",
-							"strings.Trim", "strings.TrimSpace", "strings.TrimLeft", "strings.TrimRight",
-							"bytes.IndexByte", "bytes.Index", "bytes.Count", "bytes.ToLower", "bytes.ToUpper", "bytes.Clone",
-							"unicode/utf8.RuneCount", "unicode/utf8.RuneCountInString", "unicode/utf8.Valid", "unicode/utf8.ValidString":
-							if len(call.Args) >= 1 && isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) {
-								return true
-							}
-						case "bytes.Equal", "bytes.Compare":
-							if len(call.Args) >= 2 && (isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) || isChunkArg(call.Args[1], maxChunk, blockVars, rangePairs, chunkVars)) {
-								return true
-							}
-						}
-						if dirs.consumeEnclosingStmt(file, dirBoundedStdlib, fn.Body, call) {
-							return true
-						}
-						if dirs.consumeEnclosingStmt(file, dirBoundedChunk, fn.Body, call) {
-							if report && chunkAcc != nil && !chunkAcc.isAccounted(fnObj) {
-								t.Errorf("%v: %s uses //ekuma:bounded-chunk on %s without polling or cumulative work charging", p.fset.Position(call.Pos()), owner, matched)
-							}
-							return true
-						}
-						if report {
-							t.Errorf("%v: %s calls bulk stdlib %s without //ekuma:bounded-stdlib", p.fset.Position(call.Pos()), owner, matched)
-						}
-						return true
-					})
-				}
-
-				walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool) {
-					blockVars := maps.Clone(parentVars)
-					if blockVars == nil {
-						blockVars = map[*types.Var]ast.Expr{}
-					}
-					rangePairs := maps.Clone(parentRanges)
-					if rangePairs == nil {
-						rangePairs = map[*types.Var]*types.Var{}
-					}
-					chunkVars := maps.Clone(parentChunks)
-					if chunkVars == nil {
-						chunkVars = map[*types.Var]bool{}
-					}
-					for _, stmt := range stmts {
-						switch s := stmt.(type) {
-						case *ast.AssignStmt:
-							for _, rhs := range s.Rhs {
-								checkExpr(rhs, blockVars, rangePairs, chunkVars)
-							}
-							if (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) && len(s.Lhs) == len(s.Rhs) {
-								for j, lhs := range s.Lhs {
-									if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
-										var v *types.Var
-										if def, ok := p.info.Defs[id].(*types.Var); ok {
-											v = def
-										} else if use, ok := p.info.Uses[id].(*types.Var); ok {
-											v = use
-										}
-										if v != nil {
-											blockVars[v] = s.Rhs[j]
-											if isChunkArg(s.Rhs[j], int64(poll.Chunk), blockVars, rangePairs, chunkVars) {
-												chunkVars[v] = true
-											} else {
-												delete(chunkVars, v)
-											}
-										}
-									}
-								}
-							}
-						case *ast.RangeStmt:
-							checkExpr(s.X, blockVars, rangePairs, chunkVars)
-							bodyRanges := maps.Clone(rangePairs)
-							bodyChunks := maps.Clone(chunkVars)
-							// Detect range poll.Ranges(p, n, chunk) and range wtf8.Chunks(p, s, chunk).
-							if call, ok := ast.Unparen(s.X).(*ast.CallExpr); ok {
-								var cid *ast.Ident
-								switch fun := ast.Unparen(call.Fun).(type) {
-								case *ast.SelectorExpr:
-									cid = fun.Sel
-								case *ast.IndexExpr:
-									if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
-										cid = sel.Sel
-									}
-								case *ast.IndexListExpr:
-									if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
-										cid = sel.Sel
-									}
-								}
-								if cid != nil {
-									if fobj, ok := used(p.info.Uses[cid]).(*types.Func); ok && fobj.Pkg() != nil {
-										if fobj.Pkg().Path() == modulePath+"/internal/poll" && fobj.Name() == "Ranges" && len(call.Args) == 3 {
-											if isBoundedIntArg(call.Args[2], int64(poll.Chunk), blockVars, 0) {
-												var kVar, vVar *types.Var
-												if kid, ok := ast.Unparen(s.Key).(*ast.Ident); ok {
-													if def, ok := p.info.Defs[kid].(*types.Var); ok {
-														kVar = def
-													} else if use, ok := p.info.Uses[kid].(*types.Var); ok {
-														kVar = use
-													}
-												}
-												if vid, ok := ast.Unparen(s.Value).(*ast.Ident); ok {
-													if def, ok := p.info.Defs[vid].(*types.Var); ok {
-														vVar = def
-													} else if use, ok := p.info.Uses[vid].(*types.Var); ok {
-														vVar = use
-													}
-												}
-												if kVar != nil && vVar != nil {
-													bodyRanges[kVar] = vVar
-												}
-											}
-										} else if fobj.Pkg().Path() == modulePath+"/internal/wtf8" && fobj.Name() == "Chunks" && len(call.Args) == 3 {
-											if isBoundedIntArg(call.Args[2], int64(poll.Chunk), blockVars, 0) {
-												if kid, ok := ast.Unparen(s.Key).(*ast.Ident); ok {
-													var kVar *types.Var
-													if def, ok := p.info.Defs[kid].(*types.Var); ok {
-														kVar = def
-													} else if use, ok := p.info.Uses[kid].(*types.Var); ok {
-														kVar = use
-													}
-													if kVar != nil {
-														bodyChunks[kVar] = true
-													}
-												}
-											}
-										}
-									}
-								}
-							}
-							walkBlock(s.Body.List, blockVars, bodyRanges, bodyChunks)
-						case *ast.ForStmt:
-							if s.Init != nil {
-								walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
-							}
-							checkExpr(s.Cond, blockVars, rangePairs, chunkVars)
-							checkExpr(s.Post, blockVars, rangePairs, chunkVars)
-							walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
-						case *ast.IfStmt:
-							if s.Init != nil {
-								walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
-							}
-							checkExpr(s.Cond, blockVars, rangePairs, chunkVars)
-							thenChunks := maps.Clone(chunkVars)
-							elseChunks := maps.Clone(chunkVars)
-							extractLenChunks := func(cond ast.Expr, positive bool, target map[*types.Var]bool) {
-								var flatten func(e ast.Expr, op token.Token) []ast.Expr
-								flatten = func(e ast.Expr, op token.Token) []ast.Expr {
-									e = ast.Unparen(e)
-									if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == op {
-										return append(flatten(bin.X, op), flatten(bin.Y, op)...)
-									}
-									return []ast.Expr{e}
-								}
-								var parts []ast.Expr
-								if positive {
-									parts = flatten(cond, token.LAND)
-								} else {
-									parts = flatten(cond, token.LOR)
-								}
-								for _, part := range parts {
-									bin, ok := ast.Unparen(part).(*ast.BinaryExpr)
-									if !ok {
-										continue
-									}
-									op := bin.Op
-									if !positive {
-										switch op {
-										case token.LSS:
-											op = token.GEQ
-										case token.LEQ:
-											op = token.GTR
-										case token.GTR:
-											op = token.LEQ
-										case token.GEQ:
-											op = token.LSS
-										default:
-											continue
-										}
-									}
-									extractLenVar := func(e ast.Expr) *types.Var {
-										call, ok := ast.Unparen(e).(*ast.CallExpr)
-										if !ok || len(call.Args) != 1 {
-											return nil
-										}
-										cid, ok := ast.Unparen(call.Fun).(*ast.Ident)
-										if !ok {
-											return nil
-										}
-										bi, ok := p.info.Uses[cid].(*types.Builtin)
-										if !ok || bi.Name() != "len" {
-											return nil
-										}
-										aid, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
-										if !ok {
-											return nil
-										}
-										v, _ := p.info.Uses[aid].(*types.Var)
-										return v
-									}
-									switch op {
-									case token.LSS, token.LEQ:
-										if v := extractLenVar(bin.X); v != nil {
-											if bound, ok := constInt(bin.Y); ok && bound >= 0 && bound <= int64(poll.Chunk) {
-												target[v] = true
-											}
-										}
-									case token.GTR, token.GEQ:
-										if v := extractLenVar(bin.Y); v != nil {
-											if bound, ok := constInt(bin.X); ok && bound >= 0 && bound <= int64(poll.Chunk) {
-												target[v] = true
-											}
-										}
-									}
-								}
-							}
-							extractLenChunks(s.Cond, true, thenChunks)
-							walkBlock(s.Body.List, blockVars, rangePairs, thenChunks)
-							if s.Else != nil {
-								extractLenChunks(s.Cond, false, elseChunks)
-								if blk, ok := s.Else.(*ast.BlockStmt); ok {
-									walkBlock(blk.List, blockVars, rangePairs, elseChunks)
-								} else {
-									walkBlock([]ast.Stmt{s.Else}, blockVars, rangePairs, elseChunks)
-								}
-							}
-							if len(s.Body.List) > 0 {
-								switch last := s.Body.List[len(s.Body.List)-1].(type) {
-								case *ast.ReturnStmt, *ast.BranchStmt:
-									extractLenChunks(s.Cond, false, chunkVars)
-								case *ast.ExprStmt:
-									if call, ok := ast.Unparen(last.X).(*ast.CallExpr); ok {
-										if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && strings.HasPrefix(sel.Sel.Name, "Throw") {
-											extractLenChunks(s.Cond, false, chunkVars)
-										}
-									}
-								}
-							}
-						case *ast.BlockStmt:
-							walkBlock(s.List, blockVars, rangePairs, chunkVars)
-						case *ast.SwitchStmt:
-							if s.Init != nil {
-								walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
-							}
-							checkExpr(s.Tag, blockVars, rangePairs, chunkVars)
-							walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
-						case *ast.TypeSwitchStmt:
-							if s.Init != nil {
-								walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
-							}
-							checkExpr(s.Assign, blockVars, rangePairs, chunkVars)
-							walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
-						case *ast.CaseClause:
-							for _, e := range s.List {
-								checkExpr(e, blockVars, rangePairs, chunkVars)
-							}
-							walkBlock(s.Body, blockVars, rangePairs, chunkVars)
-						case *ast.SelectStmt:
-							walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
-						case *ast.CommClause:
-							checkExpr(s.Comm, blockVars, rangePairs, chunkVars)
-							walkBlock(s.Body, blockVars, rangePairs, chunkVars)
-						case *ast.LabeledStmt:
-							walkBlock([]ast.Stmt{s.Stmt}, blockVars, rangePairs, chunkVars)
-						default:
-							checkExpr(stmt, blockVars, rangePairs, chunkVars)
-						}
-					}
-				}
-				walkBlock(fn.Body.List, nil, nil, nil)
+		if isSmallTableOrConst(se.X, limit) {
+			return true
+		}
+		if xid, ok := ast.Unparen(se.X).(*ast.Ident); ok {
+			if xv, ok := p.info.Uses[xid].(*types.Var); ok && chunkVars[xv] {
+				return true
 			}
 		}
+		if se.High == nil {
+			return false
+		}
+		if se.Low == nil {
+			return isBoundedIntArg(se.High, limit, blockVars, 0)
+		}
+		// Check s[start:end] where (start, end) came from poll.Ranges(..., chunk)
+		// or end = min(start+K, ...).
+		if loID, ok := ast.Unparen(se.Low).(*ast.Ident); ok {
+			if loVar, ok := p.info.Uses[loID].(*types.Var); ok {
+				if hiID, ok := ast.Unparen(se.High).(*ast.Ident); ok {
+					if hiVar, ok := p.info.Uses[hiID].(*types.Var); ok {
+						if rangePairs[loVar] == hiVar {
+							return true
+						}
+					}
+				}
+				// Check hi = min(lo+K, ...) or lo+K.
+				var checkOff func(e ast.Expr, d int) bool
+				checkOff = func(e ast.Expr, d int) bool {
+					if e == nil || d > 4 {
+						return false
+					}
+					e = ast.Unparen(e)
+					if id, ok := e.(*ast.Ident); ok {
+						if v, ok := p.info.Uses[id].(*types.Var); ok && blockVars[v] != nil {
+							return checkOff(blockVars[v], d+1)
+						}
+					}
+					if call, ok := e.(*ast.CallExpr); ok {
+						if id, ok := ast.Unparen(call.Fun).(*ast.Ident); ok {
+							if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "min" {
+								for _, arg := range call.Args {
+									if checkOff(arg, d+1) {
+										return true
+									}
+								}
+							}
+						}
+					}
+					if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD {
+						matchesLo := func(side ast.Expr) bool {
+							sid, ok := ast.Unparen(side).(*ast.Ident)
+							return ok && p.info.Uses[sid] == loVar
+						}
+						if matchesLo(bin.X) && isBoundedIntArg(bin.Y, limit, blockVars, 0) {
+							return true
+						}
+						if matchesLo(bin.Y) && isBoundedIntArg(bin.X, limit, blockVars, 0) {
+							return true
+						}
+					}
+					return false
+				}
+				if checkOff(se.High, 0) {
+					return true
+				}
+			}
+		}
+		return false
 	}
+
+	for _, file := range p.files {
+		if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+			continue
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+				continue
+			}
+			if fn.Name.Name == "init" {
+				continue
+			}
+			fnObj, _ := p.info.Defs[fn.Name].(*types.Func)
+			if fnObj != nil && onceOnly[fnObj] {
+				continue
+			}
+			owner := shortOwner(p, fn)
+
+			var walkBlock func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool)
+			checkExpr := func(root ast.Node, blockVars map[*types.Var]ast.Expr, rangePairs map[*types.Var]*types.Var, chunkVars map[*types.Var]bool) {
+				if root == nil {
+					return
+				}
+				ast.Inspect(root, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if isSyncOnceCall(p, call) {
+						return false
+					}
+					var id *ast.Ident
+					switch fun := ast.Unparen(call.Fun).(type) {
+					case *ast.Ident:
+						id = fun
+					case *ast.SelectorExpr:
+						id = fun.Sel
+					case *ast.IndexExpr:
+						if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+							id = sel.Sel
+						}
+					case *ast.IndexListExpr:
+						if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+							id = sel.Sel
+						}
+					}
+					if id == nil {
+						return true
+					}
+					fobj, ok := used(p.info.Uses[id]).(*types.Func)
+					if !ok || fobj.Pkg() == nil {
+						return true
+					}
+					pkgPath := fobj.Pkg().Path()
+					var matched string
+					if recv := fobj.Signature().Recv(); recv != nil {
+						if nt := namedType(recv.Type()); nt != nil {
+							typeKey := pkgPath + "." + nt.Obj().Name()
+							if flaggedMethods[typeKey][fobj.Name()] {
+								matched = "(*" + typeKey + ")." + fobj.Name()
+							}
+						}
+					} else if flaggedFuncs[pkgPath][fobj.Name()] {
+						matched = pkgPath + "." + fobj.Name()
+					} else if pkgPath == "cmp" && fobj.Name() == "Compare" {
+						var argType types.Type
+						if inst, ok := p.info.Instances[id]; ok && inst.TypeArgs != nil && inst.TypeArgs.Len() == 1 {
+							argType = inst.TypeArgs.At(0)
+						} else if len(call.Args) >= 1 {
+							argType = p.info.TypeOf(call.Args[0])
+						}
+						if isStringUnderlying(argType) {
+							matched = "cmp.Compare"
+						}
+					}
+					if matched == "" {
+						return true
+					}
+					const maxChunk = int64(poll.Chunk)
+					const maxGrow = int64(poll.Interval)
+					switch matched {
+					case "(*strings.Builder).WriteString":
+						if len(call.Args) == 1 && isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) {
+							return true
+						}
+					case "(*strings.Builder).Grow", "(*bytes.Buffer).Grow":
+						if len(call.Args) == 1 && isBoundedIntArg(call.Args[0], maxGrow, blockVars, 0) {
+							return true
+						}
+					case "slices.Contains", "slices.Clone", "slices.Reverse", "slices.Sort", "slices.SortFunc", "slices.SortStableFunc":
+						if len(call.Args) >= 1 && isChunkArg(call.Args[0], maxGrow, blockVars, rangePairs, chunkVars) {
+							return true
+						}
+					case "slices.Equal", "slices.Compare":
+						if len(call.Args) >= 2 && (isChunkArg(call.Args[0], maxGrow, blockVars, rangePairs, chunkVars) || isChunkArg(call.Args[1], maxGrow, blockVars, rangePairs, chunkVars)) {
+							return true
+						}
+					case "strings.IndexByte", "strings.Index", "strings.IndexAny", "strings.LastIndex", "strings.LastIndexByte",
+						"strings.Contains", "strings.ContainsAny", "strings.ContainsRune", "strings.Count",
+						"strings.ToLower", "strings.ToUpper", "strings.ToValidUTF8", "strings.Clone",
+						"strings.Trim", "strings.TrimSpace", "strings.TrimLeft", "strings.TrimRight",
+						"bytes.IndexByte", "bytes.Index", "bytes.Count", "bytes.ToLower", "bytes.ToUpper", "bytes.Clone",
+						"unicode/utf8.RuneCount", "unicode/utf8.RuneCountInString", "unicode/utf8.Valid", "unicode/utf8.ValidString":
+						if len(call.Args) >= 1 && isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) {
+							return true
+						}
+					case "bytes.Equal", "bytes.Compare", "strings.Compare", "cmp.Compare":
+						if len(call.Args) >= 2 && (isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) || isChunkArg(call.Args[1], maxChunk, blockVars, rangePairs, chunkVars)) {
+							return true
+						}
+					}
+					if dirs.consumeEnclosingStmt(file, dirBoundedStdlib, fn.Body, call) {
+						return true
+					}
+					if dirs.consumeEnclosingStmt(file, dirBoundedChunk, fn.Body, call) {
+						if chunkAcc != nil && !chunkAcc.isAccounted(fnObj) {
+							errs = append(errs, fmt.Sprintf("%v: %s uses //ekuma:bounded-chunk on %s without polling or cumulative work charging", p.fset.Position(call.Pos()), owner, matched))
+						}
+						return true
+					}
+					errs = append(errs, fmt.Sprintf("%v: %s calls bulk stdlib %s without //ekuma:bounded-stdlib", p.fset.Position(call.Pos()), owner, matched))
+					return true
+				})
+			}
+
+			walkBlock = func(stmts []ast.Stmt, parentVars map[*types.Var]ast.Expr, parentRanges map[*types.Var]*types.Var, parentChunks map[*types.Var]bool) {
+				blockVars := maps.Clone(parentVars)
+				if blockVars == nil {
+					blockVars = map[*types.Var]ast.Expr{}
+				}
+				rangePairs := maps.Clone(parentRanges)
+				if rangePairs == nil {
+					rangePairs = map[*types.Var]*types.Var{}
+				}
+				chunkVars := maps.Clone(parentChunks)
+				if chunkVars == nil {
+					chunkVars = map[*types.Var]bool{}
+				}
+				for _, stmt := range stmts {
+					switch s := stmt.(type) {
+					case *ast.AssignStmt:
+						for _, rhs := range s.Rhs {
+							checkExpr(rhs, blockVars, rangePairs, chunkVars)
+						}
+						if (s.Tok == token.DEFINE || s.Tok == token.ASSIGN) && len(s.Lhs) == len(s.Rhs) {
+							for j, lhs := range s.Lhs {
+								if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+									var v *types.Var
+									if def, ok := p.info.Defs[id].(*types.Var); ok {
+										v = def
+									} else if use, ok := p.info.Uses[id].(*types.Var); ok {
+										v = use
+									}
+									if v != nil {
+										blockVars[v] = s.Rhs[j]
+										if isChunkArg(s.Rhs[j], int64(poll.Chunk), blockVars, rangePairs, chunkVars) {
+											chunkVars[v] = true
+										} else {
+											delete(chunkVars, v)
+										}
+									}
+								}
+							}
+						}
+					case *ast.RangeStmt:
+						checkExpr(s.X, blockVars, rangePairs, chunkVars)
+						bodyRanges := maps.Clone(rangePairs)
+						bodyChunks := maps.Clone(chunkVars)
+						// Detect range poll.Ranges(p, n, chunk) and range wtf8.Chunks(p, s, chunk).
+						if call, ok := ast.Unparen(s.X).(*ast.CallExpr); ok {
+							var cid *ast.Ident
+							switch fun := ast.Unparen(call.Fun).(type) {
+							case *ast.SelectorExpr:
+								cid = fun.Sel
+							case *ast.IndexExpr:
+								if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+									cid = sel.Sel
+								}
+							case *ast.IndexListExpr:
+								if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+									cid = sel.Sel
+								}
+							}
+							if cid != nil {
+								if fobj, ok := used(p.info.Uses[cid]).(*types.Func); ok && fobj.Pkg() != nil {
+									if fobj.Pkg().Path() == modulePath+"/internal/poll" && fobj.Name() == "Ranges" && len(call.Args) == 3 {
+										if isBoundedIntArg(call.Args[2], int64(poll.Chunk), blockVars, 0) {
+											var kVar, vVar *types.Var
+											if kid, ok := ast.Unparen(s.Key).(*ast.Ident); ok {
+												if def, ok := p.info.Defs[kid].(*types.Var); ok {
+													kVar = def
+												} else if use, ok := p.info.Uses[kid].(*types.Var); ok {
+													kVar = use
+												}
+											}
+											if vid, ok := ast.Unparen(s.Value).(*ast.Ident); ok {
+												if def, ok := p.info.Defs[vid].(*types.Var); ok {
+													vVar = def
+												} else if use, ok := p.info.Uses[vid].(*types.Var); ok {
+													vVar = use
+												}
+											}
+											if kVar != nil && vVar != nil {
+												bodyRanges[kVar] = vVar
+											}
+										}
+									} else if fobj.Pkg().Path() == modulePath+"/internal/wtf8" && fobj.Name() == "Chunks" && len(call.Args) == 3 {
+										if isBoundedIntArg(call.Args[2], int64(poll.Chunk), blockVars, 0) {
+											if kid, ok := ast.Unparen(s.Key).(*ast.Ident); ok {
+												var kVar *types.Var
+												if def, ok := p.info.Defs[kid].(*types.Var); ok {
+													kVar = def
+												} else if use, ok := p.info.Uses[kid].(*types.Var); ok {
+													kVar = use
+												}
+												if kVar != nil {
+													bodyChunks[kVar] = true
+												}
+											}
+										}
+									}
+								}
+							}
+						}
+						walkBlock(s.Body.List, blockVars, bodyRanges, bodyChunks)
+					case *ast.ForStmt:
+						if s.Init != nil {
+							walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
+						}
+						checkExpr(s.Cond, blockVars, rangePairs, chunkVars)
+						checkExpr(s.Post, blockVars, rangePairs, chunkVars)
+						walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
+					case *ast.IfStmt:
+						if s.Init != nil {
+							walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
+						}
+						checkExpr(s.Cond, blockVars, rangePairs, chunkVars)
+						thenChunks := maps.Clone(chunkVars)
+						elseChunks := maps.Clone(chunkVars)
+						extractLenChunks := func(cond ast.Expr, positive bool, target map[*types.Var]bool) {
+							var flatten func(e ast.Expr, op token.Token) []ast.Expr
+							flatten = func(e ast.Expr, op token.Token) []ast.Expr {
+								e = ast.Unparen(e)
+								if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == op {
+									return append(flatten(bin.X, op), flatten(bin.Y, op)...)
+								}
+								return []ast.Expr{e}
+							}
+							var parts []ast.Expr
+							if positive {
+								parts = flatten(cond, token.LAND)
+							} else {
+								parts = flatten(cond, token.LOR)
+							}
+							for _, part := range parts {
+								bin, ok := ast.Unparen(part).(*ast.BinaryExpr)
+								if !ok {
+									continue
+								}
+								op := bin.Op
+								if !positive {
+									switch op {
+									case token.LSS:
+										op = token.GEQ
+									case token.LEQ:
+										op = token.GTR
+									case token.GTR:
+										op = token.LEQ
+									case token.GEQ:
+										op = token.LSS
+									default:
+										continue
+									}
+								}
+								extractLenVar := func(e ast.Expr) *types.Var {
+									call, ok := ast.Unparen(e).(*ast.CallExpr)
+									if !ok || len(call.Args) != 1 {
+										return nil
+									}
+									cid, ok := ast.Unparen(call.Fun).(*ast.Ident)
+									if !ok {
+										return nil
+									}
+									bi, ok := p.info.Uses[cid].(*types.Builtin)
+									if !ok || bi.Name() != "len" {
+										return nil
+									}
+									aid, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+									if !ok {
+										return nil
+									}
+									v, _ := p.info.Uses[aid].(*types.Var)
+									return v
+								}
+								switch op {
+								case token.LSS, token.LEQ:
+									if v := extractLenVar(bin.X); v != nil {
+										if bound, ok := constInt(bin.Y); ok && bound >= 0 && bound <= int64(poll.Chunk) {
+											target[v] = true
+										}
+									}
+								case token.GTR, token.GEQ:
+									if v := extractLenVar(bin.Y); v != nil {
+										if bound, ok := constInt(bin.X); ok && bound >= 0 && bound <= int64(poll.Chunk) {
+											target[v] = true
+										}
+									}
+								}
+							}
+						}
+						extractLenChunks(s.Cond, true, thenChunks)
+						walkBlock(s.Body.List, blockVars, rangePairs, thenChunks)
+						if s.Else != nil {
+							extractLenChunks(s.Cond, false, elseChunks)
+							if blk, ok := s.Else.(*ast.BlockStmt); ok {
+								walkBlock(blk.List, blockVars, rangePairs, elseChunks)
+							} else {
+								walkBlock([]ast.Stmt{s.Else}, blockVars, rangePairs, elseChunks)
+							}
+						}
+						if len(s.Body.List) > 0 {
+							switch last := s.Body.List[len(s.Body.List)-1].(type) {
+							case *ast.ReturnStmt, *ast.BranchStmt:
+								extractLenChunks(s.Cond, false, chunkVars)
+							case *ast.ExprStmt:
+								if call, ok := ast.Unparen(last.X).(*ast.CallExpr); ok {
+									if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok && strings.HasPrefix(sel.Sel.Name, "Throw") {
+										extractLenChunks(s.Cond, false, chunkVars)
+									}
+								}
+							}
+						}
+					case *ast.BlockStmt:
+						walkBlock(s.List, blockVars, rangePairs, chunkVars)
+					case *ast.SwitchStmt:
+						if s.Init != nil {
+							walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
+						}
+						checkExpr(s.Tag, blockVars, rangePairs, chunkVars)
+						walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
+					case *ast.TypeSwitchStmt:
+						if s.Init != nil {
+							walkBlock([]ast.Stmt{s.Init}, blockVars, rangePairs, chunkVars)
+						}
+						checkExpr(s.Assign, blockVars, rangePairs, chunkVars)
+						walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
+					case *ast.CaseClause:
+						for _, e := range s.List {
+							checkExpr(e, blockVars, rangePairs, chunkVars)
+						}
+						walkBlock(s.Body, blockVars, rangePairs, chunkVars)
+					case *ast.SelectStmt:
+						walkBlock(s.Body.List, blockVars, rangePairs, chunkVars)
+					case *ast.CommClause:
+						checkExpr(s.Comm, blockVars, rangePairs, chunkVars)
+						walkBlock(s.Body, blockVars, rangePairs, chunkVars)
+					case *ast.LabeledStmt:
+						walkBlock([]ast.Stmt{s.Stmt}, blockVars, rangePairs, chunkVars)
+					default:
+						checkExpr(stmt, blockVars, rangePairs, chunkVars)
+					}
+				}
+			}
+			walkBlock(fn.Body.List, nil, nil, nil)
+		}
+	}
+	return errs
+}
+
+// pollPackageMakeAllowlist lists non-test functions in internal/poll that intentionally
+// call raw make([]T, ...) or make(map[K]V, n) as accounted allocation primitives.
+var pollPackageMakeAllowlist = map[string]string{
+	"poll.MakeSlice":     "accounted slice allocation primitive (charges BeforeAllocFor before make)",
+	"poll.MakeSliceCap":  "accounted slice allocation primitive (charges BeforeAllocFor before make)",
+	"poll.MakeMap":       "accounted map allocation primitive (charges BeforeAllocFor before make)",
+	"poll.ShrinkMapMode": "unpolled Noop-mode branch only (!Enabled[P]())",
+}
+
+func checkPollPackageMakeBoundaryPkg(p *checkedPackage, allowlist map[string]string, usedAllow map[string]bool) []string {
+	var errs []string
+	for _, file := range p.files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			owner := shortOwner(p, fn)
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				call, ok := n.(*ast.CallExpr)
+				if !ok || len(call.Args) == 0 {
+					return true
+				}
+				id, ok := ast.Unparen(call.Fun).(*ast.Ident)
+				if !ok {
+					return true
+				}
+				bi, ok := p.info.Uses[id].(*types.Builtin)
+				if !ok || bi.Name() != "make" {
+					return true
+				}
+				typ := p.info.TypeOf(call)
+				if typ == nil {
+					return true
+				}
+				switch typ.Underlying().(type) {
+				case *types.Slice:
+					// All make([]T, ...) calls in internal/poll must go through the allowlist.
+				case *types.Map:
+					if len(call.Args) < 2 {
+						return true
+					}
+				default:
+					return true
+				}
+				if allowlist[owner] != "" {
+					usedAllow[owner] = true
+					return true
+				}
+				errs = append(errs, fmt.Sprintf("%v: %s calls raw make on %s inside internal/poll; use MakeSlice/MakeSliceCap/MakeMap",
+					p.fset.Position(call.Pos()), owner, typ))
+				return true
+			})
+		}
+	}
+	return errs
+}
+
+// TestPollPackageMakeBoundary enforces that non-test code in internal/poll does not call
+// raw make([]T, ...) or sized make(map[K]V, n) outside pollPackageMakeAllowlist.
+func TestPollPackageMakeBoundary(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var pollPkg *checkedPackage
+		for i := range prog.pkgs {
+			if prog.pkgs[i].path == modulePath+"/internal/poll" {
+				pollPkg = &prog.pkgs[i]
+				break
+			}
+		}
+		if pollPkg == nil {
+			t.Fatal("internal/poll package not found")
+		}
+		usedAllow := map[string]bool{}
+		for _, msg := range checkPollPackageMakeBoundaryPkg(pollPkg, pollPackageMakeAllowlist, usedAllow) {
+			t.Error(msg)
+		}
+		for _, name := range slices.Sorted(maps.Keys(pollPackageMakeAllowlist)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no pollPackageMakeAllowlist entry", name)
+			}
+		}
+	})
 }
 
 // TestWTF8StringConversions checks that dynamic wtf8.String(...) conversions outside
@@ -2425,6 +2556,8 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 		}
 		if dirs != nil {
 			checkBoundedFixedSizeArrayAllocs(t, prog, dirs, false)
+			checkBoundedFmtStringArgs(t, prog, dirs, false)
+			checkBoundedStringConcat(t, prog, dirs, false)
 			dirs.reportErrors(t, dirBoundedAlloc, dirBoundedBulk)
 		}
 	})
@@ -2645,4 +2778,1230 @@ func f() {
 			})
 		})
 	}
+}
+
+func isBoundedDisplayOrFormatCall(p *checkedPackage, call *ast.CallExpr) bool {
+	var id *ast.Ident
+	switch fun := ast.Unparen(call.Fun).(type) {
+	case *ast.Ident:
+		id = fun
+	case *ast.SelectorExpr:
+		id = fun.Sel
+	case *ast.IndexExpr:
+		if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+			id = sel.Sel
+		}
+	case *ast.IndexListExpr:
+		if sel, ok := ast.Unparen(fun.X).(*ast.SelectorExpr); ok {
+			id = sel.Sel
+		}
+	}
+	if id == nil {
+		return false
+	}
+	fobj, ok := used(p.info.Uses[id]).(*types.Func)
+	if !ok || fobj.Pkg() == nil {
+		return false
+	}
+	pkgPath := fobj.Pkg().Path()
+	name := fobj.Name()
+	switch pkgPath {
+	case "strconv":
+		switch name {
+		case "Itoa", "FormatInt", "FormatUint", "FormatFloat", "FormatBool":
+			return true
+		}
+	case modulePath + "/internal/wtf8":
+		return name == "DisplayUTF8"
+	case modulePath + "/internal/runtime/internal/heap":
+		switch name {
+		case "DisplayString", "ClipFrameName":
+			return true
+		case "Clip":
+			if len(call.Args) == 3 {
+				if tv, ok := p.info.Types[call.Args[1]]; ok && tv.Value != nil && tv.Value.Kind() == constant.Int {
+					if n, ok := constant.Int64Val(tv.Value); ok && n >= 0 && n <= int64(poll.Interval) {
+						if stv, ok := p.info.Types[call.Args[2]]; ok && stv.Value != nil && stv.Value.Kind() == constant.String {
+							return true
+						}
+					}
+				}
+			}
+		}
+	case modulePath + "/internal/runtime/value":
+		return name == "DisplayString"
+	case modulePath + "/internal/runtime/engine":
+		return name == "DisplayString"
+	case modulePath + "/internal/numconv":
+		return name == "NumberToString"
+	case modulePath + "/internal/bytecode":
+		if recv := fobj.Signature().Recv(); recv != nil {
+			if nt := namedType(recv.Type()); nt != nil && nt.Obj().Name() == "Opcode" && name == "String" {
+				return true
+			}
+		}
+	case modulePath + "/internal/unicode/unicodeversion":
+		if recv := fobj.Signature().Recv(); recv != nil {
+			if nt := namedType(recv.Type()); nt != nil && nt.Obj().Name() == "Version" && name == "String" {
+				return true
+			}
+		}
+	case modulePath + "/internal/temporal":
+		if recv := fobj.Signature().Recv(); recv != nil {
+			if nt := namedType(recv.Type()); nt != nil && nt.Obj().Name() == "Unit" && name == "String" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// collectConstStringParams returns unexported function/method string parameters in p
+// that are provably only ever passed compile-time constant strings across all calls in p.
+func collectConstStringParams(p *checkedPackage) map[*types.Var]bool {
+	type funcEntry struct {
+		fn     *types.Func
+		params []*types.Var // nil for non-string params
+	}
+	funcs := map[*types.Func]*funcEntry{}
+	for _, file := range p.files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+			if !ok || fobj.Exported() {
+				continue
+			}
+			sig, ok := fobj.Type().(*types.Signature)
+			if !ok || sig.Params().Len() == 0 {
+				continue
+			}
+			nParams := sig.Params().Len()
+			if sig.Variadic() {
+				nParams--
+			}
+			if nParams == 0 {
+				continue
+			}
+			hasStr := false
+			params := make([]*types.Var, nParams)
+			for i := 0; i < nParams; i++ {
+				pv := sig.Params().At(i)
+				if isStringUnderlying(pv.Type()) {
+					params[i] = pv
+					hasStr = true
+				}
+			}
+			if hasStr {
+				funcs[fobj] = &funcEntry{fn: fobj, params: params}
+			}
+		}
+	}
+	if len(funcs) == 0 {
+		return nil
+	}
+
+	// Disqualify any function whose value is referenced outside a direct call expression.
+	called := map[*types.Func]bool{}
+	callSites := map[*types.Func][]*ast.CallExpr{}
+	nonCallRef := map[*types.Func]bool{}
+
+	for _, file := range p.files {
+		for _, decl := range file.Decls {
+			ast.Inspect(decl, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.CallExpr:
+					var id *ast.Ident
+					switch fun := ast.Unparen(node.Fun).(type) {
+					case *ast.Ident:
+						id = fun
+					case *ast.SelectorExpr:
+						id = fun.Sel
+					case *ast.IndexExpr:
+						switch x := ast.Unparen(fun.X).(type) {
+						case *ast.Ident:
+							id = x
+						case *ast.SelectorExpr:
+							id = x.Sel
+						}
+					case *ast.IndexListExpr:
+						switch x := ast.Unparen(fun.X).(type) {
+						case *ast.Ident:
+							id = x
+						case *ast.SelectorExpr:
+							id = x.Sel
+						}
+					}
+					if id != nil {
+						if fobj, ok := used(p.info.Uses[id]).(*types.Func); ok && funcs[fobj] != nil {
+							called[fobj] = true
+							callSites[fobj] = append(callSites[fobj], node)
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+
+	// Mark any identifier referencing a tracked func that is NOT the Fun ident of a CallExpr.
+	callFunIdents := map[*ast.Ident]bool{}
+	for _, sites := range callSites {
+		for _, c := range sites {
+			switch fun := ast.Unparen(c.Fun).(type) {
+			case *ast.Ident:
+				callFunIdents[fun] = true
+			case *ast.SelectorExpr:
+				callFunIdents[fun.Sel] = true
+			case *ast.IndexExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					callFunIdents[x] = true
+				case *ast.SelectorExpr:
+					callFunIdents[x.Sel] = true
+				}
+			case *ast.IndexListExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					callFunIdents[x] = true
+				case *ast.SelectorExpr:
+					callFunIdents[x.Sel] = true
+				}
+			}
+		}
+	}
+	for _, file := range p.files {
+		for _, decl := range file.Decls {
+			ast.Inspect(decl, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && !callFunIdents[id] {
+					if fobj, ok := used(p.info.Uses[id]).(*types.Func); ok && funcs[fobj] != nil {
+						nonCallRef[fobj] = true
+					}
+				}
+				return true
+			})
+		}
+	}
+
+	// Start with every string param of every called, non-escaping unexported func as candidate,
+	// then iteratively prune any param that receives a non-constant, non-candidate argument.
+	constParams := map[*types.Var]bool{}
+	for fobj, fe := range funcs {
+		if !called[fobj] || nonCallRef[fobj] {
+			continue
+		}
+		for _, pv := range fe.params {
+			if pv != nil {
+				constParams[pv] = true
+			}
+		}
+	}
+	var isConstArg func(e ast.Expr, depth int) bool
+	isConstArg = func(e ast.Expr, depth int) bool {
+		if e == nil || depth > 4 {
+			return false
+		}
+		e = ast.Unparen(e)
+		if tv, ok := p.info.Types[e]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+			return true
+		}
+		if id, ok := e.(*ast.Ident); ok {
+			if av, ok := p.info.Uses[id].(*types.Var); ok && constParams[av] {
+				return true
+			}
+		}
+		if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == token.ADD && isStringUnderlying(p.info.TypeOf(bin)) {
+			return isConstArg(bin.X, depth+1) && isConstArg(bin.Y, depth+1)
+		}
+		return false
+	}
+	changed := true
+	for changed {
+		changed = false
+		for fobj, fe := range funcs {
+			if !called[fobj] || nonCallRef[fobj] {
+				continue
+			}
+			for i, pv := range fe.params {
+				if pv == nil || !constParams[pv] {
+					continue
+				}
+				okAll := true
+				for _, call := range callSites[fobj] {
+					if i >= len(call.Args) || !isConstArg(call.Args[i], 0) {
+						okAll = false
+						break
+					}
+				}
+				if !okAll {
+					delete(constParams, pv)
+					changed = true
+				}
+			}
+		}
+	}
+	return constParams
+}
+
+func isBoundedStringExpr(p *checkedPackage, expr ast.Expr, roTables map[*types.Var]int64, roStrTables map[*types.Var]bool, constRetFuncs map[*types.Func]bool, smallVars map[*types.Var]bool, depth int) bool {
+	if expr == nil || depth > 8 {
+		return false
+	}
+	const maxSmall = int64(poll.Interval)
+	expr = ast.Unparen(expr)
+	if isBoundedSpanType(p.info.TypeOf(expr)) {
+		return true
+	}
+	if tv, ok := p.info.Types[expr]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+		return true
+	}
+	switch e := expr.(type) {
+	case *ast.Ident:
+		if v, ok := p.info.Uses[e].(*types.Var); ok {
+			if smallVars[v] {
+				return true
+			}
+			if n, ok := roTables[v]; ok && n <= maxSmall {
+				return true
+			}
+		}
+	case *ast.IndexExpr:
+		if id, ok := ast.Unparen(e.X).(*ast.Ident); ok {
+			if v, ok := p.info.Uses[id].(*types.Var); ok && roStrTables[v] {
+				return true
+			}
+		}
+	case *ast.CallExpr:
+		if len(e.Args) == 1 && p.info.Types[e.Fun].IsType() {
+			arg := ast.Unparen(e.Args[0])
+			if argTyp := p.info.TypeOf(arg); argTyp != nil {
+				if b, ok := argTyp.Underlying().(*types.Basic); ok && (b.Info()&types.IsInteger) != 0 {
+					return true
+				}
+				if isBoundedSpanType(argTyp) {
+					return true
+				}
+			}
+			if isBoundedStringExpr(p, arg, roTables, roStrTables, constRetFuncs, smallVars, depth+1) {
+				return true
+			}
+			// Conversion from a fixed-size byte/rune array slice (e.g. string(buf[:n])).
+			if se, ok := arg.(*ast.SliceExpr); ok {
+				if t := p.info.TypeOf(se.X); t != nil {
+					t = types.Unalias(t)
+					if ptr, ok := t.(*types.Pointer); ok {
+						t = types.Unalias(ptr.Elem())
+					}
+					if arr, ok := t.(*types.Array); ok && arr.Len() <= maxSmall {
+						return true
+					}
+				}
+			}
+			return false
+		}
+		if isBoundedDisplayOrFormatCall(p, e) {
+			return true
+		}
+		var cid *ast.Ident
+		switch fun := ast.Unparen(e.Fun).(type) {
+		case *ast.Ident:
+			cid = fun
+		case *ast.SelectorExpr:
+			cid = fun.Sel
+		}
+		if cid != nil {
+			if fobj, ok := used(p.info.Uses[cid]).(*types.Func); ok && constRetFuncs[fobj] {
+				return true
+			}
+		}
+		return false
+	case *ast.SliceExpr:
+		if isBoundedStringExpr(p, e.X, roTables, roStrTables, constRetFuncs, smallVars, depth+1) {
+			return true
+		}
+		if e.High != nil {
+			constInt := func(x ast.Expr) (int64, bool) {
+				if x == nil {
+					return 0, false
+				}
+				tv, ok := p.info.Types[x]
+				if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+					return 0, false
+				}
+				return constant.Int64Val(tv.Value)
+			}
+			if e.Low == nil {
+				if hi, ok := constInt(e.High); ok && hi >= 0 && hi <= maxSmall {
+					return true
+				}
+			}
+			if e.Low != nil {
+				if loID, ok := ast.Unparen(e.Low).(*ast.Ident); ok {
+					if loVar, ok := p.info.Uses[loID].(*types.Var); ok {
+						if bin, ok := ast.Unparen(e.High).(*ast.BinaryExpr); ok && bin.Op == token.ADD {
+							if xid, ok := ast.Unparen(bin.X).(*ast.Ident); ok && p.info.Uses[xid] == loVar {
+								if v, ok := constInt(bin.Y); ok && v >= 0 && v <= maxSmall {
+									return true
+								}
+							}
+							if yid, ok := ast.Unparen(bin.Y).(*ast.Ident); ok && p.info.Uses[yid] == loVar {
+								if v, ok := constInt(bin.X); ok && v >= 0 && v <= maxSmall {
+									return true
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	case *ast.BinaryExpr:
+		if e.Op == token.ADD && isStringUnderlying(p.info.TypeOf(e)) {
+			return isBoundedStringExpr(p, e.X, roTables, roStrTables, constRetFuncs, smallVars, depth+1) &&
+				isBoundedStringExpr(p, e.Y, roTables, roStrTables, constRetFuncs, smallVars, depth+1)
+		}
+	}
+	return false
+}
+
+// collectReadOnlyStringTables returns read-only package-level arrays/slices/maps in p
+// whose composite literal elements are all compile-time string constants.
+func collectReadOnlyStringTables(p *checkedPackage, roTables map[*types.Var]int64) map[*types.Var]bool {
+	if len(roTables) == 0 {
+		return nil
+	}
+	out := map[*types.Var]bool{}
+	for _, file := range p.files {
+		for _, decl := range file.Decls {
+			gd, ok := decl.(*ast.GenDecl)
+			if !ok || gd.Tok != token.VAR {
+				continue
+			}
+			for _, spec := range gd.Specs {
+				vs, ok := spec.(*ast.ValueSpec)
+				if !ok || len(vs.Names) != len(vs.Values) {
+					continue
+				}
+				for i, name := range vs.Names {
+					v, ok := p.info.Defs[name].(*types.Var)
+					if !ok {
+						continue
+					}
+					if _, isRO := roTables[v]; !isRO {
+						continue
+					}
+					lit, ok := ast.Unparen(vs.Values[i]).(*ast.CompositeLit)
+					if !ok {
+						continue
+					}
+					allConstStr := len(lit.Elts) > 0
+					for _, elt := range lit.Elts {
+						val := elt
+						if kv, ok := elt.(*ast.KeyValueExpr); ok {
+							val = kv.Value
+						}
+						tv, ok := p.info.Types[val]
+						if !ok || tv.Value == nil || tv.Value.Kind() != constant.String {
+							allConstStr = false
+							break
+						}
+					}
+					if allConstStr {
+						out[v] = true
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+// collectBoundedReturnFuncs returns functions/methods in p whose single string return value
+// is provably bounded on every return statement (compile-time string constants, read-only
+// string table lookups, or bounded display/format calls).
+func collectBoundedReturnFuncs(p *checkedPackage, roTables map[*types.Var]int64, roStrTables map[*types.Var]bool) map[*types.Func]bool {
+	out := map[*types.Func]bool{}
+	for _, file := range p.files {
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			fobj, ok := p.info.Defs[fn.Name].(*types.Func)
+			if !ok {
+				continue
+			}
+			sig, ok := fobj.Type().(*types.Signature)
+			if !ok || sig.Results().Len() != 1 || !isStringUnderlying(sig.Results().At(0).Type()) {
+				continue
+			}
+			hasReturn := false
+			allBounded := true
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if _, isLit := n.(*ast.FuncLit); isLit {
+					return false
+				}
+				ret, ok := n.(*ast.ReturnStmt)
+				if !ok {
+					return true
+				}
+				hasReturn = true
+				if len(ret.Results) != 1 || !isBoundedStringExpr(p, ret.Results[0], roTables, roStrTables, nil, nil, 0) {
+					allBounded = false
+					return false
+				}
+				return true
+			})
+			if hasReturn && allBounded {
+				out[fobj] = true
+			}
+		}
+	}
+	return out
+}
+
+func walkBoundedStringStmts(
+	p *checkedPackage,
+	stmts []ast.Stmt,
+	roTables map[*types.Var]int64,
+	roStrTables map[*types.Var]bool,
+	constRetFuncs map[*types.Func]bool,
+	parentSmall map[*types.Var]bool,
+	checkNode func(node ast.Node, smallVars map[*types.Var]bool),
+) {
+	smallVars := maps.Clone(parentSmall)
+	if smallVars == nil {
+		smallVars = map[*types.Var]bool{}
+	}
+	constInt := func(expr ast.Expr) (int64, bool) {
+		if expr == nil {
+			return 0, false
+		}
+		tv, ok := p.info.Types[expr]
+		if !ok || tv.Value == nil || tv.Value.Kind() != constant.Int {
+			return 0, false
+		}
+		return constant.Int64Val(tv.Value)
+	}
+	extractSmallLenVars := func(cond ast.Expr, positive bool, target map[*types.Var]bool) {
+		var flatten func(e ast.Expr, op token.Token) []ast.Expr
+		flatten = func(e ast.Expr, op token.Token) []ast.Expr {
+			e = ast.Unparen(e)
+			if bin, ok := e.(*ast.BinaryExpr); ok && bin.Op == op {
+				return append(flatten(bin.X, op), flatten(bin.Y, op)...)
+			}
+			return []ast.Expr{e}
+		}
+		var parts []ast.Expr
+		if positive {
+			parts = flatten(cond, token.LAND)
+		} else {
+			parts = flatten(cond, token.LOR)
+		}
+		for _, part := range parts {
+			bin, ok := ast.Unparen(part).(*ast.BinaryExpr)
+			if !ok {
+				continue
+			}
+			op := bin.Op
+			if !positive {
+				switch op {
+				case token.LSS:
+					op = token.GEQ
+				case token.LEQ:
+					op = token.GTR
+				case token.GTR:
+					op = token.LEQ
+				case token.GEQ:
+					op = token.LSS
+				default:
+					continue
+				}
+			}
+			extractLenVar := func(e ast.Expr) *types.Var {
+				call, ok := ast.Unparen(e).(*ast.CallExpr)
+				if !ok || len(call.Args) != 1 {
+					return nil
+				}
+				cid, ok := ast.Unparen(call.Fun).(*ast.Ident)
+				if !ok {
+					return nil
+				}
+				bi, ok := p.info.Uses[cid].(*types.Builtin)
+				if !ok || bi.Name() != "len" {
+					return nil
+				}
+				aid, ok := ast.Unparen(call.Args[0]).(*ast.Ident)
+				if !ok {
+					return nil
+				}
+				v, _ := p.info.Uses[aid].(*types.Var)
+				return v
+			}
+			switch op {
+			case token.LSS, token.LEQ:
+				if v := extractLenVar(bin.X); v != nil {
+					if bound, ok := constInt(bin.Y); ok && bound >= 0 && bound <= int64(poll.Interval) {
+						target[v] = true
+					}
+				}
+			case token.GTR, token.GEQ:
+				if v := extractLenVar(bin.Y); v != nil {
+					if bound, ok := constInt(bin.X); ok && bound >= 0 && bound <= int64(poll.Interval) {
+						target[v] = true
+					}
+				}
+			}
+		}
+	}
+	bodyExits := func(body *ast.BlockStmt) bool {
+		if body == nil || len(body.List) == 0 {
+			return false
+		}
+		switch last := body.List[len(body.List)-1].(type) {
+		case *ast.ReturnStmt, *ast.BranchStmt:
+			return true
+		case *ast.ExprStmt:
+			if call, ok := ast.Unparen(last.X).(*ast.CallExpr); ok {
+				switch fun := ast.Unparen(call.Fun).(type) {
+				case *ast.Ident:
+					return fun.Name == "panic"
+				case *ast.SelectorExpr:
+					return strings.HasPrefix(fun.Sel.Name, "Throw")
+				}
+			}
+		}
+		return false
+	}
+
+	for _, stmt := range stmts {
+		switch s := stmt.(type) {
+		case *ast.IfStmt:
+			if s.Init != nil {
+				walkBoundedStringStmts(p, []ast.Stmt{s.Init}, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+			}
+			checkNode(s.Cond, smallVars)
+			thenSmall := maps.Clone(smallVars)
+			extractSmallLenVars(s.Cond, true, thenSmall)
+			walkBoundedStringStmts(p, s.Body.List, roTables, roStrTables, constRetFuncs, thenSmall, checkNode)
+			if s.Else != nil {
+				elseSmall := maps.Clone(smallVars)
+				extractSmallLenVars(s.Cond, false, elseSmall)
+				if blk, ok := s.Else.(*ast.BlockStmt); ok {
+					walkBoundedStringStmts(p, blk.List, roTables, roStrTables, constRetFuncs, elseSmall, checkNode)
+				} else {
+					walkBoundedStringStmts(p, []ast.Stmt{s.Else}, roTables, roStrTables, constRetFuncs, elseSmall, checkNode)
+				}
+			}
+			if bodyExits(s.Body) {
+				extractSmallLenVars(s.Cond, false, smallVars)
+			}
+		case *ast.BlockStmt:
+			walkBoundedStringStmts(p, s.List, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.ForStmt:
+			if s.Init != nil {
+				walkBoundedStringStmts(p, []ast.Stmt{s.Init}, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+			}
+			checkNode(s.Cond, smallVars)
+			checkNode(s.Post, smallVars)
+			walkBoundedStringStmts(p, s.Body.List, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.RangeStmt:
+			checkNode(s.X, smallVars)
+			walkBoundedStringStmts(p, s.Body.List, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.SwitchStmt:
+			if s.Init != nil {
+				walkBoundedStringStmts(p, []ast.Stmt{s.Init}, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+			}
+			checkNode(s.Tag, smallVars)
+			walkBoundedStringStmts(p, s.Body.List, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.TypeSwitchStmt:
+			if s.Init != nil {
+				walkBoundedStringStmts(p, []ast.Stmt{s.Init}, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+			}
+			checkNode(s.Assign, smallVars)
+			walkBoundedStringStmts(p, s.Body.List, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.CaseClause:
+			for _, e := range s.List {
+				checkNode(e, smallVars)
+			}
+			walkBoundedStringStmts(p, s.Body, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.SelectStmt:
+			walkBoundedStringStmts(p, s.Body.List, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.CommClause:
+			checkNode(s.Comm, smallVars)
+			walkBoundedStringStmts(p, s.Body, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		case *ast.LabeledStmt:
+			walkBoundedStringStmts(p, []ast.Stmt{s.Stmt}, roTables, roStrTables, constRetFuncs, smallVars, checkNode)
+		default:
+			checkNode(stmt, smallVars)
+			if as, ok := stmt.(*ast.AssignStmt); ok && (as.Tok == token.DEFINE || as.Tok == token.ASSIGN) && len(as.Lhs) == len(as.Rhs) {
+				for j, lhs := range as.Lhs {
+					if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
+						var v *types.Var
+						if def, ok := p.info.Defs[id].(*types.Var); ok {
+							v = def
+						} else if use, ok := p.info.Uses[id].(*types.Var); ok {
+							v = use
+						}
+						if v != nil {
+							if isBoundedStringExpr(p, as.Rhs[j], roTables, roStrTables, constRetFuncs, smallVars, 0) {
+								smallVars[v] = true
+							} else {
+								delete(smallVars, v)
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+func checkBoundedFmtStringArgsPkg(p *checkedPackage, dirs *directiveIndex) []string {
+	var errs []string
+	roTables := collectReadOnlyPkgTables(p)
+	roStrTables := collectReadOnlyStringTables(p, roTables)
+	constRetFuncs := collectBoundedReturnFuncs(p, roTables, roStrTables)
+	onceOnly := collectOnceOnlyFuncs(p)
+	constParams := collectConstStringParams(p)
+
+	for _, file := range p.files {
+		dirs.addFile(file)
+		if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+			continue
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+				continue
+			}
+			if fn.Name.Name == "init" {
+				continue
+			}
+			if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok && onceOnly[fobj] {
+				continue
+			}
+			owner := shortOwner(p, fn)
+			walkBoundedStringStmts(p, fn.Body.List, roTables, roStrTables, constRetFuncs, constParams, func(root ast.Node, smallVars map[*types.Var]bool) {
+				if root == nil {
+					return
+				}
+				ast.Inspect(root, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					if isSyncOnceCall(p, call) {
+						return false
+					}
+					var id *ast.Ident
+					switch fun := ast.Unparen(call.Fun).(type) {
+					case *ast.Ident:
+						id = fun
+					case *ast.SelectorExpr:
+						id = fun.Sel
+					}
+					if id == nil {
+						return true
+					}
+					fobj, ok := used(p.info.Uses[id]).(*types.Func)
+					if !ok || fobj.Pkg() == nil || fobj.Pkg().Path() != "fmt" {
+						return true
+					}
+					var argStart int
+					switch fobj.Name() {
+					case "Sprintf", "Errorf":
+						argStart = 1
+					case "Appendf":
+						argStart = 2
+					default:
+						return true
+					}
+					if len(call.Args) <= argStart {
+						return true
+					}
+					hasUnbounded := false
+					for _, arg := range call.Args[argStart:] {
+						if !isStringUnderlying(p.info.TypeOf(arg)) {
+							continue
+						}
+						if !isBoundedStringExpr(p, arg, roTables, roStrTables, constRetFuncs, smallVars, 0) {
+							hasUnbounded = true
+							break
+						}
+					}
+					if !hasUnbounded {
+						return true
+					}
+					if dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, call) ||
+						dirs.consumeEnclosingStmt(file, dirBoundedStdlib, fn.Body, call) {
+						return true
+					}
+					errs = append(errs, fmt.Sprintf("%v: %s calls fmt.%s with unbounded string argument; use wtf8.DisplayUTF8 or annotate with //ekuma:bounded-alloc",
+						p.fset.Position(call.Pos()), owner, fobj.Name()))
+					return true
+				})
+			})
+		}
+	}
+	return errs
+}
+
+func checkBoundedFmtStringArgs(t *testing.T, prog *program, dirs *directiveIndex, report bool) {
+	t.Helper()
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isBulkStdlibTargetPkg(p.path) {
+			continue
+		}
+		errs := checkBoundedFmtStringArgsPkg(p, dirs)
+		if report {
+			for _, msg := range errs {
+				t.Error(msg)
+			}
+		}
+	}
+}
+
+// TestBoundedFmtStringArgs checks that fmt.Sprintf, fmt.Errorf, and fmt.Appendf calls
+// in JS-input-facing packages do not format unbounded string arguments without
+// wtf8.DisplayUTF8 or an audited //ekuma:bounded-alloc or //ekuma:bounded-stdlib directive.
+func TestBoundedFmtStringArgs(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var dirs *directiveIndex
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !isBulkStdlibTargetPkg(p.path) {
+				continue
+			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
+		}
+		if dirs == nil {
+			return
+		}
+		checkBoundedFmtStringArgs(t, prog, dirs, true)
+	})
+}
+
+func checkBoundedStringConcatPkg(p *checkedPackage, dirs *directiveIndex) []string {
+	var errs []string
+	roTables := collectReadOnlyPkgTables(p)
+	roStrTables := collectReadOnlyStringTables(p, roTables)
+	constRetFuncs := collectBoundedReturnFuncs(p, roTables, roStrTables)
+	onceOnly := collectOnceOnlyFuncs(p)
+	constParams := collectConstStringParams(p)
+
+	for _, file := range p.files {
+		dirs.addFile(file)
+		if p.isValidationFile(file) || strings.HasSuffix(p.fset.Position(file.Pos()).Filename, "_validate.go") {
+			continue
+		}
+		for _, decl := range file.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil || isDebugOrValidateFunc(p, file, fn) {
+				continue
+			}
+			if fn.Name.Name == "init" {
+				continue
+			}
+			if fobj, ok := p.info.Defs[fn.Name].(*types.Func); ok && onceOnly[fobj] {
+				continue
+			}
+			owner := shortOwner(p, fn)
+			visitedAdd := map[*ast.BinaryExpr]bool{}
+			walkBoundedStringStmts(p, fn.Body.List, roTables, roStrTables, constRetFuncs, constParams, func(root ast.Node, smallVars map[*types.Var]bool) {
+				if root == nil {
+					return
+				}
+				ast.Inspect(root, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok && isSyncOnceCall(p, call) {
+						return false
+					}
+					bin, ok := n.(*ast.BinaryExpr)
+					if !ok || bin.Op != token.ADD || visitedAdd[bin] {
+						return true
+					}
+					if !isStringUnderlying(p.info.TypeOf(bin)) {
+						return true
+					}
+					if tv, ok := p.info.Types[bin]; ok && tv.Value != nil && tv.Value.Kind() == constant.String {
+						return false
+					}
+					var operands []ast.Expr
+					var flatten func(e ast.Expr)
+					flatten = func(e ast.Expr) {
+						e = ast.Unparen(e)
+						if b, ok := e.(*ast.BinaryExpr); ok && b.Op == token.ADD && isStringUnderlying(p.info.TypeOf(b)) {
+							visitedAdd[b] = true
+							flatten(b.X)
+							flatten(b.Y)
+							return
+						}
+						operands = append(operands, e)
+					}
+					flatten(bin)
+					allBounded := true
+					for _, op := range operands {
+						if !isBoundedStringExpr(p, op, roTables, roStrTables, constRetFuncs, smallVars, 0) {
+							allBounded = false
+							break
+						}
+					}
+					if !allBounded {
+						if !dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, bin) {
+							errs = append(errs, fmt.Sprintf("%v: %s concatenates unbounded string with +; use AffixString/ConcatStrings/poll.StringBuilder/wtf8.DisplayUTF8 or annotate with //ekuma:bounded-alloc",
+								p.fset.Position(bin.Pos()), owner))
+						}
+					}
+					return true
+				})
+			})
+		}
+	}
+	return errs
+}
+
+// isStringConcatTargetPkg reports whether path is subject to TestBoundedStringConcat.
+// Scoped to the highest-risk JS-execution, heap, builtin, compiler, and temporal packages;
+// remaining isBulkStdlibTargetPkg packages (intl/..., parser, wtf8, numconv, regexp,
+// datetime, bytecode, and root ekuma) can be opted in incrementally once audited.
+func isStringConcatTargetPkg(path string) bool {
+	rel, ok := strings.CutPrefix(path, modulePath+"/internal/")
+	if !ok {
+		return false
+	}
+	switch rel {
+	case "runtime/engine", "runtime/internal/heap", "builtin", "builtin/intl", "compiler", "temporal":
+		return true
+	}
+	return false
+}
+
+func checkBoundedStringConcat(t *testing.T, prog *program, dirs *directiveIndex, report bool) {
+	t.Helper()
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isStringConcatTargetPkg(p.path) {
+			continue
+		}
+		errs := checkBoundedStringConcatPkg(p, dirs)
+		if report {
+			for _, msg := range errs {
+				t.Error(msg)
+			}
+		}
+	}
+}
+
+// TestBoundedStringConcat checks that dynamic string + concatenations in high-risk
+// JS-input-facing packages only combine provably bounded operands unless annotated
+// with //ekuma:bounded-alloc.
+func TestBoundedStringConcat(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var dirs *directiveIndex
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !isStringConcatTargetPkg(p.path) {
+				continue
+			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
+		}
+		if dirs == nil {
+			return
+		}
+		checkBoundedStringConcat(t, prog, dirs, true)
+	})
+}
+
+type unitTestImporter struct {
+	std  types.Importer
+	pkgs map[string]*types.Package
+}
+
+func (u unitTestImporter) Import(path string) (*types.Package, error) {
+	if p, ok := u.pkgs[path]; ok {
+		return p, nil
+	}
+	return u.std.Import(path)
+}
+
+func newUnitCheckedPkg(t *testing.T, pkgPath, src string) (checkedPackage, *directiveIndex) {
+	t.Helper()
+	fset := token.NewFileSet()
+	file, err := parser.ParseFile(fset, "sample.go", src, parser.ParseComments)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+
+	// Minimal synthetic internal/wtf8 package for unit tests.
+	wtf8Pkg := types.NewPackage(modulePath+"/internal/wtf8", "wtf8")
+	wtf8StrObj := types.NewTypeName(token.NoPos, wtf8Pkg, "String", nil)
+	types.NewNamed(wtf8StrObj, types.Typ[types.String], nil)
+	wtf8Pkg.Scope().Insert(wtf8StrObj)
+
+	wtf8ChunkObj := types.NewTypeName(token.NoPos, wtf8Pkg, "Chunk", nil)
+	types.NewNamed(wtf8ChunkObj, types.Typ[types.String], nil)
+	wtf8Pkg.Scope().Insert(wtf8ChunkObj)
+
+	tpObj := types.NewTypeName(token.NoPos, wtf8Pkg, "S", nil)
+	strConstraint := types.NewInterfaceType(nil, []types.Type{types.NewUnion([]*types.Term{types.NewTerm(true, types.Typ[types.String])})})
+	strConstraint.Complete()
+	tp := types.NewTypeParam(tpObj, strConstraint)
+	displaySig := types.NewSignatureType(
+		nil, nil, []*types.TypeParam{tp},
+		types.NewTuple(types.NewVar(token.NoPos, wtf8Pkg, "s", tp)),
+		types.NewTuple(types.NewVar(token.NoPos, wtf8Pkg, "", types.Typ[types.String])),
+		false,
+	)
+	wtf8Pkg.Scope().Insert(types.NewFunc(token.NoPos, wtf8Pkg, "DisplayUTF8", displaySig))
+	wtf8Pkg.MarkComplete()
+
+	info := types.Info{
+		Types:      map[ast.Expr]types.TypeAndValue{},
+		Defs:       map[*ast.Ident]types.Object{},
+		Uses:       map[*ast.Ident]types.Object{},
+		Selections: map[*ast.SelectorExpr]*types.Selection{},
+		Instances:  map[*ast.Ident]types.Instance{},
+	}
+	cfg := types.Config{
+		Importer: unitTestImporter{
+			std: importer.Default(),
+			pkgs: map[string]*types.Package{
+				modulePath + "/internal/wtf8": wtf8Pkg,
+			},
+		},
+		Sizes: types.SizesFor("gc", "amd64"),
+	}
+	pkg, err := cfg.Check(pkgPath, fset, []*ast.File{file}, &info)
+	if err != nil {
+		t.Fatalf("typecheck failed: %v", err)
+	}
+	cp := checkedPackage{
+		path:  pkgPath,
+		pkg:   pkg,
+		fset:  fset,
+		files: []*ast.File{file},
+		info:  info,
+	}
+	dirs := newDirectiveIndex(fset)
+	dirs.addFile(file)
+	return cp, dirs
+}
+
+func TestBoundedCompareStdlibCallsUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unannotated_string_compares_fail", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import (
+	"cmp"
+	"strings"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+func f(a, b string, x, y wtf8.String) int {
+	_ = strings.Compare(a, b)
+	_ = cmp.Compare(a, b)
+	_ = cmp.Compare[string](a, b)
+	return cmp.Compare(x, y)
+}
+`)
+		errs := checkBoundedBulkStdlibCallsPkg(&cp, dirs, nil)
+		if len(errs) != 4 {
+			t.Errorf("expected 4 errors for unannotated string compares, got %d: %v", len(errs), errs)
+		}
+	})
+
+	t.Run("numeric_const_and_annotated_pass", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import (
+	"cmp"
+	"strings"
+)
+func f(a, b string, x, y int) int {
+	_ = cmp.Compare(x, y)
+	_ = cmp.Compare[int](x, y)
+	_ = strings.Compare(a, "short")
+	_ = cmp.Compare(a, "short")
+	//ekuma:bounded-stdlib 2-byte BCP47 key
+	_ = strings.Compare(a, b)
+	//ekuma:bounded-stdlib bounded zone name
+	_ = cmp.Compare(a, b)
+	//ekuma:bounded-stdlib stale directive on numeric compare
+	return cmp.Compare(x, y)
+}
+`)
+		errs := checkBoundedBulkStdlibCallsPkg(&cp, dirs, nil)
+		if len(errs) != 0 {
+			t.Errorf("expected 0 errors, got %v", errs)
+		}
+		unused := 0
+		for _, d := range dirs.byKind[dirBoundedStdlib] {
+			if !d.used {
+				unused++
+			}
+		}
+		if unused != 1 {
+			t.Errorf("expected 1 stale bounded-stdlib directive, got %d", unused)
+		}
+	})
+}
+
+func TestPollPackageMakeBoundaryUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("raw_make_outside_allowlist_fails", func(t *testing.T) {
+		cp, _ := newUnitCheckedPkg(t, modulePath+"/internal/poll", `package poll
+func badSlice[E any](n int) []E {
+	return make([]E, n)
+}
+func badMap(n int) map[string]int {
+	return make(map[string]int, n)
+}
+func okUnsizedMap() map[string]int {
+	return make(map[string]int)
+}
+func MakeSlice[E any](n int) []E {
+	return make([]E, n)
+}
+`)
+		allow := map[string]string{
+			"poll.MakeSlice": "accounted primitive",
+			"poll.Unused":    "stale entry",
+		}
+		usedAllow := map[string]bool{}
+		errs := checkPollPackageMakeBoundaryPkg(&cp, allow, usedAllow)
+		if len(errs) != 2 {
+			t.Errorf("expected 2 errors for raw slice/sized-map make, got %d: %v", len(errs), errs)
+		}
+		if !usedAllow["poll.MakeSlice"] {
+			t.Error("expected poll.MakeSlice allowlist entry to be marked used")
+		}
+		if usedAllow["poll.Unused"] {
+			t.Error("expected poll.Unused allowlist entry to remain unused")
+		}
+	})
+}
+
+func TestBoundedFmtStringArgsUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unbounded_string_args_fail", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import (
+	"fmt"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+func f(s string, w wtf8.String, buf []byte) {
+	_ = fmt.Sprintf("bad: %s", s)
+	_ = fmt.Errorf("bad: %q", w)
+	_ = fmt.Appendf(buf, "bad: %s", s)
+}
+`)
+		errs := checkBoundedFmtStringArgsPkg(&cp, dirs)
+		if len(errs) != 3 {
+			t.Errorf("expected 3 errors for unbounded fmt string args, got %d: %v", len(errs), errs)
+		}
+	})
+
+	t.Run("bounded_display_const_and_annotated_pass", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import (
+	"fmt"
+	"strconv"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+func f(s string, w wtf8.String, ch wtf8.Chunk, n int) {
+	_ = fmt.Sprintf("n=%d", n)
+	_ = fmt.Sprintf("ok=%s", "const")
+	_ = fmt.Errorf("ok=%s", wtf8.DisplayUTF8(w))
+	_ = fmt.Sprintf("ok=%s", ch)
+	_ = fmt.Sprintf("ok=%s", strconv.Itoa(n))
+	if len(s) <= 32 {
+		_ = fmt.Errorf("small=%s", s)
+	}
+	//ekuma:bounded-alloc bounded diagnostic
+	_ = fmt.Sprintf("ann=%s", s)
+	//ekuma:bounded-stdlib bounded diagnostic
+	_ = fmt.Errorf("ann=%s", s)
+	//ekuma:bounded-alloc stale directive on constant arg
+	_ = fmt.Sprintf("const=%s", "ok")
+}
+`)
+		errs := checkBoundedFmtStringArgsPkg(&cp, dirs)
+		if len(errs) != 0 {
+			t.Errorf("expected 0 errors, got %v", errs)
+		}
+		unused := 0
+		for _, d := range dirs.byKind[dirBoundedAlloc] {
+			if !d.used {
+				unused++
+			}
+		}
+		if unused != 1 {
+			t.Errorf("expected 1 stale bounded-alloc directive, got %d", unused)
+		}
+	})
+}
+
+func TestBoundedStringConcatUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unbounded_concat_fails_once_per_chain", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import "github.com/hajimehoshi/ekuma/internal/wtf8"
+func f(a, b string, w wtf8.String) (string, wtf8.String) {
+	x := "prefix: " + a + " / " + b
+	y := "get " + w
+	return x, y
+}
+`)
+		errs := checkBoundedStringConcatPkg(&cp, dirs)
+		if len(errs) != 2 {
+			t.Errorf("expected 2 errors (one per concat chain), got %d: %v", len(errs), errs)
+		}
+	})
+
+	t.Run("bounded_operands_and_annotated_pass_and_stale_detected", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import (
+	"strconv"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
+)
+func f(s string, w wtf8.String, ch wtf8.Chunk, n int, r rune) string {
+	_ = "a" + "b"
+	_ = "val=" + wtf8.DisplayUTF8(w)
+	_ = "n=" + strconv.Itoa(n)
+	_ = "ch=" + string(ch)
+	_ = "r=" + string(r)
+	if len(s) <= 16 {
+		_ = "small=" + s
+	}
+	//ekuma:bounded-alloc bounded short identifier
+	out := "id=" + s
+	//ekuma:bounded-alloc stale directive on bounded concat
+	_ = "n=" + strconv.Itoa(n)
+	return out
+}
+`)
+		errs := checkBoundedStringConcatPkg(&cp, dirs)
+		if len(errs) != 0 {
+			t.Errorf("expected 0 errors, got %v", errs)
+		}
+		unused := 0
+		for _, d := range dirs.byKind[dirBoundedAlloc] {
+			if !d.used {
+				unused++
+			}
+		}
+		if unused != 1 {
+			t.Errorf("expected 1 stale bounded-alloc directive, got %d", unused)
+		}
+	})
 }

@@ -1691,10 +1691,12 @@ func groupSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, 
 }
 
 func throwIncompatibleLegacyStatic(cx *engine.ExecutionContext, p *legacyStatic, what string) {
+	//ekuma:bounded-alloc p.name is a static legacy RegExp property name
 	cx.ThrowTypeError("RegExp." + string(p.name) + " " + what + " called on an incompatible receiver")
 }
 
 func throwUnavailableLegacyStatic(cx *engine.ExecutionContext, p *legacyStatic) {
+	//ekuma:bounded-alloc p.name is a static legacy RegExp property name
 	cx.ThrowTypeError("RegExp." + string(p.name) + " is not available after a match of a subclass instance")
 }
 

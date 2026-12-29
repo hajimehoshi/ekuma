@@ -342,12 +342,14 @@ type deferredNativeAccessor struct {
 // A zero setter denotes a getter-only property.
 func NewDeferredNativeAccessor(name wtf8.String, getter, setter Native, state any) Value {
 	a := &deferredNativeAccessor{
+		//ekuma:bounded-alloc static built-in accessor name
 		getName: "get " + name,
 		getter:  getter,
 		setter:  setter,
 		state:   state,
 	}
 	if setter != (Native{}) {
+		//ekuma:bounded-alloc static built-in accessor name
 		a.setName = "set " + name
 	}
 	return Value{

@@ -17,13 +17,16 @@ import (
 // validateIntegerTypedArray implements ValidateIntegerTypedArray, with the access mode write when write is set,
 // and returns the typed array and its length.
 func validateIntegerTypedArray(cx *engine.ExecutionContext, v rtvalue.Value, waitable, write bool, what string) (*rtvalue.TypedArray, int) {
+	//ekuma:bounded-alloc what is a static Atomics method name
 	_, t, n := validateTypedArrayAccess(cx, v, write, "Atomics."+what)
 	typ := t.ElementType()
 	if waitable {
 		if typ != element.Int32 && typ != element.BigInt64 {
+			//ekuma:bounded-alloc what is a static Atomics method name
 			cx.ThrowTypeError("Atomics." + what + ": the typed array must be an Int32Array or a BigInt64Array")
 		}
 	} else if !typ.IsInteger() {
+		//ekuma:bounded-alloc what is a static Atomics method name
 		cx.ThrowTypeError("Atomics." + what + ": the typed array must be an integer typed array")
 	}
 	return t, n

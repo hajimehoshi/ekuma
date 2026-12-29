@@ -37,6 +37,7 @@ func (e *SyntaxError) Error() string {
 	if maxMsg := limits.MaxStringLength - len(suffix); len(msg) > maxMsg {
 		msg = heap.Clip(msg, maxMsg, "")
 	}
+	//ekuma:bounded-alloc msg clipped to maxMsg and suffix bounded by DisplayUTF8
 	return "SyntaxError: " + msg + suffix
 }
 

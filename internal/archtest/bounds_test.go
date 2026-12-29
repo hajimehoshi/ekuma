@@ -35,6 +35,7 @@ func isDebugOrValidateFunc(p *checkedPackage, file *ast.File, fn *ast.FuncDecl) 
 	owner := shortOwner(p, fn)
 	if strings.HasPrefix(owner, "bytecode.validate") ||
 		strings.HasPrefix(owner, "bytecode.validator.") ||
+		strings.HasPrefix(owner, "bytecode.validationError.") ||
 		strings.HasPrefix(owner, "bytecode.disassemble") ||
 		strings.HasPrefix(owner, "bytecode.disassembler.") ||
 		owner == "bytecode.appendEscaped" ||

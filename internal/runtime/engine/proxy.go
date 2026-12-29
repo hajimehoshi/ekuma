@@ -240,6 +240,7 @@ func (cx *ExecutionContext) callTrap(trap, handler *heap.Object, args ...heap.Va
 }
 
 func (cx *ExecutionContext) throwTrapError(trap, msg string) {
+	//ekuma:bounded-alloc static proxy trap name and short diagnostic message
 	cx.ThrowTypeError("'" + trap + "' on proxy: " + msg)
 }
 

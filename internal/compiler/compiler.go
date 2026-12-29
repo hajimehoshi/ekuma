@@ -44,8 +44,10 @@ type Error struct {
 
 func (e *Error) Error() string {
 	if e.Column > 0 {
+		//ekuma:bounded-alloc compiler diagnostic message
 		return fmt.Sprintf("line %d:%d: %s", e.Line, e.Column, e.Message)
 	}
+	//ekuma:bounded-alloc compiler diagnostic message
 	return fmt.Sprintf("line %d: %s", e.Line, e.Message)
 }
 

@@ -34,6 +34,7 @@ func newPlainTime(cx *engine.ExecutionContext, t temporal.Time, nt *value.Object
 func thisPlainDate(cx *engine.ExecutionContext, this value.Value, name string) *plainDateSlots {
 	s, ok := value.TemporalData(this).(*plainDateSlots)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Temporal.PlainDate method name
 		incompatible(cx, "Temporal.PlainDate.prototype."+name, this)
 	}
 	return s
@@ -42,6 +43,7 @@ func thisPlainDate(cx *engine.ExecutionContext, this value.Value, name string) *
 func thisPlainTime(cx *engine.ExecutionContext, this value.Value, name string) *plainTimeSlots {
 	s, ok := value.TemporalData(this).(*plainTimeSlots)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Temporal.PlainTime method name
 		incompatible(cx, "Temporal.PlainTime.prototype."+name, this)
 	}
 	return s
@@ -50,6 +52,7 @@ func thisPlainTime(cx *engine.ExecutionContext, this value.Value, name string) *
 func thisPlainDateTime(cx *engine.ExecutionContext, this value.Value, name string) *plainDateTimeSlots {
 	s, ok := value.TemporalData(this).(*plainDateTimeSlots)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Temporal.PlainDateTime method name
 		incompatible(cx, "Temporal.PlainDateTime.prototype."+name, this)
 	}
 	return s
@@ -356,6 +359,7 @@ func calendarEquals(a, b string) bool {
 // checkSameCalendar throws a RangeError when the calendars of a difference are not equal.
 func checkSameCalendar(cx *engine.ExecutionContext, a, b string) {
 	if !calendarEquals(a, b) {
+		//ekuma:bounded-alloc a and b are canonical Temporal calendar identifiers
 		cx.ThrowRangeError("the calendars " + a + " and " + b + " differ")
 	}
 }

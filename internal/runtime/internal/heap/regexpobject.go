@@ -143,6 +143,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 		for _, k := range keys {
 			p, ok := holder.shape.Lookup(k)
 			if !ok || p.slot < 0 {
+				//ekuma:bounded-alloc internal invariant panic on built-in RegExp property key
 				panic("storage: RecordRegExpOriginals: missing property " + ObjectRawString(k))
 			}
 			v := *holder.slotAt(int(p.slot))
@@ -153,6 +154,7 @@ func (r *RealmPart) RecordRegExpOriginals(protoKeys, ctorKeys []*Object) {
 				val = v.o
 			}
 			if val == nil {
+				//ekuma:bounded-alloc internal invariant panic on built-in RegExp property key
 				panic("storage: RecordRegExpOriginals: property " + ObjectRawString(k) + " holds no object")
 			}
 			o.props = append(o.props, originalProp{

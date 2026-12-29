@@ -127,5 +127,6 @@ func Clip[S ~string](s S, max int, suffix S) S {
 	for k := 0; k < 3 && i > 0 && !utf8.RuneStart(s[i]); k++ {
 		i--
 	}
+	//ekuma:bounded-alloc output bounded by max bytes (caller passes small display limit)
 	return s[:i] + suffix
 }

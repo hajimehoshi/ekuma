@@ -590,6 +590,7 @@ func compareStringsMode[P poll.Mode](p P, pacer *poll.Pacer, a, b string) int {
 	n := min(len(a), len(b))
 	if n <= poll.Interval {
 		poll.Steps(pacer, p, n+1)
+		//ekuma:bounded-chunk guarded by n <= poll.Interval and accounted via poll.Steps
 		return cmp.Compare(a, b)
 	}
 	for i := 0; i < n; {
@@ -879,7 +880,7 @@ func (vm *VM) SetLocale(locale string) error {
 	if locale != "" {
 		t, ok := localetag.Parse(poll.Noop{}, locale)
 		if !ok {
-			return fmt.Errorf("ekuma: invalid locale %q", locale)
+			return fmt.Errorf("ekuma: invalid locale %q", wtf8.DisplayUTF8(locale))
 		}
 		locale = t.String(poll.Noop{})
 	}

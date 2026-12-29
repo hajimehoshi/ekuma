@@ -103,6 +103,7 @@ func (e *InterruptedError) Error() string {
 	if e.Cause == nil {
 		return "ekuma: interrupted"
 	}
+	//ekuma:bounded-alloc Go context cancellation cause error message
 	return "ekuma: interrupted: " + e.Cause.Error()
 }
 

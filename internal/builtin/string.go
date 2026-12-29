@@ -855,7 +855,16 @@ func (x *nfcText) extendHigh(p poll.Poller) {
 		prev := x.text
 		x.text = ""
 		x.fill(p)
-		x.text = prev + x.text
+		if x.text == "" {
+			x.text = prev
+			return
+		}
+		b := wtf8.LimitedBuffer{
+			Limit: len(prev) + len(x.text),
+		}
+		b.TryWriteString(p, prev)
+		b.TryWriteString(p, x.text)
+		x.text = b.String(p)
 	}
 }
 

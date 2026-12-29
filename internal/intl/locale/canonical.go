@@ -348,6 +348,7 @@ func compactStrings(poller poll.Poller, s []string) []string {
 
 // compareKeyword compares two keywords by Key and then Value.
 func compareKeyword(poller poll.Poller, a, b Keyword) int {
+	//ekuma:bounded-stdlib BCP47 Unicode extension keys are 2 ASCII bytes
 	if c := cmp.Compare(a.Key, b.Key); c != 0 {
 		return c
 	}

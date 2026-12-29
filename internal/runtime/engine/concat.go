@@ -25,6 +25,7 @@ func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.Stri
 		if n >= poll.WorkThreshold {
 			poll.BeforeAllocBytes(cx, int64(n))
 		}
+		//ekuma:bounded-alloc guarded by n <= poll.Interval and pre-charged with BeforeAllocBytes
 		return prefix + s + suffix
 	}
 	b := wtf8.LimitedBuilder{
@@ -271,6 +272,7 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 	if n >= poll.WorkThreshold {
 		poll.BeforeAllocBytes(cx, int64(n))
 	}
+	//ekuma:bounded-alloc pre-charged with BeforeAllocBytes
 	return cx.concatenated(x+y, heap.NextCount(ca, cb))
 }
 

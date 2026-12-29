@@ -67,6 +67,7 @@ func getter(cx *engine.ExecutionContext, o *value.Object, key *value.Object, nam
 
 // getterWithState is [getter] for a getter whose internal slots are state.
 func getterWithState(cx *engine.ExecutionContext, o *value.Object, key *value.Object, name wtf8.String, f value.Native, state any) *value.Object {
+	//ekuma:bounded-alloc name is a static built-in getter name
 	g := cx.NewNativeWithState("get "+name, 0, f, state)
 	cx.DefineAccessor(o, key, g, nil, value.FlagConfigurable)
 	return g

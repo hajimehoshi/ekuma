@@ -41,13 +41,16 @@ func validateWritableTypedArray(cx *engine.ExecutionContext, this value.Value, w
 func validateTypedArrayAccess(cx *engine.ExecutionContext, this value.Value, write bool, what string) (*value.Object, *value.TypedArray, int) {
 	t := value.TypedArrayData(this)
 	if t == nil {
+		//ekuma:bounded-alloc what is a static TypedArray/Atomics method name
 		cx.ThrowTypeError(what + ": this is not a typed array")
 	}
 	if write && t.ArrayBuffer().IsImmutable() {
+		//ekuma:bounded-alloc what is a static TypedArray/Atomics method name
 		cx.ThrowTypeError(what + ": the typed array is backed by an immutable ArrayBuffer")
 	}
 	n, ok := t.Length()
 	if !ok {
+		//ekuma:bounded-alloc what is a static TypedArray/Atomics method name
 		cx.ThrowTypeError(what + ": the typed array is detached or out of bounds")
 	}
 	return this.Object(), t, n

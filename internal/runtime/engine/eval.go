@@ -477,7 +477,7 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 		reg = es.LazyArgsReg
 	} else {
 		i, ok := slices.BinarySearchFunc(es.Vars, "arguments", func(v bytecode.EvalVar, name string) int {
-			return strings.Compare(v.Name, name)
+			return poll.CompareString(cx, v.Name, name)
 		})
 		if !ok || !es.Vars[i].Local {
 			return

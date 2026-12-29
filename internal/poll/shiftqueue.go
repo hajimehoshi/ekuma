@@ -53,11 +53,12 @@ func (q *ShiftQueue[T]) BeforePush(p Poller) {
 // Push appends v to the back of q, charging p before the backing slice grows.
 func (q *ShiftQueue[T]) Push(p Poller, v T) {
 	if len(q.buf) == cap(q.buf) {
-		q.BeforePush(p)
 		if cap(q.buf) > AllocLimit[T]() {
-			dst := make([]T, len(q.buf), q.nextCap())
+			dst := MakeSliceCap[T](p, len(q.buf), q.nextCap())
 			Copy(p, dst, q.buf)
 			q.buf = dst
+		} else {
+			q.BeforePush(p)
 		}
 	}
 	q.buf = append(q.buf, v)

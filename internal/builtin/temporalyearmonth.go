@@ -27,6 +27,7 @@ func createPlainMonthDay(cx *engine.ExecutionContext, d temporal.ISODate, cal st
 func thisPlainYearMonth(cx *engine.ExecutionContext, this value.Value, name string) *plainYearMonthSlots {
 	s, ok := value.TemporalData(this).(*plainYearMonthSlots)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Temporal.PlainYearMonth method name
 		incompatible(cx, "Temporal.PlainYearMonth.prototype."+name, this)
 	}
 	return s
@@ -35,6 +36,7 @@ func thisPlainYearMonth(cx *engine.ExecutionContext, this value.Value, name stri
 func thisPlainMonthDay(cx *engine.ExecutionContext, this value.Value, name string) *plainMonthDaySlots {
 	s, ok := value.TemporalData(this).(*plainMonthDaySlots)
 	if !ok {
+		//ekuma:bounded-alloc name is a static Temporal.PlainMonthDay method name
 		incompatible(cx, "Temporal.PlainMonthDay.prototype."+name, this)
 	}
 	return s

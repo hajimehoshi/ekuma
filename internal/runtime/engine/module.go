@@ -301,6 +301,7 @@ func (cx *ExecutionContext) CreateSyntheticModule(exports []SyntheticExport, hos
 	exportNames := make([]string, len(exports))
 	//ekuma:bounded-stdlib sorts host-supplied export names
 	slices.SortFunc(exports, func(a, b SyntheticExport) int {
+		//ekuma:bounded-stdlib host-supplied export names (context-free API)
 		return strings.Compare(a.Name, b.Name)
 	})
 	//ekuma:bounded-loop host-supplied synthetic module export names (context-free API)
