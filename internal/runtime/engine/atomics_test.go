@@ -69,6 +69,7 @@ func TestNotifyDuringDiscard(t *testing.T) {
 	if remaining := notify.NotifyWaiters(b, 0, 1); ran != (remaining == 0) {
 		t.Errorf("ran = %v, remaining = %d", ran, remaining)
 	}
+	runtime.KeepAlive(live)
 }
 
 func TestNotifyWaitersInterruptBetweenBatches(t *testing.T) {
@@ -492,6 +493,7 @@ func TestNotifyWaitersBatchAllocAndInterrupt(t *testing.T) {
 		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
 			delivered = notifier.NotifyWaiters(nb, 0, math.Inf(1))
 		})
+		runtime.KeepAlive(filler)
 		if delivered != total {
 			t.Errorf("delivered = %d, want %d", delivered, total)
 		}
@@ -675,6 +677,7 @@ func TestNotifyWaitersUnlistRaceAcrossBatchPoll(t *testing.T) {
 		if rem := notifier.NotifyWaiters(nb, 0, math.Inf(1)); rem != total-notifyCnt {
 			t.Errorf("remaining waiters = %d, want %d", rem, total-notifyCnt)
 		}
+		runtime.KeepAlive(waiterCx)
 	})
 
 	t.Run("SyncTimeoutDuringBatchPoll", func(t *testing.T) {
@@ -688,6 +691,13 @@ func TestNotifyWaitersUnlistRaceAcrossBatchPoll(t *testing.T) {
 		syncCx.SetAgentCanSuspend(true)
 		notifier, host := engine.NewExecutionContext(nil)
 		block := heap.NewSharedDataBlock(nil, 4, -1)
+
+		baseTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		var nowUnixNano atomic.Int64
+		nowUnixNano.Store(baseTime.UnixNano())
+		syncCx.SetClock(func() time.Time {
+			return time.Unix(0, nowUnixNano.Load()).UTC()
+		})
 
 		fb := fillerCx.NewSharedArrayBufferObject(nil, block)
 		fta := heap.ObjectExtState(fillerCx.NewTypedArrayObject(nil, element.Int32, fb, 0, 1)).(*heap.TypedArray)
@@ -703,11 +713,10 @@ func TestNotifyWaitersUnlistRaceAcrossBatchPoll(t *testing.T) {
 
 		syncResult := make(chan string, 1)
 		go func() {
-			v, _ := syncCx.Wait(sta, 0, 0, 20, false)
+			v, _ := syncCx.Wait(sta, 0, 0, 1, false)
 			syncResult <- string(syncCx.ToString(v))
 		}()
-		// Allow syncCx to enter suspend and enlist before adding trailing waiters.
-		time.Sleep(5 * time.Millisecond)
+		engine.WaitForSyncSuspend(syncCx)
 
 		for i := range afterSync {
 			if _, ok := fillerCx.Wait(fta, 0, 0, math.Inf(1), true); !ok {
@@ -717,9 +726,10 @@ func TestNotifyWaitersUnlistRaceAcrossBatchPoll(t *testing.T) {
 
 		counter := &pollCallbackCounter{
 			on: func(call int32) {
-				// Pause at the batch 1 -> batch 2 poll boundary long enough for syncCx's 20ms timer to expire.
+				// Pause at the batch 1 -> batch 2 poll boundary long enough for syncCx's timer to expire.
 				if call == 2 {
-					time.Sleep(30 * time.Millisecond)
+					nowUnixNano.Store(baseTime.Add(time.Second).UnixNano())
+					time.Sleep(15 * time.Millisecond)
 				}
 			},
 		}
@@ -738,5 +748,6 @@ func TestNotifyWaitersUnlistRaceAcrossBatchPoll(t *testing.T) {
 		if rem := notifier.NotifyWaiters(nb, 0, math.Inf(1)); rem != wantRem {
 			t.Errorf("remaining waiters = %d, want %d", rem, wantRem)
 		}
+		runtime.KeepAlive(fillerCx)
 	})
 }
