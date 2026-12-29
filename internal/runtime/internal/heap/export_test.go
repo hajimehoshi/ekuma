@@ -546,6 +546,11 @@ func LargeIndexCacheCountForTest(sp *Space) int {
 	return sp.largeIndices.count
 }
 
+// LargeIndexCacheCapForTest returns the number of entries retained in sp's largeIndexCache.
+func LargeIndexCacheCapForTest(sp *Space) int {
+	return sp.largeIndices.retainedCount()
+}
+
 // LargeIndexCacheNextGEForTest queries sp's largeIndexCache for o starting at target.
 func LargeIndexCacheNextGEForTest(sp *Space, o *Object, target int64) (int64, bool) {
 	return sp.largeIndices.nextGE(o, target)

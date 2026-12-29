@@ -349,6 +349,97 @@ func TestSparseIndexCacheReleasedOnInvalidationAndSweepStale(t *testing.T) {
 	})
 }
 
+func TestIndexCachesSweepDeadEntriesOnInsert(t *testing.T) {
+	t.Run("SparseIndexCache", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		func() {
+			o := heap.NewObject(heap.RealmObjectShape(r))
+			heap.ObjectMakePrivate(o)
+			const n = 500
+			for i := range n {
+				k := r.Intern(wtf8.String(strconv.Itoa(i + 300000)))
+				heap.SpaceAdd(r.Space, o, k, heap.Number(float64(i)), heap.FlagsData)
+			}
+			if got := len(heap.PopulateSparseIndexCacheForTest(o)); got != n {
+				t.Fatalf("PopulateSparseIndexCacheForTest len = %d, want %d", got, n)
+			}
+		}()
+
+		live := heap.NewObject(heap.RealmObjectShape(r))
+		heap.ObjectMakePrivate(live)
+		k := r.Intern(wtf8.String("999999"))
+		heap.SpaceAdd(r.Space, live, k, heap.Number(1), heap.FlagsData)
+
+		// Advance GC cycles without calling SpaceSweepStale (simulating a single Evaluate),
+		// then insert live into the cache and verify the dead entry was swept.
+		for range 10 {
+			runtime.GC()
+			runtime.GC()
+			if got := len(heap.PopulateSparseIndexCacheForTest(live)); got != 1 {
+				t.Fatalf("PopulateSparseIndexCacheForTest(live) len = %d, want 1", got)
+			}
+			if heap.SparseIndexCacheCountForTest(r.Space) == 1 && heap.SparseIndexCacheCapForTest(r.Space) == 1 {
+				break
+			}
+			// Create a fresh object so the next iteration executes insert() rather than hitting live.
+			live = heap.NewObject(heap.RealmObjectShape(r))
+			heap.ObjectMakePrivate(live)
+			heap.SpaceAdd(r.Space, live, k, heap.Number(1), heap.FlagsData)
+		}
+		if got := heap.SparseIndexCacheCountForTest(r.Space); got != 1 {
+			t.Errorf("SparseIndexCacheCountForTest after GC + insert = %d, want 1", got)
+		}
+		if got := heap.SparseIndexCacheCapForTest(r.Space); got != 1 {
+			t.Errorf("SparseIndexCacheCapForTest after GC + insert = %d, want 1", got)
+		}
+		runtime.KeepAlive(live)
+	})
+
+	t.Run("LargeIndexCache", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		const base int64 = 1 << 33
+		func() {
+			o := heap.NewObject(heap.RealmObjectShape(r))
+			heap.ObjectMakePrivate(o)
+			const n = 500
+			for i := range n {
+				k := r.Intern(wtf8.String(strconv.FormatInt(base+int64(i), 10)))
+				heap.SpaceAdd(r.Space, o, k, heap.Number(float64(i)), heap.FlagsData)
+			}
+			if got, ok := heap.LargeIndexCacheNextGEForTest(r.Space, o, base); !ok || got != base {
+				t.Fatalf("LargeIndexCacheNextGEForTest = (%d, %t), want (%d, true)", got, ok, base)
+			}
+		}()
+
+		const liveIdx int64 = 1 << 34
+		live := heap.NewObject(heap.RealmObjectShape(r))
+		heap.ObjectMakePrivate(live)
+		k := r.Intern(wtf8.String(strconv.FormatInt(liveIdx, 10)))
+		heap.SpaceAdd(r.Space, live, k, heap.Number(1), heap.FlagsData)
+
+		for range 10 {
+			runtime.GC()
+			runtime.GC()
+			if got, ok := heap.LargeIndexCacheNextGEForTest(r.Space, live, liveIdx); !ok || got != liveIdx {
+				t.Fatalf("LargeIndexCacheNextGEForTest(live) = (%d, %t), want (%d, true)", got, ok, liveIdx)
+			}
+			if heap.LargeIndexCacheCountForTest(r.Space) == 1 && heap.LargeIndexCacheCapForTest(r.Space) == 1 {
+				break
+			}
+			live = heap.NewObject(heap.RealmObjectShape(r))
+			heap.ObjectMakePrivate(live)
+			heap.SpaceAdd(r.Space, live, k, heap.Number(1), heap.FlagsData)
+		}
+		if got := heap.LargeIndexCacheCountForTest(r.Space); got != 1 {
+			t.Errorf("LargeIndexCacheCountForTest after GC + insert = %d, want 1", got)
+		}
+		if got := heap.LargeIndexCacheCapForTest(r.Space); got != 1 {
+			t.Errorf("LargeIndexCacheCapForTest after GC + insert = %d, want 1", got)
+		}
+		runtime.KeepAlive(live)
+	})
+}
+
 func TestCrossRealmSubstringDetachesLargeBacking(t *testing.T) {
 	realmA, realmB := heap.NewTestTwoRealms()
 	big := realmA.NewString(wtf8.String(strings.Repeat("a", 32768)))

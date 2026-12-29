@@ -328,13 +328,14 @@ type sparseIndexEntry struct {
 
 // sparseIndexCache holds the array indices of recently queried sparse shapes in LRU order.
 type sparseIndexCache struct {
-	byID    map[uint64]int
-	entries []sparseIndexEntry
-	head    int32
-	tail    int32
-	free    int32
-	count   int
-	total   int
+	byID       map[uint64]int
+	entries    []sparseIndexEntry
+	head       int32
+	tail       int32
+	free       int32
+	count      int
+	total      int
+	sweepEpoch uint32
 }
 
 func (c *sparseIndexCache) retainedCount() int {
@@ -402,6 +403,14 @@ func (c *sparseIndexCache) unlinkAndFree(id int32) {
 }
 
 func (c *sparseIndexCache) insert(s *Shape, tree sparseIndexTree[uint32]) *sparseIndexEntry {
+	if c.count > 0 {
+		if ep, ok := gcCyclesElapsed(c.sweepEpoch); ok {
+			c.sweepStale()
+			c.sweepEpoch = ep
+		}
+	} else {
+		c.sweepEpoch = currentGCEpoch()
+	}
 	if c.byID == nil {
 		c.byID = make(map[uint64]int)
 	}
@@ -450,6 +459,7 @@ func (c *sparseIndexCache) sweepStale() {
 		}
 		id = next
 	}
+	c.sweepEpoch = currentGCEpoch()
 }
 
 func (c *sparseIndexCache) ensure(o *Object) *sparseIndexEntry {
@@ -702,13 +712,14 @@ type largeIndexEntry struct {
 // largeIndexCache holds the canonical integer property keys in [minLargeIndex, maxLargeIndex]
 // of recently queried shapes in LRU order.
 type largeIndexCache struct {
-	byID    map[uint64]int
-	entries []largeIndexEntry
-	head    int32
-	tail    int32
-	free    int32
-	count   int
-	total   int
+	byID       map[uint64]int
+	entries    []largeIndexEntry
+	head       int32
+	tail       int32
+	free       int32
+	count      int
+	total      int
+	sweepEpoch uint32
 }
 
 func (c *largeIndexCache) retainedCount() int {
@@ -768,6 +779,14 @@ func (c *largeIndexCache) unlinkAndFree(id int32) {
 }
 
 func (c *largeIndexCache) insert(s *Shape, tree sparseIndexTree[int64]) *largeIndexEntry {
+	if c.count > 0 {
+		if ep, ok := gcCyclesElapsed(c.sweepEpoch); ok {
+			c.sweepStale()
+			c.sweepEpoch = ep
+		}
+	} else {
+		c.sweepEpoch = currentGCEpoch()
+	}
 	if c.byID == nil {
 		c.byID = make(map[uint64]int)
 	}
@@ -816,6 +835,7 @@ func (c *largeIndexCache) sweepStale() {
 		}
 		id = next
 	}
+	c.sweepEpoch = currentGCEpoch()
 }
 
 func (c *largeIndexCache) ensure(o *Object) *largeIndexEntry {
