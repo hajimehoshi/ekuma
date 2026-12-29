@@ -26,7 +26,10 @@ import (
 // guarantees a statically bounded or non-polling path before delegating.
 var shortKernelGuardedEdges = map[string]string{
 	quietPath + ".ArrayAtKernel -> " + storagePath + ".Element":                                          "guarded by ObjectKind(o) == KindArray (never enters TypedArray BigInt path)",
+	quietPath + ".DateParseKernel -> " + modulePath + "/internal/datetime.Parse":                         "guarded by text.StringByteLength() <= 256 and no parenthesized time zone suffix (<< poll.Interval)",
+	quietPath + ".DateParseKernel -> " + modulePath + "/internal/datetime.ParseUTCOnly":                  "guarded by text.StringByteLength() <= 256 and no parenthesized time zone suffix (<< poll.Interval)",
 	quietPath + ".DateToStringKernel -> (" + quietPath + ".Context).newString":                           "guarded by len(name) <= 64 (formatted date string is << poll.Chunk)",
+	quietPath + ".DateToStringKernel -> " + modulePath + "/internal/wtf8.FromValidUTF8":                  "guarded by len(name) <= 64 (formatted date string is << poll.Interval)",
 	quietPath + ".DateToUTCStringKernel -> (" + quietPath + ".Context).newString":                        "literal \"Invalid Date\" is << poll.Chunk",
 	quietPath + ".NumberToStringKernel1 -> (" + quietPath + ".Context).newString":                        "numconv.NumberToRadixString output is <= 1077 bytes (<< poll.Chunk)",
 	quietPath + ".StringIteratorStep -> (" + quietPath + ".Context).newString":                           "single UTF-16 code point is <= 4 bytes (<< poll.Chunk)",
@@ -43,6 +46,9 @@ type noPollViolation struct {
 type noPollConfig struct {
 	// forbidDebtAccounting rejects sub-interval ChargeAlloc / ChargeWork / Flush calls.
 	forbidDebtAccounting bool
+	// allowBoundedPoller treats poll.Bounded as unconditionally non-polling when true.
+	// When false, call sites passing poll.Bounded must be explicitly audited in guardedEdges.
+	allowBoundedPoller bool
 	// guardedEdges exempts specific audited "caller -> callee" edges.
 	guardedEdges map[string]string
 }
@@ -446,7 +452,7 @@ func analyzeNoPollRoots(t *testing.T, prog *program, roots []*types.Func, cfg no
 			}
 			if id := contractCalleeIdent(expr); id != nil {
 				if v, ok := used(p.info.Uses[id]).(*types.Var); ok {
-					if v == boundedVarObj || boundedVars[v] {
+					if (cfg.allowBoundedPoller && v == boundedVarObj) || boundedVars[v] {
 						return true
 					}
 				}
@@ -996,6 +1002,7 @@ func TestShortKernelContractNoPoll(t *testing.T) {
 		}
 		cfg := noPollConfig{
 			forbidDebtAccounting: false,
+			allowBoundedPoller:   false,
 			guardedEdges:         shortKernelGuardedEdges,
 		}
 		for _, v := range analyzeNoPollRoots(t, prog, roots, cfg) {
@@ -1168,6 +1175,7 @@ func TestValidateNoPoll(t *testing.T) {
 	}
 	cfg := noPollConfig{
 		forbidDebtAccounting: true,
+		allowBoundedPoller:   true,
 	}
 	for _, v := range analyzeNoPollRoots(t, prog, roots, cfg) {
 		t.Errorf("validate function %s reaches forbidden %s: %s", v.root, v.forbidden, strings.Join(v.chain, " > "))
@@ -1245,7 +1253,9 @@ func (Token) isPollMode() {}
 type Noop struct{}
 func (Noop) Poll() {}
 func (Noop) isPollMode() {}
-var Bounded Poller = Noop{}
+type boundedPoller struct{}
+func (boundedPoller) Poll() {}
+var Bounded Poller = boundedPoller{}
 type Active struct { Poller Poller }
 func (a Active) Poll() { if a.Poller != nil { a.Poller.Poll() } }
 func (a Active) ChargeAlloc(bytes int) {}
@@ -1329,7 +1339,10 @@ type Context struct { realm *heap.RealmPart }
 func GoodChargeKernel(q Context) {
 	q.realm.Poller.ChargeAlloc(16)
 }
-func GoodBoundedKernel(q Context) {
+func GoodGuardedBoundedKernel(q Context) {
+	datetime.Parse(poll.Bounded)
+}
+func BadUnguardedBoundedKernel(q Context) {
 	datetime.Parse(poll.Bounded)
 }
 func GoodNoopKernel(q Context) {
@@ -1389,7 +1402,8 @@ var shortContract = engine.ShortcutContract{Pace: engine.PaceShort}
 var polledContract = engine.ShortcutContract{Pace: engine.PacePolled}
 var (
 	_ = engine.RegisterNativeWithKernels(nil, engine.Kernels{Method0: quiet.GoodChargeKernel, Contract: shortContract})
-	_ = engine.RegisterNativeWithKernels(nil, engine.Kernels{Method0: quiet.GoodBoundedKernel, Contract: shortContract})
+	_ = engine.RegisterNativeWithKernels(nil, engine.Kernels{Method0: quiet.GoodGuardedBoundedKernel, Contract: shortContract})
+	_ = engine.RegisterNativeWithKernels(nil, engine.Kernels{Method0: quiet.BadUnguardedBoundedKernel, Contract: shortContract})
 	_ = engine.RegisterNativeWithKernels(nil, engine.Kernels{Method0: quiet.GoodNoopKernel, Contract: shortContract})
 	_ = engine.RegisterNativeWithKernels(nil, engine.Kernels{Method0: quiet.BadPollKernel, Contract: shortContract})
 	_ = engine.RegisterNativeWithKernels(nil, engine.Kernels{Method0: quiet.BadAllocKernel, Contract: shortContract})
@@ -1404,6 +1418,10 @@ var (
 	roots := discoverShortKernelRoots(t, prog)
 	violations := analyzeNoPollRoots(t, prog, roots, noPollConfig{
 		forbidDebtAccounting: false,
+		allowBoundedPoller:   false,
+		guardedEdges: map[string]string{
+			quietPath + ".GoodGuardedBoundedKernel -> " + modulePath + "/internal/datetime.Parse": "unit test guarded bounded call",
+		},
 	})
 	var gotRoots []string
 	for _, v := range violations {
@@ -1413,6 +1431,7 @@ var (
 		quietPath + ".BadAllocKernel",
 		quietPath + ".BadPollKernel",
 		quietPath + ".BadShortIterStep",
+		quietPath + ".BadUnguardedBoundedKernel",
 	}
 	if !slices.Equal(gotRoots, wantRoots) {
 		t.Errorf("violations = %v, want %v", gotRoots, wantRoots)
@@ -1456,6 +1475,7 @@ func badValidateChargeAlloc(r *RealmPart) {
 	roots := discoverValidateRoots(prog)
 	violations := analyzeNoPollRoots(t, prog, roots, noPollConfig{
 		forbidDebtAccounting: true,
+		allowBoundedPoller:   true,
 	})
 	var gotRoots []string
 	for _, v := range violations {
