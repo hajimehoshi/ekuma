@@ -1029,9 +1029,9 @@ func (cx *ExecutionContext) HostStringUnpolled(s string) heap.Value {
 	bs := hostWTF8BackedUnpolled(s)
 	if len(bs.Str) > shortstrings.MaxBytes && len(bs.Str) <= limits.MinDetachBackingBytes {
 		//ekuma:bounded-wtf8 valid UTF-8 from hostWTF8BackedUnpolled
-		return cx.NewStringUnpolled(wtf8.CloneUnpolled(wtf8.String(bs.Str)))
+		return cx.realmPart.NewStringUnpolled(wtf8.CloneUnpolled(wtf8.String(bs.Str)))
 	}
-	return cx.NewBackedStringUnpolled(bs)
+	return cx.realmPart.NewBackedStringUnpolled(bs)
 }
 
 // HostPropKeyUnpolled returns the property key for the Go string s, which is taken to be UTF-8.
@@ -1064,9 +1064,9 @@ func (cx *ExecutionContext) HostString(s string, overflow OverflowMode) heap.Val
 			poller = cx
 		}
 		//ekuma:bounded-wtf8 valid UTF-8 from hostWTF8Backed
-		return cx.NewString(wtf8.Clone(poller, wtf8.String(bs.Str)))
+		return cx.realmPart.NewString(wtf8.Clone(poller, wtf8.String(bs.Str)))
 	}
-	return cx.NewBackedString(bs)
+	return cx.realmPart.NewBackedString(bs)
 }
 
 // HostPropKey returns the property key for the Go string s, which is taken to be UTF-8.

@@ -758,7 +758,7 @@ func (cx *ExecutionContext) newErrorBacked(kind ErrorKind, msg wtf8.BackedString
 	}
 	//ekuma:bounded-wtf8 FromValidUTF8BackedString produces valid UTF-8
 	w := wtf8.String(repaired.Str)
-	cx.Define(e, cx.Key(heap.KeyMessage), cx.NewBackedString(repaired), heap.FlagsHidden)
+	cx.Define(e, cx.Key(heap.KeyMessage), cx.realmPart.NewBackedString(repaired), heap.FlagsHidden)
 	heap.ObjectSetExtState(e, cx.newErrorData(e, w, repaired.Backing, cx.frames.len(), len(cx.natives)))
 	return e
 }

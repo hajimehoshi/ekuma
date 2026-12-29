@@ -1063,3 +1063,156 @@ func TestMaxStringLengthBoundary(t *testing.T) {
 		}
 	})
 }
+
+// stringConstructorUsers lists non-test functions outside internal/runtime/internal/heap that
+// intentionally call unchecked heap string constructors ((*heap.RealmPart).New*String*,
+// SharedString, SliceString, StringFromCodeUnits, CodePointsToString, heap.RealmNew*String*,
+// heap.RealmNumberToString) instead of checked ExecutionContext wrappers.
+var stringConstructorUsers = map[string]string{
+	"runtime/engine.ExecutionContext.NewString":                    "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewStringWithBacking":         "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewBackedString":              "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewOwnedString":               "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewBuilderString":             "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewStdBuilderString":          "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewASCIIBuilderString":        "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewChargedBuilderString":      "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewChargedASCIIBuilderString": "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewASCIIStringBytes":          "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.NewStringBytes":               "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.SharedString":                 "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.SliceString":                  "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.StringFromCodeUnits":          "checked wrapper: checks limits.StringLength() and uses LimitedBuilder",
+	"runtime/engine.ExecutionContext.CodePointsToString":           "checked wrapper: checks limits.StringLength() and uses LimitedBuilder",
+	"runtime/engine.ExecutionContext.HostString":                   "checked wrapper: checks checkHostStringLen for ThrowOnOverflow or PanicOnOverflow",
+	"runtime/engine.ExecutionContext.HostStringUnpolled":           "host API wrapper: checks mustFitHostString",
+	"runtime/engine.ExecutionContext.newErrorBacked":               "diagnostic error message clipped to limits.MaxStringLength",
+	"runtime/engine.ExecutionContext.linkFunc":                     "links compile-time template literal strings",
+	"runtime/engine.ExecutionContext.ConcatStrings":                "checks limits.StringLength() before allocating concatenated string",
+	"runtime/engine.ExecutionContext.appendString":                 "checks limits.StringLength() before allocating tail string",
+	"runtime/engine.ExecutionContext.concat":                       "checks limits.StringLength() before allocating buffered string",
+	"runtime/engine.ExecutionContext.concatASCIIBytesString":       "checks limits.StringLength() before allocating concatenated string",
+	"runtime/engine.ExecutionContext.concatPrimitive":              "checks v.StringByteLength() <= limits.StringLength() before returning",
+	"runtime/engine.ExecutionContext.concatStringASCIIBytes":       "checks limits.StringLength() before allocating concatenated string",
+	"runtime/engine.ExecutionContext.concatenated":                 "caller checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.memoizedConcat":               "caller checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.newBuffered":                  "caller checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.prependString":                "checks limits.StringLength() before allocating deque string",
+	"runtime/engine.ExecutionContext.quietCall":                    "checks v.StringByteLength() <= limits.StringLength() before returning",
+	"runtime/engine.agent.execQuiet":                               "checks v.StringByteLength() <= limits.StringLength() before returning",
+	"runtime/quiet.Context.LastMatchCapture":                       "slices an already-allocated subject string",
+	"runtime/quiet.Context.newString":                              "quiet kernel helper; callers check limits.StringLength()",
+	"runtime/quiet.Context.newASCIIStringBytes":                    "quiet kernel helper; callers check limits.StringLength()",
+	"runtime/quiet.Context.newStringBytes":                         "quiet kernel helper; callers check limits.StringLength()",
+	"runtime/quiet.Context.newStdBuilderString":                    "quiet kernel helper; callers check limits.StringLength()",
+	"runtime/quiet.Context.sliceString":                            "quiet kernel helper; callers check limits.StringLength()",
+	"runtime/quiet.Context.NumberToString":                         "quiet kernel helper; callers check limits.StringLength()",
+	"runtime/quiet.ReplaceUnmodified":                              "uses wtf8.LimitedBuilder bounded by limits.StringLength()",
+	"runtime/quiet.StringReplaceKernel":                            "uses wtf8.LimitedBuilder bounded by limits.StringLength()",
+	"runtime/quiet.replaceLiteralRegExp":                           "caller checks output length against limits.StringLength()",
+}
+
+// TestStringConstructorBoundary checks that direct references to unchecked heap string
+// constructors outside internal/runtime/internal/heap are confined to an explicit allowlist, so
+// JS string creation paths cannot silently bypass limits.StringLength().
+func TestStringConstructorBoundary(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var storagePkg *types.Package
+		for _, p := range prog.engine {
+			if p.path == storagePath {
+				storagePkg = p.pkg
+				break
+			}
+		}
+		if storagePkg == nil {
+			t.Fatal("internal/runtime/internal/heap package not found")
+		}
+
+		guarded := map[types.Object]string{}
+		for _, name := range storagePkg.Scope().Names() {
+			if (strings.HasPrefix(name, "RealmNew") && strings.Contains(name, "String")) || name == "RealmNumberToString" {
+				obj := storagePkg.Scope().Lookup(name)
+				if fn, ok := obj.(*types.Func); ok {
+					guarded[used(fn)] = "runtime/internal/heap." + name
+				}
+			}
+		}
+		tn, ok := storagePkg.Scope().Lookup("RealmPart").(*types.TypeName)
+		if !ok {
+			t.Fatal("runtime/internal/heap.RealmPart not found")
+		}
+		mset := types.NewMethodSet(types.NewPointer(tn.Type()))
+		for method := range mset.Methods() {
+			fn, ok := method.Obj().(*types.Func)
+			if !ok {
+				continue
+			}
+			name := fn.Name()
+			if (strings.HasPrefix(name, "New") && strings.Contains(name, "String")) ||
+				name == "SharedString" ||
+				name == "SliceString" ||
+				name == "StringFromCodeUnits" ||
+				name == "CodePointsToString" {
+				guarded[used(fn)] = "(*runtime/internal/heap.RealmPart)." + name
+			}
+		}
+		if len(guarded) == 0 {
+			t.Fatal("no heap string constructors discovered")
+		}
+
+		usedAllow := map[string]bool{}
+		inspect := func(p *checkedPackage, node ast.Node, owner string) {
+			ast.Inspect(node, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				ctor, ok := guarded[used(p.info.Uses[id])]
+				if !ok {
+					return true
+				}
+				if stringConstructorUsers[owner] != "" {
+					usedAllow[owner] = true
+				} else {
+					t.Errorf("%v: %s uses unchecked %s; use ExecutionContext string constructors or guard limits.StringLength() and allowlist",
+						p.fset.Position(id.Pos()), owner, ctor)
+				}
+				return true
+			})
+		}
+
+		for _, p := range prog.pkgs {
+			if !strings.HasPrefix(p.path, modulePath) || p.path == storagePath {
+				continue
+			}
+			for _, file := range p.files {
+				for _, decl := range file.Decls {
+					switch d := decl.(type) {
+					case *ast.GenDecl:
+						for _, spec := range d.Specs {
+							vs, ok := spec.(*ast.ValueSpec)
+							if !ok {
+								continue
+							}
+							for _, val := range vs.Values {
+								inspect(&p, val, p.pkg.Name()+".init")
+							}
+						}
+					case *ast.FuncDecl:
+						if d.Body == nil {
+							continue
+						}
+						inspect(&p, d.Body, shortOwner(&p, d))
+					}
+				}
+			}
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(stringConstructorUsers)) {
+			if !usedAllow[name] {
+				t.Errorf("%s needs no stringConstructorUsers entry", name)
+			}
+		}
+	})
+}

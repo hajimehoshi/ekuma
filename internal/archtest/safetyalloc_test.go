@@ -1302,6 +1302,9 @@ var ownedStringAllowlist = map[string]string{
 	"runtime/internal/heap.RealmPart.SliceString":         "wtf8.Clone allocates an exact-sized detached copy",
 	"runtime/internal/heap.RealmPart.substringASCII":      "wtf8.Clone allocates an exact-sized detached copy",
 	"runtime/internal/heap.RealmPart.builtString":         "shortstrings.Builder.String allocates an exact-sized copy",
+	"runtime/engine.ExecutionContext.NewOwnedString":      "checked wrapper: checks limits.StringLength() and delegates to RealmPart.NewOwnedString",
+	"runtime/engine.ExecutionContext.StringFromCodeUnits": "shortstrings.Builder.String allocates an exact-sized copy",
+	"runtime/engine.ExecutionContext.CodePointsToString":  "shortstrings.Builder.String allocates an exact-sized copy",
 	"runtime/quiet.Context.LastMatchCapture":              "wtf8.Slice returns cloned=true only when it allocated a fresh exact-sized buffer",
 	"json.Parser.parseText":                               "wtf8.Buffer.String from ScanString allocates an exact-sized copy",
 	"builtin.stringRepeat":                                "repeatString allocates an exact-sized repeated string",
@@ -1428,6 +1431,7 @@ func TestOwnedStringBoundary(t *testing.T) {
 		ownedTargets := map[types.Object]string{
 			lookupMethod("internal/runtime/internal/heap", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
 			lookupMethod("internal/runtime/internal/heap", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
+			lookupMethod("internal/runtime/engine", "ExecutionContext", "NewOwnedString", true):      "ExecutionContext.NewOwnedString",
 		}
 
 		newStringTargets := map[types.Object]string{
@@ -1435,6 +1439,8 @@ func TestOwnedStringBoundary(t *testing.T) {
 			lookupFunc("internal/runtime/internal/heap", "RealmNewASCIIString"):                      "RealmNewASCIIString",
 			lookupMethod("internal/runtime/internal/heap", "RealmPart", "NewOwnedString", true):      "RealmPart.NewOwnedString",
 			lookupMethod("internal/runtime/internal/heap", "RealmPart", "newOwnedASCIIString", true): "RealmPart.newOwnedASCIIString",
+			lookupMethod("internal/runtime/engine", "ExecutionContext", "NewString", true):           "ExecutionContext.NewString",
+			lookupMethod("internal/runtime/engine", "ExecutionContext", "NewOwnedString", true):      "ExecutionContext.NewOwnedString",
 			lookupMethod("internal/runtime/quiet", "Context", "newString", false):                    "runtime/quiet.Context.newString",
 		}
 
