@@ -1388,3 +1388,25 @@ func AsyncGenQueueBackingCap(v heap.Value) int {
 	}
 	return g.async.queue.BackingCap()
 }
+
+// GeneratorForInMissingWeak returns a weak pointer to the first element of the first
+// active for-in iterator's missing slice held in the suspended generator v, along with
+// its current length and capacity.
+func GeneratorForInMissingWeak(v heap.Value) (weak.Pointer[heap.PropKey], int, int) {
+	if !v.IsObject() {
+		return weak.Pointer[heap.PropKey]{}, 0, 0
+	}
+	g, ok := heap.ObjectExtState(heap.ValueRawObject(v)).(*generator)
+	if !ok {
+		return weak.Pointer[heap.PropKey]{}, 0, 0
+	}
+	for _, r := range g.regs {
+		if !r.IsObject() {
+			continue
+		}
+		if it, ok := heap.ObjectExtState(heap.ValueRawObject(r)).(*forIn); ok && len(it.missing) > 0 {
+			return weak.Make(&it.missing[0]), len(it.missing), cap(it.missing)
+		}
+	}
+	return weak.Pointer[heap.PropKey]{}, 0, 0
+}

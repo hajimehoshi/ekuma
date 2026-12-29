@@ -481,6 +481,44 @@ func TestSuspendedGeneratorReleasesExtraArgs(t *testing.T) {
 	evalHelperTestScript(t, cx, "extra-fwdmat2.js", `
 		if (g3.next().value !== 3) throw new Error("unexpected materialized OpApplyFwd return");
 	`)
+
+	// 4. Direct eval in a non-strict generator where arguments was already overwritten
+	// still releases gen.extra while preserving the overwritten arguments binding.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-eval-overwritten.js", `
+		function* genEvalAssign(a) {
+			arguments = 42;
+			let seen = eval("arguments");
+			yield seen;
+			return a;
+		}
+		var g4 = genEvalAssign(4, track({ big: 7 }), track({ big: 8 }));
+		if (g4.next().value !== 42) throw new Error("unexpected eval overwritten arguments yield");
+	`)
+	waitForAllWeakNil(t, tracked, "extra args after direct eval with overwritten arguments")
+	evalHelperTestScript(t, cx, "extra-eval-overwritten2.js", `
+		if (g4.next().value !== 4) throw new Error("unexpected eval overwritten arguments return");
+	`)
+
+	// 5. Direct eval in a non-strict generator where an Annex B block function overwrote
+	// arguments before eval still releases gen.extra and sees the block function.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-eval-annexb.js", `
+		function* genEvalAnnexB(a) {
+			{
+				function arguments() { return 99; }
+			}
+			let seen = eval("arguments()");
+			yield seen;
+			return a;
+		}
+		var g5 = genEvalAnnexB(5, track({ big: 9 }), track({ big: 10 }));
+		if (g5.next().value !== 99) throw new Error("unexpected eval Annex B arguments yield");
+	`)
+	waitForAllWeakNil(t, tracked, "extra args after direct eval with Annex B overwritten arguments")
+	evalHelperTestScript(t, cx, "extra-eval-annexb2.js", `
+		if (g5.next().value !== 5) throw new Error("unexpected eval Annex B arguments return");
+	`)
 }
 
 func TestForInDeletedKeysNotRetainedAcrossProto(t *testing.T) {
@@ -538,6 +576,77 @@ func TestForInDeletedKeysNotRetainedAcrossProto(t *testing.T) {
 		var end = g.next();
 		if (!end.done) throw new Error("expected for-in generator to finish");
 	`)
+}
+
+func TestForInMissingBackingShrinks(t *testing.T) {
+	cx := newTestContext(t)
+	gVal, err := runScript(cx, "forin-missing-shrink.js", `
+		var proto = { 1: "protoIdx1", protoKey1: 1 };
+		function* walk() {
+			let obj = Object.create(proto);
+			obj[0] = "idx0";
+			obj[1] = "idx1";
+			let names = [];
+			for (let i = 0; i < 500; i++) {
+				let k = "forin_shrink_key_" + i;
+				obj[k] = i;
+				names.push(k);
+			}
+			obj.lastOwn = "stay";
+			for (let k in obj) {
+				if (k === "0") {
+					delete obj[1];
+					for (let j = 0; j < names.length; j++) {
+						delete obj[names[j]];
+					}
+					names = null;
+				}
+				if (k === "lastOwn") {
+					yield k;
+				}
+				if (k === "1" || k === "protoKey1") {
+					yield k;
+				}
+			}
+		}
+		var g = walk();
+		var r1 = g.next();
+		if (r1.value !== "lastOwn" || r1.done) throw new Error("unexpected first yield: " + r1.value);
+		g;
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	wOldBacking, oldLen, oldCap := engine.GeneratorForInMissingWeak(gVal)
+	if wOldBacking.Value() == nil || oldLen < 500 || oldCap < 500 {
+		t.Fatalf("forIn.missing before proto transition = (len=%d, cap=%d), want >= 500", oldLen, oldCap)
+	}
+
+	// Advance into prototype traversal, which calls forInVisitReceiver and must shrink it.missing.
+	evalHelperTestScript(t, cx, "forin-missing-shrink2.js", `
+		var r2 = g.next();
+		if (r2.value !== "1" || r2.done) throw new Error("unexpected second yield: " + r2.value);
+	`)
+	_, newLen, newCap := engine.GeneratorForInMissingWeak(gVal)
+	if newLen != 1 || newCap > 64 {
+		t.Errorf("forIn.missing after proto transition = (len=%d, cap=%d), want len=1, cap<=64", newLen, newCap)
+	}
+	for range 20 {
+		runtime.GC()
+		if wOldBacking.Value() == nil {
+			break
+		}
+	}
+	if wOldBacking.Value() != nil {
+		t.Error("forIn.missing retained oversized backing array after transitioning to prototype")
+	}
+	evalHelperTestScript(t, cx, "forin-missing-shrink3.js", `
+		var r3 = g.next();
+		if (r3.value !== "protoKey1" || r3.done) throw new Error("unexpected third yield: " + r3.value);
+		var end = g.next();
+		if (!end.done) throw new Error("expected generator to finish");
+	`)
+	runtime.KeepAlive(gVal)
 }
 
 func TestMultiRegUnconditionalWritesClearedAtSuspension(t *testing.T) {

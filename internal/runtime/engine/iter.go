@@ -948,7 +948,7 @@ func (ag *agent) forInVisitReceiver(it *forIn) {
 		it.missing = nil
 	} else {
 		poll.Clear(&ag.Poller, it.missing[n:])
-		it.missing = slices.Clip(it.missing[:n])
+		it.missing = slices.Clip(poll.ShrinkSlice(&ag.Poller, it.missing[:n], 64))
 	}
 	if len(it.visited) == 0 && len(it.keys) > 0 {
 		it.visited = make(map[heap.PropKey]struct{})

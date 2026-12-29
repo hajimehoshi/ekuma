@@ -493,9 +493,9 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 		regs := cx.frameRegs(fr)
 		if heap.ValueRawObject(regs[reg]) == tdzObject {
 			regs[reg] = heap.RawObjectValue(cx.newArguments(fr, true))
-			if fr.gen != nil {
-				fr.gen.extra = nil
-			}
+		}
+		if fr.gen != nil {
+			fr.gen.extra = nil
 		}
 		return
 	}
