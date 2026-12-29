@@ -103,6 +103,7 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 	// Each compound rule has two subtags. UTS 35 gives a language and region
 	// precedence over a language and variant, then a pair of variants.
 	// An "und" in a rule matches any language and does not count as a subtag.
+	//ekuma:bounded-alloc BCP 47 language (<= 8 bytes) and region (<= 3 bytes) subtags
 	if id.Region != "" && replaceLanguageAlias(poller, id, id.Language+"-"+id.Region) {
 		return true
 	}
@@ -113,6 +114,7 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 	for _, v := range id.Variants {
 		pacer.Step(poller)
 		if _, ok := aliased[v]; ok {
+			//ekuma:bounded-alloc BCP 47 language (<= 8 bytes) and variant (<= 8 bytes) subtags
 			if id.Language != "und" && replaceLanguageAlias(poller, id, id.Language+"-"+v) {
 				return true
 			}
@@ -123,6 +125,7 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 		pacer.Step(poller)
 		for _, w := range variants[i+1:] {
 			pacer.Step(poller)
+			//ekuma:bounded-alloc BCP 47 variant subtags (<= 8 bytes each)
 			if replaceLanguageAlias(poller, id, "und-"+v+"-"+w) {
 				return true
 			}
@@ -154,6 +157,7 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 		changed := false
 		for i, v := range id.Variants {
 			pacer.Step(poller)
+			//ekuma:bounded-alloc BCP 47 variant subtag (<= 8 bytes)
 			if replaceLanguageAlias(poller, id, "und-"+v) {
 				changed = true
 				break
@@ -211,6 +215,7 @@ func canonicalValue(key, v string) string {
 	if len(v) > len("ethiopic-amete-alem") {
 		return v
 	}
+	//ekuma:bounded-alloc 2-byte Unicode extension key and v <= 19 bytes
 	if r, ok := cldr.KeywordAliases.Lookup(key + "-" + v); ok {
 		v = r
 	}
@@ -219,6 +224,7 @@ func canonicalValue(key, v string) string {
 		if r, ok := cldr.SubdivisionAliases.Lookup(v); ok {
 			v, _, _ = strings.Cut(r, " ")
 			if len(v) == 2 || len(v) == 3 {
+				//ekuma:bounded-alloc 2-3 byte subdivision region code plus "zzzz"
 				v = strings.ToLower(v) + "zzzz"
 			}
 		}

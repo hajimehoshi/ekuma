@@ -54,8 +54,10 @@ func NewFormatter(ver unicodeversion.Version, l locale.CLDR, typ, style string) 
 	case "unit":
 		typeCode = "u"
 	}
+	//ekuma:bounded-alloc 2-byte CLDR list pattern prefix
 	prefix := typeCode + style[:1]
 	get := func(k string) string {
+		//ekuma:bounded-alloc 3-byte CLDR list pattern key
 		v, _ := locale.LookupField(cldr.ListPatterns, l, prefix+k)
 		return v
 	}

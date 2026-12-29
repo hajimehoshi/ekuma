@@ -355,6 +355,7 @@ func (m matcher) matchingLocale(poller poll.Poller, t Tag, bestFit bool) (string
 	want, ok := AddLikelySubtags(t.LanguageID)
 	if !ok && t.HasExplicitScript() {
 		// Best-fit matching can use the script's likely region to find a related language.
+		//ekuma:bounded-alloc 4-byte BCP 47 script subtag
 		want, ok = lookupLikelySubtags(t.LanguageID, "und-"+t.Script)
 	}
 	if !ok {

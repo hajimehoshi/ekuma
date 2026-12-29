@@ -9,6 +9,7 @@ func localeFromAndroidProperties(properties map[string]string) string {
 	}
 	if language := properties["persist.sys.language"]; language != "" {
 		if country := properties["persist.sys.country"]; country != "" {
+			//ekuma:bounded-alloc OS Android locale language and country properties
 			language += "-" + country
 		}
 		return language
@@ -21,6 +22,7 @@ func localeFromAndroidProperties(properties map[string]string) string {
 		return ""
 	}
 	if region := properties["ro.product.locale.region"]; region != "" {
+		//ekuma:bounded-alloc OS Android locale language and region properties
 		language += "-" + region
 	}
 	return language

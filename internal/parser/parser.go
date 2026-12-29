@@ -100,6 +100,7 @@ type Error struct {
 
 // Error returns the position and the message of the error.
 func (e *Error) Error() string {
+	//ekuma:bounded-alloc diagnostic syntax error message
 	return "SyntaxError: " + e.Message + " (" + strconv.Itoa(e.Line) + ":" + strconv.Itoa(e.Column) + ")"
 }
 
@@ -229,6 +230,7 @@ func ParseFunction(params, body wtf8.String, kind FunctionKind, opts Options) (*
 			poll.BeforeAllocBytes(opts.Poll, int64(total))
 		}
 		//ekuma:bounded-wtf8 ASCII wrapper concatenated with canonical WTF-8 params/body
+		//ekuma:bounded-alloc total <= pollBytes (or unpolled host call) and pre-charged with poll.BeforeAllocBytes
 		src = wtf8.String(prefix) + params + mid + body + suffix
 	} else {
 		var b poll.StringBuilder
@@ -482,6 +484,7 @@ func formatErrorToken(s string) string {
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
+	//ekuma:bounded-alloc n <= maxErrorTokenBytes (64)
 	return s[:n] + "..."
 }
 
@@ -1225,10 +1228,12 @@ func (p *parser) checkIdent(name string, pos int32, binding bool) {
 		p.noteAwaitIdent(name, pos)
 	case "let", "static", "implements", "interface", "package", "private", "protected", "public":
 		if p.f.strict {
+			//ekuma:bounded-alloc matched fixed strict-mode reserved word
 			p.fail(int(pos), "'"+name+"' is a reserved word in strict mode")
 		}
 	case "eval", "arguments":
 		if binding && p.f.strict {
+			//ekuma:bounded-alloc matched "eval" or "arguments"
 			p.fail(int(pos), "'"+name+"' cannot be bound or assigned in strict mode")
 		}
 	}
@@ -1238,8 +1243,10 @@ func (p *parser) checkIdent(name string, pos int32, binding bool) {
 func (p *parser) checkStrictName(id *ast.Identifier) {
 	switch id.Name {
 	case "yield", "let", "static", "implements", "interface", "package", "private", "protected", "public":
+		//ekuma:bounded-alloc matched fixed strict-mode reserved word
 		p.fail(int(id.StartOff), "'"+id.Name+"' is a reserved word in strict mode")
 	case "eval", "arguments":
+		//ekuma:bounded-alloc matched "eval" or "arguments"
 		p.fail(int(id.StartOff), "'"+id.Name+"' cannot be bound or assigned in strict mode")
 	}
 }

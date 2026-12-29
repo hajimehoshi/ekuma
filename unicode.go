@@ -128,6 +128,7 @@ func SupportedUnicodeVersions() []UnicodeVersion {
 	for _, s := range supported {
 		var v UnicodeVersion
 		if err := v.UnmarshalText([]byte(s)); err != nil {
+			//ekuma:bounded-alloc built-in Unicode version string from unicodeversion.Supported
 			panic("ekuma: invalid built-in Unicode version " + s)
 		}
 		out = append(out, v)

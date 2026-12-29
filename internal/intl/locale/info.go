@@ -278,6 +278,7 @@ func HourCyclesOf(t Tag) []string {
 
 // preferredHours returns the preferred hour symbol of the language lang in the region r.
 func preferredHours(lang, r string) (string, bool) {
+	//ekuma:bounded-alloc BCP 47 language (<= 8 bytes) and region (<= 3 bytes) subtags
 	if h, ok := cldr.PreferredHours.Lookup(lang + "-" + r); ok {
 		return h, true
 	}

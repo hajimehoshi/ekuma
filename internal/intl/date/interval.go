@@ -251,11 +251,13 @@ scan:
 		//ekuma:bounded-stdlib operates on short CLDR skeleton
 		repl += strings.Repeat(string(periodChar), n)
 	}
+	//ekuma:bounded-alloc bounded ECMA-402/CLDR date-time skeleton
 	out := s[:hourStart] + repl + s[hourStart+hourLen:]
 	if periodLen > 0 {
 		if periodStart > hourStart {
 			periodStart += len(repl) - hourLen
 		}
+		//ekuma:bounded-alloc bounded ECMA-402/CLDR date-time skeleton
 		out = out[:periodStart] + out[periodStart+periodLen:]
 	}
 	return out
@@ -478,6 +480,7 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 	r.setSeparate(normDate, normTime, date, time, hasTime, monthDayOnly)
 	switch {
 	case time != "" && date == "":
+		//ekuma:bounded-alloc bounded ECMA-402/CLDR time skeleton
 		full := g.bestPattern("yMd"+time, matchOptions{})
 		for _, f := range []int{calDate, calMonth, calYear} {
 			r.patterns[f] = intervalPattern{
@@ -485,6 +488,7 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 			}
 		}
 		r.patterns[calEra] = intervalPattern{
+			//ekuma:bounded-alloc bounded ECMA-402/CLDR time skeleton
 			second: g.bestPattern("GyMd"+time, matchOptions{}),
 		}
 	case time != "" && date != "":
@@ -500,6 +504,7 @@ func newRangeFormat(g *generator, skeleton string, monthDayOnly bool) *rangeForm
 				continue
 			}
 			if !fieldInSkeleton(f.field, date) {
+				//ekuma:bounded-alloc prepends 1-byte field letter to bounded date-time skeleton
 				s = f.letter + s
 				r.patterns[f.field] = intervalPattern{
 					second: g.bestPattern(s, matchOptions{}),
@@ -596,7 +601,9 @@ func (r *rangeFormat) setInterval(field int, skel, best string, diff int, extend
 		}
 		if extend {
 			letter := string(calendarLetters[field])
+			//ekuma:bounded-alloc prepends 1-byte field letter to bounded date-time skeleton
 			extSkel = letter + skel
+			//ekuma:bounded-alloc prepends 1-byte field letter to bounded date-time skeleton
 			extBest = letter + best
 			if p = r.info.pattern(extBest, field); len(p) > 0 {
 				best = extBest

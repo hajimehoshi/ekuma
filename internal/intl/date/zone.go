@@ -276,6 +276,7 @@ func padUint(n uint64, w int) string {
 
 // exemplarCity returns the exemplar city of the zone with the CLDR identifier id.
 func (z *zoneFormatter) exemplarCity(id string) string {
+	//ekuma:bounded-alloc bounded IANA/CLDR time zone ID
 	if s := z.name("z" + id + "|e"); s != "" {
 		return s
 	}
@@ -336,10 +337,12 @@ func (z *zoneFormatter) lookupSpecific(id, mzName string, long, dst bool) string
 	case dst:
 		key = "sd"
 	}
+	//ekuma:bounded-alloc bounded IANA/CLDR time zone ID and 2-byte key
 	if s := z.name("z" + id + "|" + key); s != "" {
 		return s
 	}
 	if mzName != "" {
+		//ekuma:bounded-alloc bounded CLDR metazone name and 2-byte key
 		return z.name("m" + mzName + "|" + key)
 	}
 	return ""
@@ -432,9 +435,11 @@ func (z *zoneFormatter) genericLocation(id string) string {
 
 // goldenZone returns the zone that stands for the metazone mz in the region.
 func goldenZone(mz, region string) string {
+	//ekuma:bounded-alloc bounded CLDR metazone name and 2-3 byte region code
 	if g, ok := cldr.MetaZoneGoldenZones.Lookup(mz + "/" + region); ok {
 		return g
 	}
+	//ekuma:bounded-alloc bounded CLDR metazone name
 	g, _ := cldr.MetaZoneGoldenZones.Lookup(mz + "/001")
 	return g
 }
@@ -471,6 +476,7 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 		key = "lg"
 		std = "ls"
 	}
+	//ekuma:bounded-alloc bounded IANA/CLDR time zone ID and 2-byte key
 	if s := z.name("z" + id + "|" + key); s != "" {
 		return s
 	}
@@ -479,12 +485,15 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 	if mz.name == "" {
 		return ""
 	}
+	//ekuma:bounded-alloc bounded CLDR metazone name and 2-byte key
 	mzGeneric := z.name("m" + mz.name + "|" + key)
 	dst := mz.isDST(za.tz, za.t)
 	if !dst && !usesDSTAround(za.tz, za.t) {
 		// A zone that uses no daylight saving time around the instant has the standard name.
+		//ekuma:bounded-alloc bounded IANA/CLDR time zone ID and 2-byte key
 		s := z.name("z" + id + "|" + std)
 		if s == "" {
+			//ekuma:bounded-alloc bounded CLDR metazone name and 2-byte key
 			s = z.name("m" + mz.name + "|" + std)
 		}
 		if s != "" && !strings.EqualFold(s, mzGeneric) {

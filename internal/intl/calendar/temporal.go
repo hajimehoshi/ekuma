@@ -55,6 +55,7 @@ func clipMessageArg(s string) string {
 			}
 		}
 	}
+	//ekuma:bounded-alloc n <= maxMessageArg (64)
 	return s[:n] + "..."
 }
 
@@ -153,6 +154,7 @@ func (t temporalCalendar) ResolveFields(f *temporal.CalendarFields, typ temporal
 	if f.HasMonthCode {
 		mc := parseMonthCode(f.MonthCode)
 		if !c.isValidMonthCode(mc) {
+			//ekuma:bounded-alloc validated month code (<= 4 bytes) and fixed CLDR calendar ID
 			return rangeError("month code " + f.MonthCode + " is not in the calendar " + c.id)
 		}
 		if f.HasYear {

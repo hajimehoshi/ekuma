@@ -129,9 +129,11 @@ func newGenerator(t locale.Tag, cal string) *generator {
 		g.add(p, "", false)
 	}
 	for _, s := range styleLetters {
+		//ekuma:bounded-alloc 2-byte CLDR date-format style key
 		if p, ok := d.calendar("F" + s); ok {
 			g.add(p, "", false)
 		}
+		//ekuma:bounded-alloc 2-byte CLDR time-format style key
 		if p, ok := d.calendar("T" + s); ok {
 			g.add(p, "", false)
 		}
@@ -149,8 +151,10 @@ func newGenerator(t locale.Tag, cal string) *generator {
 	})
 
 	for i, s := range styleLetters {
+		//ekuma:bounded-alloc 2-byte CLDR dateTime format style key
 		p, ok := d.calendar("A" + s)
 		if !ok {
+			//ekuma:bounded-alloc 2-byte CLDR dateTime format style key
 			p, _ = d.calendar("C" + s)
 		}
 		g.dateTime[i] = p
@@ -159,6 +163,7 @@ func newGenerator(t locale.Tag, cal string) *generator {
 		if n == "" {
 			continue
 		}
+		//ekuma:bounded-alloc fixed CLDR appendItem field name
 		if p, ok := d.calendar("Y" + n); ok {
 			g.appendItems[f] = p
 		}

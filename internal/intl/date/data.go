@@ -238,6 +238,7 @@ func sortedKeys(m map[string]string) []string {
 // numberSymbol returns the number symbol of the locale for the numbering system nu, with the
 // key of the records of cldr.NumberData.
 func (d *localeData) numberSymbol(nu, key string) string {
+	//ekuma:bounded-alloc short BCP 47 numbering system and CLDR symbol key
 	if v, ok := d.lookup(cldr.NumberData, nu+"."+key); ok {
 		return v
 	}
@@ -255,7 +256,9 @@ func allowedHours(t locale.Tag) (allowed []string, preferred byte) {
 			lang = max.Language
 		}
 	}
+	//ekuma:bounded-alloc BCP 47 language (<= 8 bytes) and region (<= 3 bytes) subtags
 	a, ok := cldr.AllowedHours.Lookup(lang + "-" + r)
+	//ekuma:bounded-alloc BCP 47 language (<= 8 bytes) and region (<= 3 bytes) subtags
 	p, _ := cldr.PreferredHours.Lookup(lang + "-" + r)
 	if !ok {
 		a, ok = cldr.AllowedHours.Lookup(r)

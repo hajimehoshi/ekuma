@@ -44,6 +44,7 @@ func protoPath(path string, index int32) string {
 	if path == "" {
 		return strconv.Itoa(int(index))
 	}
+	//ekuma:bounded-alloc function nesting path bounded by parser depth limit
 	return path + "/" + strconv.Itoa(int(index))
 }
 

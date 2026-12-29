@@ -40,6 +40,7 @@ func (p *parser) toSimpleTarget(e ast.Expr) ast.Pattern {
 	switch e := e.(type) {
 	case *ast.Identifier:
 		if p.f.strict && (e.Name == "eval" || e.Name == "arguments") {
+			//ekuma:bounded-alloc e.Name is "eval" or "arguments"
 			p.fail(int(e.StartOff), "'"+e.Name+"' cannot be bound or assigned in strict mode")
 		}
 		return e

@@ -417,6 +417,7 @@ type Collator struct {
 func find(l locale.CLDR, typ string) *tailoring {
 	//ekuma:bounded-loop walks resolved CLDR collation parent chain (at most ~4 steps)
 	for {
+		//ekuma:bounded-alloc resolved CLDR locale tag and BCP 47 collation type
 		if t := lookupTailoring(string(l) + "/" + typ); t != nil {
 			return t
 		}
@@ -459,6 +460,7 @@ func defaultType(l locale.CLDR) string {
 		if d, ok := collation.DefaultTypes[string(l)]; ok {
 			return d
 		}
+		//ekuma:bounded-alloc resolved CLDR locale tag
 		if lookupTailoring(string(l)+"/standard") != nil {
 			return ""
 		}

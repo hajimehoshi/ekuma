@@ -739,6 +739,7 @@ func Concat(poller poll.Poller, a, b String) String {
 			if len(a)+len(b) >= poll.WorkThreshold {
 				poll.BeforeAllocBytes(poller, int64(len(a)+len(b)))
 			}
+			//ekuma:bounded-alloc len(a)+len(b) <= pollChunk and pre-charged with poll.BeforeAllocBytes
 			res := a + b
 			checkCanonical(res)
 			return res
@@ -894,6 +895,7 @@ func DisplayUTF8[S ~string](s S) string {
 	//ekuma:bounded-stdlib clipped to maxDisplayBytes for diagnostic display
 	if utf8.ValidString(raw) {
 		if truncated {
+			//ekuma:bounded-alloc clipped to maxDisplayBytes for diagnostic display
 			return raw + "..."
 		}
 		return raw
@@ -937,6 +939,7 @@ func DisplayUTF8[S ~string](s S) string {
 		out = string(buf)
 	}
 	if truncated {
+		//ekuma:bounded-alloc clipped to maxDisplayBytes for diagnostic display
 		return out + "..."
 	}
 	return out
@@ -1562,6 +1565,7 @@ func (b *Builder) BackedString(p poll.Poller) BackedString {
 func (b *Builder) String() String {
 	if b.hasHigh {
 		var buf [utf8.UTFMax]byte
+		//ekuma:bounded-alloc non-mutating snapshot appends at most 3-byte lone high surrogate; large callers use OwnString
 		res := String(b.sb.String() + string(AppendRune(buf[:0], b.high)))
 		checkCanonical(res)
 		return res

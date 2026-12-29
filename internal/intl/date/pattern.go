@@ -98,6 +98,7 @@ func appendItem(p pattern, it item) pattern {
 			return p
 		}
 		if n := len(p); n > 0 && p[n-1].ch == 0 {
+			//ekuma:bounded-alloc merges adjacent literals of a fixed CLDR date-time pattern
 			p[n-1].raw = p[n-1].rawLiteral() + it.rawLiteral()
 			p[n-1].lit += it.lit
 			return p

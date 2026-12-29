@@ -108,6 +108,7 @@ func (fm *Formatter) localTime(t int64) localTime {
 		lt.leapYear = d.InLeapYear
 		lt.numericMonth = d.Month
 	}
+	//ekuma:bounded-alloc fixed CLDR calendar ID and era name
 	if e, ok := cldrEras[fm.cal.ID()+"/"+d.Era]; ok {
 		lt.era = e
 	} else if d.Era == "" {
@@ -332,6 +333,7 @@ func (fm *Formatter) minusSign() string {
 func (fm *Formatter) signedNum(neg bool, mag uint64, w int) string {
 	s := number.Transliterate(poll.Bounded, fm.digits, padUint(mag, w))
 	if neg {
+		//ekuma:bounded-alloc CLDR minus sign and uint64 date-time field digits
 		return fm.minusSign() + s
 	}
 	return s
@@ -346,6 +348,7 @@ func (fm *Formatter) num(n int64, w int) string {
 //
 //ekuma:bounded-recursion recurses at most once falling back from standalone to format (depth <= 2)
 func (fm *Formatter) name(kind, ctx, width, key string) string {
+	//ekuma:bounded-alloc fixed-width CLDR calendar name lookup key
 	if v, ok := fm.data.calendar(kind + ctx + width + key); ok {
 		return v
 	}
@@ -353,6 +356,7 @@ func (fm *Formatter) name(kind, ctx, width, key string) string {
 	if ctx == "f" {
 		other = "s"
 	}
+	//ekuma:bounded-alloc fixed-width CLDR calendar name lookup key
 	if v, ok := fm.data.calendar(kind + other + width + key); ok {
 		return v
 	}
@@ -393,14 +397,18 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			w = "r"
 		}
 		if lt.gregorianEra {
+			//ekuma:bounded-alloc short CLDR era lookup key
 			v, ok := fm.data.lookup(cldr.GregorianData, "E"+w+lt.era)
 			if !ok {
+				//ekuma:bounded-alloc short CLDR era lookup key
 				v, _ = fm.data.lookup(cldr.GregorianData, "Ea"+lt.era)
 			}
 			return "era", v
 		}
+		//ekuma:bounded-alloc short CLDR era lookup key
 		v, ok := fm.data.calendar("E" + w + lt.era)
 		if !ok {
+			//ekuma:bounded-alloc short CLDR era lookup key
 			v, _ = fm.data.calendar("Ea" + lt.era)
 		}
 		return "era", v
@@ -539,8 +547,10 @@ func (fm *Formatter) leapMonth(lt localTime, ctx, width, v string) string {
 	if !lt.leapMonth {
 		return v
 	}
+	//ekuma:bounded-alloc short CLDR leap-month lookup key
 	p, ok := fm.data.calendar("L" + ctx + width + "leap")
 	if !ok && ctx != "n" {
+		//ekuma:bounded-alloc short CLDR leap-month lookup key
 		p, ok = fm.data.calendar("L" + ctx + "aleap")
 	}
 	if !ok {
@@ -685,6 +695,7 @@ func (fm *Formatter) flexibleDayPeriod(lt localTime, n int, hasMinute, hasSecond
 		if p == "am" || p == "pm" || p == "midnight" {
 			return "", false
 		}
+		//ekuma:bounded-alloc short CLDR day-period lookup key
 		return fm.data.calendar("Pf" + periodWidth(n) + p)
 	}
 	v, ok := lookup(period)

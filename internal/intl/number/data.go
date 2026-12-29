@@ -54,6 +54,7 @@ func (d *localeData) lookup(m cldr.Map, key string) (string, bool) {
 // number returns the number data field of the numbering system, falling back to that of
 // "latn".
 func (d *localeData) number(field string) string {
+	//ekuma:bounded-alloc short BCP 47 numbering system and CLDR field key
 	if v, ok := d.lookup(cldr.NumberData, d.nu+"."+field); ok {
 		return v
 	}
@@ -65,17 +66,21 @@ func (d *localeData) number(field string) string {
 // currency c. The locale's separator of the currency comes first, then its currency symbol of
 // the field, then the plain symbol. It falls back to "latn" like [localeData.number].
 func (d *localeData) currencySymbol(c, field string) string {
+	//ekuma:bounded-alloc 3-byte ISO 4217 currency code
 	key := c + "."
 	if field == "g" {
+		//ekuma:bounded-alloc 3-byte ISO 4217 currency code
 		key = c + ","
 	}
 	if v, ok := d.lookup(cldr.CurrencyData, key); ok {
 		return v
 	}
 	for _, nu := range []string{d.nu, "latn"} {
+		//ekuma:bounded-alloc short BCP 47 numbering system and 1-byte field key
 		if v, ok := d.lookup(cldr.NumberData, nu+".$"+field); ok {
 			return v
 		}
+		//ekuma:bounded-alloc short BCP 47 numbering system and 1-byte field key
 		if v, ok := d.lookup(cldr.NumberData, nu+"."+field); ok {
 			return v
 		}
@@ -106,9 +111,11 @@ var pluralLetters = map[string]string{
 // plural returns the field prefix followed by the letter of the plural category, falling
 // back to "other".
 func (d *localeData) plural(m cldr.Map, prefix, category string) (string, bool) {
+	//ekuma:bounded-alloc short CLDR plural lookup key
 	if v, ok := d.lookup(m, prefix+pluralLetters[category]); ok {
 		return v, true
 	}
+	//ekuma:bounded-alloc short CLDR plural lookup key
 	return d.lookup(m, prefix+"x")
 }
 
@@ -121,6 +128,7 @@ type compact struct {
 
 // pattern returns the pattern for the magnitude mag and the plural category.
 func (c compact) pattern(mag int, category string) (string, bool) {
+	//ekuma:bounded-alloc short CLDR compact pattern key
 	return c.d.plural(cldr.NumberData, c.kind+strconv.Itoa(mag)+".", category)
 }
 
@@ -135,6 +143,7 @@ func (c compact) exactPattern(mag int, rounded Decimal) (string, bool) {
 	default:
 		return "", false
 	}
+	//ekuma:bounded-alloc short CLDR compact exact-pattern key
 	return c.d.lookup(cldr.NumberData, c.kind+strconv.Itoa(mag)+"."+count)
 }
 
@@ -315,10 +324,12 @@ func FormatForPlural(dataLocale locale.CLDR, notation string, compactLong bool, 
 // system, falling back to those of "latn".
 func (d *localeData) compactOf(kind string) compact {
 	c := compact{
-		d:    d,
+		d: d,
+		//ekuma:bounded-alloc short BCP 47 numbering system and 1-byte compact kind
 		kind: d.nu + "." + kind,
 	}
 	if _, ok := c.pattern(3, "other"); !ok {
+		//ekuma:bounded-alloc 1-byte compact kind
 		c.kind = "latn." + kind
 	}
 	return c

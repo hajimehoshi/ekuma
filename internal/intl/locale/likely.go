@@ -24,12 +24,15 @@ func AddLikelySubtags(id LanguageID) (LanguageID, bool) {
 		if l != "und" {
 			return id, true
 		}
+		//ekuma:bounded-alloc BCP 47 language, script, and region subtags (<= 17 bytes)
 		keys = append(keys, l+"-"+s+"-"+r)
 	}
 	if s != "" {
+		//ekuma:bounded-alloc BCP 47 language and script subtags (<= 13 bytes)
 		keys = append(keys, l+"-"+s)
 	}
 	if r != "" {
+		//ekuma:bounded-alloc BCP 47 language and region subtags (<= 12 bytes)
 		keys = append(keys, l+"-"+r)
 	}
 	keys = append(keys, l)

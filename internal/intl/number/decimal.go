@@ -95,6 +95,7 @@ func FromFloat(f float64) Decimal {
 	mant, e, _ := strings.Cut(s, "e")
 	exp, _ := strconv.Atoi(e)
 	whole, frac, _ := strings.Cut(mant, ".")
+	//ekuma:bounded-alloc float64 decimal significand (<= 17 digits)
 	return newDecimal(poll.Bounded, f < 0, wtf8.NewBackedString(poll.Bounded, whole+frac, len(s)), exp-len(frac))
 }
 
@@ -237,6 +238,7 @@ func ParseBacked(poller poll.Poller, text wtf8.BackedString) Decimal {
 				return inf(false)
 			}
 			//ekuma:bounded-stdlib SetString bounded to maxBits = 1100 bits
+			//ekuma:bounded-alloc digits bounded to maxBits = 1100 bits
 			i, ok := new(big.Int).SetString("0"+digits, radix)
 			if !ok {
 				return nan()
@@ -372,6 +374,7 @@ func parseDecimal(poller poll.Poller, text wtf8.BackedString, s string) (Decimal
 	} else {
 		poll.BeforeAllocBytes(poller, int64(n))
 	}
+	//ekuma:bounded-alloc len(w)+len(f) <= poll.Chunk and pre-charged with poll.BeforeAllocBytes
 	return decimalFromAdjusted(wtf8.OwnedBackedString(w+f), exp, -int64(len(f))), true
 }
 
@@ -440,13 +443,16 @@ func (d Decimal) plain() string {
 	}
 	if d.exp >= 0 {
 		//ekuma:bounded-stdlib called only for small compact/plural decimals
+		//ekuma:bounded-alloc called only for small compact/plural decimals
 		return d.digits.Str + strings.Repeat("0", d.exp)
 	}
 	n := len(d.digits.Str) + d.exp
 	if n > 0 {
+		//ekuma:bounded-alloc called only for small compact/plural decimals
 		return d.digits.Str[:n] + "." + d.digits.Str[n:]
 	}
 	//ekuma:bounded-stdlib called only for small compact/plural decimals
+	//ekuma:bounded-alloc called only for small compact/plural decimals
 	return "0." + strings.Repeat("0", -n) + d.digits.Str
 }
 
@@ -503,6 +509,7 @@ func concatZeros(poller poll.Poller, prefix wtf8.BackedString, zeros int) wtf8.B
 	if poller == nil || len(prefix.Str)+zeros <= scanStep {
 		poll.BeforeAllocBytes(poller, int64(len(prefix.Str)+zeros))
 		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
+		//ekuma:bounded-alloc len(prefix.Str)+zeros <= scanStep (or unpolled) and pre-charged with poll.BeforeAllocBytes
 		return wtf8.OwnedBackedString(prefix.Str + strings.Repeat("0", zeros))
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"
@@ -526,6 +533,7 @@ func concatZeros(poller poll.Poller, prefix wtf8.BackedString, zeros int) wtf8.B
 func concatWithDot(poller poll.Poller, a, b string) wtf8.BackedString {
 	if poller == nil || len(a)+1+len(b) <= scanStep {
 		poll.BeforeAllocBytes(poller, int64(len(a)+1+len(b)))
+		//ekuma:bounded-alloc len(a)+1+len(b) <= scanStep (or unpolled) and pre-charged with poll.BeforeAllocBytes
 		return wtf8.OwnedBackedString(a + "." + b)
 	}
 	var sb poll.StringBuilder
@@ -543,6 +551,7 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf
 		}
 		if poller == nil || len(prefix)+len(suffix.Str) <= scanStep {
 			poll.BeforeAllocBytes(poller, int64(len(prefix)+len(suffix.Str)))
+			//ekuma:bounded-alloc len(prefix)+len(suffix.Str) <= scanStep (or unpolled) and pre-charged with poll.BeforeAllocBytes
 			return wtf8.OwnedBackedString(prefix + suffix.Str)
 		}
 		var sb poll.StringBuilder
@@ -554,6 +563,7 @@ func concatLeadingZeros(poller poll.Poller, prefix string, zeros int, suffix wtf
 	if poller == nil || len(prefix)+zeros+len(suffix.Str) <= scanStep {
 		poll.BeforeAllocBytes(poller, int64(len(prefix)+zeros+len(suffix.Str)))
 		//ekuma:bounded-stdlib small fast path (<= scanStep) or Grow capped to scanStep
+		//ekuma:bounded-alloc len(prefix)+zeros+len(suffix.Str) <= scanStep (or unpolled) and pre-charged with poll.BeforeAllocBytes
 		return wtf8.OwnedBackedString(prefix + strings.Repeat("0", zeros) + suffix.Str)
 	}
 	const zeroChunk = "0000000000000000000000000000000000000000000000000000000000000000"

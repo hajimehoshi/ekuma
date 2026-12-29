@@ -176,6 +176,7 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 		!collapseOuter && codePoints(f.ver, xf.outerPrefix, xf.outerSuffix) > 0
 	if repeat && sep != "" {
 		if r, _ := utf8.DecodeRuneInString(sep); !f.isSpace(r) {
+			//ekuma:bounded-alloc short CLDR range separator
 			sep = " " + sep
 		}
 		if r, _ := utf8.DecodeLastRuneInString(sep); !f.isSpace(r) {
@@ -310,6 +311,7 @@ func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
 			continue
 		}
 		if n := len(out); n > 0 && p.Type == "literal" && out[n-1].Type == "literal" && out[n-1].Source == p.Source {
+			//ekuma:bounded-alloc merges adjacent short CLDR pattern literals
 			out[n-1].Value = wtf8.OwnedBackedString(out[n-1].Value.Str + p.Value.Str)
 			continue
 		}

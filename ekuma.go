@@ -75,6 +75,7 @@ func (e *ValueError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
+	//ekuma:bounded-alloc diagnostic error message combining fixed method and type names
 	return "ekuma: call of " + e.Method + " on " + e.Type.String()
 }
 
@@ -100,8 +101,10 @@ func (e *SyntaxError) Error() string {
 	}
 	file := wtf8.DisplayUTF8(e.File)
 	if e.Column > 0 {
+		//ekuma:bounded-alloc diagnostic syntax error message with clipped filename
 		return "SyntaxError: " + e.Message + " (" + file + ":" + strconv.Itoa(e.Line) + ":" + strconv.Itoa(e.Column) + ")"
 	}
+	//ekuma:bounded-alloc diagnostic syntax error message with clipped filename
 	return "SyntaxError: " + e.Message + " (" + file + ":" + strconv.Itoa(e.Line) + ")"
 }
 

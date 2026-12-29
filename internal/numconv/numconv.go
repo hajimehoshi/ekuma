@@ -324,6 +324,7 @@ func NumberToRadixString(n float64, radix int) wtf8.String {
 		return "0"
 	}
 	if n < 0 {
+		//ekuma:bounded-alloc binary64 radix string bounded by IEEE 754 exponent range
 		return "-" + NumberToRadixString(-n, radix)
 	}
 	if n <= MaxSafeInteger && math.Trunc(n) == n {
@@ -338,13 +339,16 @@ func NumberToRadixString(n float64, radix int) wtf8.String {
 	digits, exponent := shortestRadixDigits(n, radix)
 	if exponent >= 0 {
 		//ekuma:bounded-stdlib zero padding bounded by binary64 exponent range and significand precision
+		//ekuma:bounded-alloc binary64 radix string bounded by IEEE 754 exponent range
 		return wtf8.FromASCII(digits + strings.Repeat("0", exponent))
 	}
 	point := len(digits) + exponent
 	if point <= 0 {
 		//ekuma:bounded-stdlib zero padding bounded by binary64 exponent range and significand precision
+		//ekuma:bounded-alloc binary64 radix string bounded by IEEE 754 exponent range
 		return wtf8.FromASCII("0." + strings.Repeat("0", -point) + digits)
 	}
+	//ekuma:bounded-alloc binary64 radix string bounded by IEEE 754 exponent range
 	return wtf8.FromASCII(digits[:point] + "." + digits[point:])
 }
 

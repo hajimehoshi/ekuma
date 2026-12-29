@@ -193,6 +193,7 @@ func NewFormatter(o *Options) *Formatter {
 	case o.Style == "currency" && o.CurrencyDisplay != "name":
 		// The locale's own pattern of the currency replaces both standard and accounting
 		// patterns.
+		//ekuma:bounded-alloc 3-byte ISO 4217 currency code
 		if cp, ok := d.lookup(cldr.CurrencyData, o.Currency+"p"); ok {
 			p = cp
 		} else if o.CurrencySign == "accounting" {
@@ -212,10 +213,12 @@ func NewFormatter(o *Options) *Formatter {
 			f.currency = k.currency
 		case "symbol", "narrowSymbol":
 			f.currency = k.currency
+			//ekuma:bounded-alloc 3-byte ISO 4217 currency code
 			if s, ok := d.lookup(cldr.CurrencyData, k.currency+"s"); ok {
 				f.currency = s
 			}
 			if o.CurrencyDisplay == "narrowSymbol" {
+				//ekuma:bounded-alloc 3-byte ISO 4217 currency code
 				if s, ok := d.lookup(cldr.CurrencyData, k.currency+"n"); ok {
 					f.currency = s
 				}
@@ -670,6 +673,7 @@ func (f *Formatter) setOuter(poller poll.Poller, r *formatted, category string) 
 		r.outerSuffix = appendAffixParts(nil, "unit", after, isUnitLiteral)
 		return
 	}
+	//ekuma:bounded-alloc short BCP 47 numbering system
 	p, ok := f.d.plural(cldr.NumberData, f.d.nu+".U", category)
 	if !ok {
 		p, ok = f.d.plural(cldr.NumberData, "latn.U", category)
@@ -679,6 +683,7 @@ func (f *Formatter) setOuter(poller poll.Poller, r *formatted, category string) 
 	}
 	name, ok := f.d.plural(cldr.CurrencyData, f.o.Currency, category)
 	if !ok {
+		//ekuma:bounded-alloc 3-byte ISO 4217 currency code
 		if name, ok = f.d.lookup(cldr.CurrencyData, f.o.Currency+"d"); !ok {
 			name = f.o.Currency
 		}
@@ -726,17 +731,22 @@ func (f *Formatter) unitPattern(category string) string {
 		w = "n"
 	}
 	u := f.o.Unit
+	//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
 	if p, ok := f.d.plural(cldr.UnitData, w+u+".", category); ok {
 		return p
 	}
 	num, den, ok := strings.Cut(u, "-per-")
 	if !ok {
+		//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
 		return "{0} " + u
 	}
+	//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
 	p, ok := f.d.plural(cldr.UnitData, w+num+".", category)
 	if !ok {
+		//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
 		p = "{0} " + num
 	}
+	//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
 	if per, ok := f.d.lookup(cldr.UnitData, w+den+".p"); ok {
 		return strings.Replace(per, "{0}", p, 1)
 	}
@@ -744,6 +754,7 @@ func (f *Formatter) unitPattern(category string) string {
 	if !ok {
 		compound = "{0}/{1}"
 	}
+	//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
 	name, ok := f.d.plural(cldr.UnitData, w+den+".", "one")
 	if !ok {
 		name = den
@@ -1029,6 +1040,7 @@ func mergeLiterals(poller poll.Poller, parts []Part) []Part {
 			continue
 		}
 		if n := len(out); n > 0 && p.Type == "literal" && out[n-1].Type == "literal" {
+			//ekuma:bounded-alloc merges adjacent short CLDR pattern literals
 			out[n-1].Value = wtf8.OwnedBackedString(out[n-1].Value.Str + p.Value.Str)
 			continue
 		}

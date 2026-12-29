@@ -36,6 +36,7 @@ func (n Names) field(m cldr.Map, key string) (string, bool) {
 // short forms and there is one.
 func (n Names) name(key string) (string, bool) {
 	if n.short {
+		//ekuma:bounded-alloc bounded BCP 47 display-name lookup key
 		if v, ok := n.field(cldr.LocaleDisplayNames, key+"|s"); ok {
 			return v, true
 		}
@@ -46,6 +47,7 @@ func (n Names) name(key string) (string, bool) {
 // Region returns the name of the region code in upper case.
 func (n Names) Region(code string) (string, bool) {
 	if n.short {
+		//ekuma:bounded-alloc 2-3 byte BCP 47 region subtag
 		if v, ok := n.field(cldr.LocaleDisplayNames, "r"+code); ok {
 			return v, true
 		}
@@ -55,6 +57,7 @@ func (n Names) Region(code string) (string, bool) {
 
 // Script returns the name of the script code in title case.
 func (n Names) Script(code string) (string, bool) {
+	//ekuma:bounded-alloc 4-byte BCP 47 script subtag
 	return n.name("s" + code)
 }
 
@@ -64,11 +67,13 @@ func (n Names) Calendar(code string) (string, bool) {
 	if len(code) > len("ethiopic-amete-alem") {
 		return "", false
 	}
+	//ekuma:bounded-alloc validated calendar code <= 19 bytes
 	return n.field(cldr.LocaleDisplayNames, "c"+locale.CanonicalizeUValue(poll.Bounded, "ca", code))
 }
 
 // Currency returns the name of the currency code in upper case.
 func (n Names) Currency(code string) (string, bool) {
+	//ekuma:bounded-alloc 3-byte ISO 4217 currency code
 	return n.field(cldr.CurrencyData, code+"d")
 }
 
@@ -99,6 +104,7 @@ func IsDateTimeField(code string) bool {
 func (n Names) DateTimeField(code, style string) (string, bool) {
 	f := dateTimeFields[code]
 	if style != "long" {
+		//ekuma:bounded-alloc fixed ECMA-402 dateTimeField key and style ("short"/"narrow")
 		if v, ok := n.field(cldr.DateFieldNames, f+"-"+style); ok {
 			return v, true
 		}
@@ -119,22 +125,26 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 	if dialect {
 		lang := id.Language
 		if hasScript && hasRegion {
+			//ekuma:bounded-alloc BCP 47 language, script, and region subtags (<= 18 bytes)
 			if name, found = n.name("l" + lang + "-" + id.Script + "-" + id.Region); found {
 				hasScript, hasRegion = false, false
 			}
 		}
 		if !found && hasScript {
+			//ekuma:bounded-alloc BCP 47 language and script subtags (<= 14 bytes)
 			if name, found = n.name("l" + lang + "-" + id.Script); found {
 				hasScript = false
 			}
 		}
 		if !found && hasRegion {
+			//ekuma:bounded-alloc BCP 47 language and region subtags (<= 13 bytes)
 			if name, found = n.name("l" + lang + "-" + id.Region); found {
 				hasRegion = false
 			}
 		}
 	}
 	if !found {
+		//ekuma:bounded-alloc BCP 47 language subtag (<= 8 bytes)
 		v, ok := n.name("l" + id.Language)
 		if !ok {
 			return "", false
@@ -159,6 +169,7 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 	//ekuma:bounded-loop canonical tags have unique variants and exit on first unknown variant, bounding iterations by fixed CLDR variant table
 	for _, variant := range id.Variants {
 		//ekuma:bounded-stdlib uppercases 2-3 char region subtag
+		//ekuma:bounded-alloc BCP 47 variant subtag (<= 8 bytes)
 		v, ok := n.field(cldr.LocaleDisplayNames, "v"+strings.ToUpper(variant))
 		if !ok {
 			if !cldr.RegularVariants.Contains(variant) {

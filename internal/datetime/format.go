@@ -231,6 +231,7 @@ func AppendISOString(b []byte, tv float64) []byte {
 // LocaleString returns the result of Date.prototype.toLocaleString for the time value tv, which must be finite.
 // The format is fixed: month/day/year, hour:minute:second and AM or PM, in local time.
 func LocaleString(tv float64, tz TimeZone) string {
+	//ekuma:bounded-alloc fixed-format numeric date and time strings
 	return LocaleDateString(tv, tz) + ", " + LocaleTimeString(tv, tz)
 }
 

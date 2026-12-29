@@ -195,6 +195,7 @@ func putCachedProperty(ver unicodeversion.Version, key string, s charSet) charSe
 
 // lookupProperty returns the characters of \p{name=value}, or of \p{name} when value is empty.
 func lookupProperty(ver unicodeversion.Version, name, value string) (charSet, bool) {
+	//ekuma:bounded-alloc name and value each bounded to maxPropertyWordLen (64 bytes)
 	key := name + "=" + value
 	if s, ok := getCachedProperty(ver, key); ok {
 		return s, true

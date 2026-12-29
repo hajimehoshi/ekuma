@@ -2807,11 +2807,26 @@ func isBoundedDisplayOrFormatCall(p *checkedPackage, call *ast.CallExpr) bool {
 	switch pkgPath {
 	case "strconv":
 		switch name {
-		case "Itoa", "FormatInt", "FormatUint", "FormatFloat", "FormatBool":
+		case "Itoa", "FormatInt", "FormatUint", "FormatFloat", "FormatBool", "QuoteRune":
 			return true
+		}
+	case modulePath:
+		if recv := fobj.Signature().Recv(); recv != nil {
+			if nt := namedType(recv.Type()); nt != nil && nt.Obj().Name() == "Type" && name == "String" {
+				return true
+			}
 		}
 	case modulePath + "/internal/wtf8":
 		return name == "DisplayUTF8"
+	case modulePath + "/internal/parser":
+		return name == "formatErrorToken" || name == "formatErrorWTF8"
+	case modulePath + "/internal/intl/calendar":
+		if recv := fobj.Signature().Recv(); recv != nil {
+			if nt := namedType(recv.Type()); nt != nil && nt.Obj().Name() == "monthCode" && name == "String" {
+				return true
+			}
+		}
+		return name == "clipMessageArg"
 	case modulePath + "/internal/runtime/internal/heap":
 		switch name {
 		case "DisplayString", "ClipFrameName":
@@ -3664,27 +3679,11 @@ func checkBoundedStringConcatPkg(p *checkedPackage, dirs *directiveIndex) []stri
 	return errs
 }
 
-// isStringConcatTargetPkg reports whether path is subject to TestBoundedStringConcat.
-// Scoped to the highest-risk JS-execution, heap, builtin, compiler, and temporal packages;
-// remaining isBulkStdlibTargetPkg packages (intl/..., parser, wtf8, numconv, regexp,
-// datetime, bytecode, and root ekuma) can be opted in incrementally once audited.
-func isStringConcatTargetPkg(path string) bool {
-	rel, ok := strings.CutPrefix(path, modulePath+"/internal/")
-	if !ok {
-		return false
-	}
-	switch rel {
-	case "runtime/engine", "runtime/internal/heap", "builtin", "builtin/intl", "compiler", "temporal":
-		return true
-	}
-	return false
-}
-
 func checkBoundedStringConcat(t *testing.T, prog *program, dirs *directiveIndex, report bool) {
 	t.Helper()
 	for i := range prog.pkgs {
 		p := &prog.pkgs[i]
-		if !isStringConcatTargetPkg(p.path) {
+		if !isBulkStdlibTargetPkg(p.path) {
 			continue
 		}
 		errs := checkBoundedStringConcatPkg(p, dirs)
@@ -3696,7 +3695,7 @@ func checkBoundedStringConcat(t *testing.T, prog *program, dirs *directiveIndex,
 	}
 }
 
-// TestBoundedStringConcat checks that dynamic string + concatenations in high-risk
+// TestBoundedStringConcat checks that dynamic string + concatenations in
 // JS-input-facing packages only combine provably bounded operands unless annotated
 // with //ekuma:bounded-alloc.
 func TestBoundedStringConcat(t *testing.T) {
@@ -3705,7 +3704,7 @@ func TestBoundedStringConcat(t *testing.T) {
 		var dirs *directiveIndex
 		for i := range prog.pkgs {
 			p := &prog.pkgs[i]
-			if !isStringConcatTargetPkg(p.path) {
+			if !isBulkStdlibTargetPkg(p.path) {
 				continue
 			}
 			if dirs == nil {
@@ -3744,6 +3743,7 @@ func Appendf(b []byte, format string, a ...any) []byte { return b }
 `,
 		"strconv": `package strconv
 func Itoa(i int) string { return "" }
+func QuoteRune(r rune) string { return "" }
 `,
 		"strings": `package strings
 func Compare(a, b string) int { return 0 }
@@ -3986,6 +3986,7 @@ func f(s string, w wtf8.String, ch wtf8.Chunk, n int, r rune) string {
 	_ = "a" + "b"
 	_ = "val=" + wtf8.DisplayUTF8(w)
 	_ = "n=" + strconv.Itoa(n)
+	_ = "q=" + strconv.QuoteRune(r)
 	_ = "ch=" + string(ch)
 	_ = "r=" + string(r)
 	if len(s) <= 16 {

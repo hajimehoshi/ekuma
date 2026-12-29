@@ -46,6 +46,7 @@ type syntaxError struct {
 }
 
 func (e *syntaxError) Error() string {
+	//ekuma:bounded-alloc diagnostic syntax error message with clipped input
 	return "invalid regular expression: " + e.msg
 }
 
