@@ -2142,6 +2142,7 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 		pos++
 		if !e.deleted() {
 			if g == nil {
+				poll.BeforeAllocFor[generation](poller, 1)
 				t.gen = &generation{}
 				g = t.gen
 			}

@@ -825,6 +825,7 @@ func (cx *ExecutionContext) initializeEnvironment(m *Module) (heap.Value, bool) 
 	for j, d := range m.body.Upvals {
 		cx.PollAt(int64(j))
 		if d.EnvDepth == 1 && d.Index < 0 {
+			poll.BeforeAllocFor[evalEnv](cx, 1)
 			env := &evalEnv{
 				descIdx: -1,
 				upvals:  m.env,

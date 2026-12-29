@@ -89,6 +89,7 @@ func (s *Stream) Next(p poll.Poller) Span {
 			}
 			n += width
 		}
+		poll.BeforeAllocFor[longRun](p, 1)
 		s.long = &longRun{
 			source: decomposition{
 				table: s.table,
@@ -227,6 +228,7 @@ func (l *longRun) next(p poll.Poller, form Form, pace *poll.Pacer) (Span, bool) 
 				}
 				k := c.ccc()
 				if l.groups[k] == nil {
+					poll.BeforeAllocFor[markReader](p, 1)
 					l.groups[k] = &markReader{
 						source: l.source,
 						class:  k,

@@ -585,10 +585,12 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 		} else {
 			LshBigInt(poller, r, r, c)
 		}
+		//ekuma:bounded-alloc loop calls poller.Poll() unconditionally every iteration
 		addBigInt(poller, r, r, new(big.Int).SetBits(xw[lo:hi]))
 		var q *big.Int
 		if recip == nil {
 			//ekuma:bounded-stdlib divisor <= arithLeafWords and dividend combines a smaller remainder and at most arithLeafWords words
+			//ekuma:bounded-alloc loop calls poller.Poll() unconditionally every iteration
 			q, r = new(big.Int).QuoRem(r, y, new(big.Int))
 		} else {
 			q, r = quoRemRecip(poller, r, y, recip, m)

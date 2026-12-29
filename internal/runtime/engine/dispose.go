@@ -204,6 +204,7 @@ func (cx *ExecutionContext) continueDispose(dc *DisposeCapability, k awaitHandle
 			return
 		}
 		e, ok := cx.Completion(func() {
+			//ekuma:bounded-alloc awaits once then returns from continueDispose
 			cx.Await(v, func(cx *ExecutionContext, v heap.Value, rejected bool) {
 				if rejected {
 					cx.disposeError(dc, v)

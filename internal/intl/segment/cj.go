@@ -48,6 +48,7 @@ func appendCJBreaks(poller poll.Poller, ver unicodeversion.Version, out []Bounda
 	lengths := poll.MakeSlice[byte](poller, len(rs)+1)
 	for i, r := range rs {
 		p.Steps(poller, pollWeight)
+		//ekuma:bounded-alloc local helper closure does not escape the loop
 		add := func(length, cost int) {
 			end := i + length
 			total := costs[i%len(costs)] + int64(cost)

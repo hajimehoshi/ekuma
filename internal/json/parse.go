@@ -276,6 +276,7 @@ func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 					v = value.ObjectValue(cx.NewOrdinaryObject())
 				}
 				if withRecords {
+					poll.BeforeAllocFor[record](cx, 1)
 					rec = &record{value: v}
 				}
 				break
@@ -317,6 +318,7 @@ func (p *Parser) parseText(withRecords bool) (value.Value, *record) {
 			v = value.Number(n)
 		}
 		if withRecords && rec == nil {
+			poll.BeforeAllocFor[record](cx, 1)
 			rec = &record{
 				value:  v,
 				source: src[start:p.pos],

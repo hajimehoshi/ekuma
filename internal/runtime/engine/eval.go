@@ -740,6 +740,7 @@ func (cx *ExecutionContext) buildCallerEvalEnv(fr *frame, es *bytecode.EvalScope
 				cx.captureLocalBatch(cx, fr, regs, captures, upvals)
 			}
 		}
+		poll.BeforeAllocFor[evalEnv](cx, 1)
 		cur = &evalEnv{
 			descIdx: -1,
 			parent:  cur,

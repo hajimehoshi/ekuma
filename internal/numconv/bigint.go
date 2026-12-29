@@ -173,6 +173,7 @@ func radixPower(poller poll.Poller, radix, digits, k int, pows *[]*big.Int) *big
 		var p *big.Int
 		if len(*pows) == 0 {
 			//ekuma:bounded-stdlib base <= 36 and exponent <= max(parseLeafDigits, formatLeafBits)
+			//ekuma:bounded-alloc loop calls poller.Poll() unconditionally every iteration
 			p = new(big.Int).Exp(big.NewInt(int64(radix)), big.NewInt(int64(digits)), nil)
 		} else {
 			q := (*pows)[len(*pows)-1]

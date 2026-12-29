@@ -1210,6 +1210,7 @@ func (c *compiler) stripLeadingChars(n *node, count int) (*node, int) {
 				case 1:
 					return rest[0], 0
 				default:
+					//ekuma:bounded-alloc returns immediately, exiting the loop
 					return &node{
 						op:    opSeq,
 						flags: n.flags,
@@ -1223,6 +1224,7 @@ func (c *compiler) stripLeadingChars(n *node, count int) (*node, int) {
 			rest := poll.MakeSliceCap[*node](c.poller, 0, len(n.subs)-i)
 			rest = append(rest, tail)
 			rest = poll.AppendSlice(c.poller, rest, n.subs[i+1:]...)
+			//ekuma:bounded-alloc returns immediately, exiting the loop
 			return &node{
 				op:    opSeq,
 				flags: n.flags,

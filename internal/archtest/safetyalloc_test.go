@@ -1774,6 +1774,178 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 			return false
 		}
 
+		// Collect allocation-charging helpers that account for heap allocations in unbounded loops.
+		allocChargeFuncs := map[types.Object]bool{}
+		for _, name := range []string{
+			"agent.ChargeAlloc",
+			"Poller.ChargeAlloc",
+			"PollerChargeAlloc",
+			"Context.ChargeAlloc",
+			"WatchdogPoller.ChargeAlloc",
+		} {
+			for _, obj := range prog.function(t, name) {
+				allocChargeFuncs[used(obj)] = true
+			}
+		}
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if p.path == modulePath+"/internal/poll" {
+				for _, name := range []string{"BeforeAllocFor", "BeforeAllocBytes"} {
+					if obj := p.pkg.Scope().Lookup(name); obj != nil {
+						allocChargeFuncs[used(obj)] = true
+					}
+				}
+				if iface, ok := p.pkg.Scope().Lookup("AllocCharger").(*types.TypeName); ok {
+					if it, ok := iface.Type().Underlying().(*types.Interface); ok {
+						for m := range it.Methods() {
+							allocChargeFuncs[used(m)] = true
+						}
+					}
+				}
+				break
+			}
+		}
+
+		isAllocChargeCall := func(p *checkedPackage, call *ast.CallExpr) bool {
+			var id *ast.Ident
+			switch fun := ast.Unparen(call.Fun).(type) {
+			case *ast.Ident:
+				id = fun
+			case *ast.SelectorExpr:
+				id = fun.Sel
+			case *ast.IndexExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					id = x
+				case *ast.SelectorExpr:
+					id = x.Sel
+				}
+			case *ast.IndexListExpr:
+				switch x := ast.Unparen(fun.X).(type) {
+				case *ast.Ident:
+					id = x
+				case *ast.SelectorExpr:
+					id = x.Sel
+				}
+			}
+			if id == nil {
+				return false
+			}
+			return allocChargeFuncs[used(p.info.Uses[id])]
+		}
+
+		stmtChargesAlloc := func(p *checkedPackage, stmt ast.Stmt) bool {
+			if stmt == nil {
+				return false
+			}
+			found := false
+			ast.Inspect(stmt, func(n ast.Node) bool {
+				if found {
+					return false
+				}
+				if n != stmt {
+					switch n.(type) {
+					case *ast.FuncLit, *ast.IfStmt, *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.SelectStmt, *ast.ForStmt, *ast.RangeStmt:
+						return false
+					}
+				}
+				if call, ok := n.(*ast.CallExpr); ok && isAllocChargeCall(p, call) {
+					found = true
+					return false
+				}
+				return true
+			})
+			return found
+		}
+
+		isCapturingFuncLit := func(p *checkedPackage, lit *ast.FuncLit) bool {
+			if lit == nil || lit.Body == nil {
+				return false
+			}
+			localDefs := map[*types.Var]bool{}
+			collectFields := func(fl *ast.FieldList) {
+				if fl == nil {
+					return
+				}
+				for _, f := range fl.List {
+					for _, name := range f.Names {
+						if v, ok := p.info.Defs[name].(*types.Var); ok {
+							localDefs[v] = true
+						}
+					}
+				}
+			}
+			if lit.Type != nil {
+				collectFields(lit.Type.Params)
+				collectFields(lit.Type.Results)
+			}
+			ast.Inspect(lit.Body, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					if v, ok := p.info.Defs[id].(*types.Var); ok {
+						localDefs[v] = true
+					}
+				}
+				return true
+			})
+			captures := false
+			ast.Inspect(lit.Body, func(n ast.Node) bool {
+				if captures {
+					return false
+				}
+				if id, ok := n.(*ast.Ident); ok {
+					if v, ok := p.info.Uses[id].(*types.Var); ok {
+						if localDefs[v] || v.IsField() {
+							return true
+						}
+						if v.Pkg() != nil && v.Parent() == v.Pkg().Scope() {
+							return true
+						}
+						captures = true
+						return false
+					}
+				}
+				return true
+			})
+			return captures
+		}
+
+		isNonEscapingClosureCall := func(p *checkedPackage, call *ast.CallExpr) bool {
+			if _, isLit := ast.Unparen(call.Fun).(*ast.FuncLit); isLit {
+				return true
+			}
+			var id *ast.Ident
+			switch fun := ast.Unparen(call.Fun).(type) {
+			case *ast.Ident:
+				id = fun
+			case *ast.SelectorExpr:
+				id = fun.Sel
+			}
+			if id == nil {
+				return false
+			}
+			fobj, ok := used(p.info.Uses[id]).(*types.Func)
+			if !ok || fobj.Pkg() == nil {
+				return false
+			}
+			pkgPath := fobj.Pkg().Path()
+			name := fobj.Name()
+			switch pkgPath {
+			case "sort":
+				return name == "Search"
+			case modulePath + "/internal/wtf8":
+				return name == "MapWellFormed"
+			case enginePath:
+				switch name {
+				case "protect", "Completion", "IfAbruptCloseIterator", "IfAbruptCloseIterators",
+					"Run", "enter", "runIfAttached", "underFrame", "transitionOwn":
+					return true
+				}
+			case modulePath + "/internal/builtin":
+				return name == "lockedRun" || name == "mergeSort"
+			}
+			return false
+		}
+
 		constInt := func(p *checkedPackage, expr ast.Expr) (int64, bool) {
 			if expr == nil {
 				return 0, false
@@ -2301,19 +2473,59 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 
 					widenedAppend := isWidenedAppendTargetPkg(p.path)
 
-					checkExpr := func(root ast.Node, varBounds map[*types.Var]int64, smallVars map[*types.Var]bool, inUnboundedLoop bool, loopLocalVars map[*types.Var]bool) {
+					checkExpr := func(root ast.Node, varBounds map[*types.Var]int64, smallVars map[*types.Var]bool, inUnboundedLoop bool, loopAllocCharged bool, loopLocalVars map[*types.Var]bool) {
 						if root == nil {
 							return
 						}
+						var nonEscapingLits map[*ast.FuncLit]bool
 						ast.Inspect(root, func(n ast.Node) bool {
 							if call, ok := n.(*ast.CallExpr); ok && isSyncOnceCall(p, call) {
 								return false
+							}
+							if call, ok := n.(*ast.CallExpr); ok && isNonEscapingClosureCall(p, call) {
+								if lit, ok := ast.Unparen(call.Fun).(*ast.FuncLit); ok {
+									if nonEscapingLits == nil {
+										nonEscapingLits = map[*ast.FuncLit]bool{}
+									}
+									nonEscapingLits[lit] = true
+								}
+								for _, arg := range call.Args {
+									if lit, ok := ast.Unparen(arg).(*ast.FuncLit); ok {
+										if nonEscapingLits == nil {
+											nonEscapingLits = map[*ast.FuncLit]bool{}
+										}
+										nonEscapingLits[lit] = true
+									}
+								}
 							}
 							if id, ok := n.(*ast.Ident); ok && (id.Name == "PollChunk" || id.Name == "Chunk") {
 								if c, ok := p.info.Uses[id].(*types.Const); ok && c.Pkg() != nil {
 									switch c.Pkg().Path() {
 									case storagePath, modulePath + "/internal/runtime/value", modulePath + "/internal/poll":
 										byteChunk = id.Pos()
+									}
+								}
+							}
+							if widenedAppend && inUnboundedLoop && !loopAllocCharged {
+								switch node := n.(type) {
+								case *ast.UnaryExpr:
+									if node.Op == token.AND {
+										if lit, ok := ast.Unparen(node.X).(*ast.CompositeLit); ok {
+											typ := p.info.TypeOf(lit)
+											if typ != nil && (hasUnboundedTypeParam(typ) || sizes.Sizeof(typ) > 0) {
+												if !dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, node) {
+													allocCount++
+													t.Errorf("%v: %s allocates &%s{} inside unbounded loop without poll.BeforeAlloc*/ChargeAlloc* or //ekuma:bounded-alloc", p.fset.Position(node.Pos()), owner, typ)
+												}
+											}
+										}
+									}
+								case *ast.FuncLit:
+									if !nonEscapingLits[node] && isCapturingFuncLit(p, node) {
+										if !dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, node) {
+											allocCount++
+											t.Errorf("%v: %s creates capturing closure inside unbounded loop without poll.BeforeAlloc*/ChargeAlloc* or //ekuma:bounded-alloc", p.fset.Position(node.Pos()), owner)
+										}
 									}
 								}
 							}
@@ -2327,6 +2539,22 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 							}
 							bi, ok := p.info.Uses[id].(*types.Builtin)
 							if !ok {
+								return true
+							}
+							if bi.Name() == "new" {
+								if widenedAppend && inUnboundedLoop && !loopAllocCharged {
+									typ := p.info.TypeOf(call)
+									var elem types.Type
+									if ptr, ok := typ.Underlying().(*types.Pointer); ok {
+										elem = ptr.Elem()
+									}
+									if elem != nil && (hasUnboundedTypeParam(elem) || sizes.Sizeof(elem) > 0) {
+										if !dirs.consumeEnclosingStmt(file, dirBoundedAlloc, fn.Body, call) {
+											allocCount++
+											t.Errorf("%v: %s calls new(%s) inside unbounded loop without poll.BeforeAlloc*/ChargeAlloc* or //ekuma:bounded-alloc", p.fset.Position(call.Pos()), owner, elem)
+										}
+									}
+								}
 								return true
 							}
 							if bi.Name() == "append" && !call.Ellipsis.IsValid() {
@@ -2411,8 +2639,8 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						})
 					}
 
-					var walkBlock func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool, inUnboundedLoop bool, parentLoopLocals map[*types.Var]bool)
-					walkBlock = func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool, inUnboundedLoop bool, parentLoopLocals map[*types.Var]bool) {
+					var walkBlock func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool, inUnboundedLoop bool, loopAllocCharged bool, parentLoopLocals map[*types.Var]bool)
+					walkBlock = func(stmts []ast.Stmt, parentBounds map[*types.Var]int64, parentSmall map[*types.Var]bool, inUnboundedLoop bool, loopAllocCharged bool, parentLoopLocals map[*types.Var]bool) {
 						varBounds := maps.Clone(parentBounds)
 						if varBounds == nil {
 							varBounds = map[*types.Var]int64{}
@@ -2456,77 +2684,84 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 						}
 						for _, stmt := range stmts {
 							recordLocalDefs(stmt)
+							if inUnboundedLoop && !loopAllocCharged && stmtChargesAlloc(p, stmt) {
+								loopAllocCharged = true
+							}
 							switch s := stmt.(type) {
 							case *ast.IfStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 								}
-								checkExpr(s.Cond, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								checkExpr(s.Cond, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 								thenBounds := maps.Clone(varBounds)
 								thenSmall := maps.Clone(smallVars)
 								extractVarBounds(s.Cond, true, thenBounds, thenSmall)
-								walkBlock(s.Body.List, thenBounds, thenSmall, inUnboundedLoop, loopLocals)
+								walkBlock(s.Body.List, thenBounds, thenSmall, inUnboundedLoop, loopAllocCharged, loopLocals)
 								if s.Else != nil {
 									elseBounds := maps.Clone(varBounds)
 									elseSmall := maps.Clone(smallVars)
 									extractVarBounds(s.Cond, false, elseBounds, elseSmall)
 									if blk, ok := s.Else.(*ast.BlockStmt); ok {
-										walkBlock(blk.List, elseBounds, elseSmall, inUnboundedLoop, loopLocals)
+										walkBlock(blk.List, elseBounds, elseSmall, inUnboundedLoop, loopAllocCharged, loopLocals)
 									} else {
-										walkBlock([]ast.Stmt{s.Else}, elseBounds, elseSmall, inUnboundedLoop, loopLocals)
+										walkBlock([]ast.Stmt{s.Else}, elseBounds, elseSmall, inUnboundedLoop, loopAllocCharged, loopLocals)
 									}
 								}
 								if bodyExits(s.Body) {
 									extractVarBounds(s.Cond, false, varBounds, smallVars)
 								}
 							case *ast.BlockStmt:
-								walkBlock(s.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								walkBlock(s.List, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 							case *ast.ForStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 								}
-								nextInLoop := inUnboundedLoop || loopPolls(p, s)
+								polls := loopPolls(p, s)
+								nextInLoop := inUnboundedLoop || polls
+								nextCharged := loopAllocCharged && !polls
 								var nextLocals map[*types.Var]bool
-								if !loopPolls(p, s) {
+								if !polls {
 									nextLocals = loopLocals
 								}
-								checkExpr(s.Cond, varBounds, smallVars, nextInLoop, nextLocals)
-								checkExpr(s.Post, varBounds, smallVars, nextInLoop, nextLocals)
-								walkBlock(s.Body.List, varBounds, smallVars, nextInLoop, nextLocals)
+								checkExpr(s.Cond, varBounds, smallVars, nextInLoop, nextCharged, nextLocals)
+								checkExpr(s.Post, varBounds, smallVars, nextInLoop, nextCharged, nextLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, nextInLoop, nextCharged, nextLocals)
 							case *ast.RangeStmt:
-								checkExpr(s.X, varBounds, smallVars, inUnboundedLoop, loopLocals)
-								nextInLoop := inUnboundedLoop || loopPolls(p, s)
+								checkExpr(s.X, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
+								polls := loopPolls(p, s)
+								nextInLoop := inUnboundedLoop || polls
+								nextCharged := loopAllocCharged && !polls
 								var nextLocals map[*types.Var]bool
-								if !loopPolls(p, s) {
+								if !polls {
 									nextLocals = loopLocals
 								}
-								walkBlock(s.Body.List, varBounds, smallVars, nextInLoop, nextLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, nextInLoop, nextCharged, nextLocals)
 							case *ast.SwitchStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 								}
-								checkExpr(s.Tag, varBounds, smallVars, inUnboundedLoop, loopLocals)
-								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								checkExpr(s.Tag, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 							case *ast.TypeSwitchStmt:
 								if s.Init != nil {
-									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopLocals)
+									checkExpr(s.Init, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 								}
-								checkExpr(s.Assign, varBounds, smallVars, inUnboundedLoop, loopLocals)
-								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								checkExpr(s.Assign, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 							case *ast.CaseClause:
 								for _, e := range s.List {
-									checkExpr(e, varBounds, smallVars, inUnboundedLoop, loopLocals)
+									checkExpr(e, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 								}
-								walkBlock(s.Body, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								walkBlock(s.Body, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 							case *ast.SelectStmt:
-								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								walkBlock(s.Body.List, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 							case *ast.CommClause:
-								checkExpr(s.Comm, varBounds, smallVars, inUnboundedLoop, loopLocals)
-								walkBlock(s.Body, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								checkExpr(s.Comm, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
+								walkBlock(s.Body, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 							case *ast.LabeledStmt:
-								walkBlock([]ast.Stmt{s.Stmt}, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								walkBlock([]ast.Stmt{s.Stmt}, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 							default:
-								checkExpr(stmt, varBounds, smallVars, inUnboundedLoop, loopLocals)
+								checkExpr(stmt, varBounds, smallVars, inUnboundedLoop, loopAllocCharged, loopLocals)
 								if as, ok := stmt.(*ast.AssignStmt); ok && (as.Tok == token.DEFINE || as.Tok == token.ASSIGN) && len(as.Lhs) == len(as.Rhs) {
 									for j, lhs := range as.Lhs {
 										if id, ok := ast.Unparen(lhs).(*ast.Ident); ok {
@@ -2549,7 +2784,7 @@ func TestDynamicValueSliceAndBulkBuiltinBoundary(t *testing.T) {
 							}
 						}
 					}
-					walkBlock(fn.Body.List, nil, nil, false, nil)
+					walkBlock(fn.Body.List, nil, nil, false, false, nil)
 					if wideBulk && byteChunk.IsValid() {
 						t.Errorf("%v: %s uses a byte chunk with non-byte slice operations; use poll.Interval or poll.ChunkFor", p.fset.Position(byteChunk), owner)
 					}
