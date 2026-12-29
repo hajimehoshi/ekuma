@@ -5,6 +5,7 @@ package poll_test
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -450,4 +451,63 @@ func TestAppendAllocPolling(t *testing.T) {
 			t.Errorf("polls = 0, want > 0")
 		}
 	})
+}
+
+func TestCompareStringAndEqualString(t *testing.T) {
+	t.Parallel()
+
+	prefix := strings.Repeat("a", poll.Interval*2+17)
+	a := prefix + "b"
+	b := prefix + "c"
+
+	var polls int
+	p := poll.Func(func() {
+		polls++
+	})
+	if got := poll.CompareString(p, a, b); got >= 0 {
+		t.Errorf("CompareString(a, b) = %d, want < 0", got)
+	}
+	if polls < 2 {
+		t.Errorf("CompareString polls = %d, want >= 2", polls)
+	}
+
+	polls = 0
+	if !poll.EqualString(p, a, a) {
+		t.Error("EqualString(a, a) = false, want true")
+	}
+	if polls < 2 {
+		t.Errorf("EqualString polls = %d, want >= 2", polls)
+	}
+
+	if poll.EqualString(p, a, b) {
+		t.Error("EqualString(a, b) = true, want false")
+	}
+
+	// Verify cancellation via panic during long comparison.
+	type stopSignal struct{}
+	cancelPoller := poll.Func(func() {
+		panic(stopSignal{})
+	})
+	for _, tc := range []struct {
+		name string
+		run  func()
+	}{
+		{
+			name: "CompareString",
+			run:  func() { _ = poll.CompareString(cancelPoller, a, b) },
+		},
+		{
+			name: "EqualString",
+			run:  func() { _ = poll.EqualString(cancelPoller, a, a) },
+		},
+	} {
+		t.Run("Cancel_"+tc.name, func(t *testing.T) {
+			defer func() {
+				if r := recover(); r != (stopSignal{}) {
+					t.Errorf("recover = %v, want stopSignal", r)
+				}
+			}()
+			tc.run()
+		})
+	}
 }

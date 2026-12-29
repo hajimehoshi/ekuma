@@ -6,6 +6,7 @@
 package poll
 
 import (
+	"cmp"
 	"iter"
 	"maps"
 	"unsafe"
@@ -370,6 +371,68 @@ func copyStringSlow[S ~string](poller Poller, dst []byte, src S) int {
 	}
 	copy(dst, src)
 	return n
+}
+
+// CompareString compares a and b lexicographically by byte, polling poller along a long
+// common prefix. A nil poller skips polling.
+func CompareString[S ~string](poller Poller, a, b S) int {
+	if poller == nil || poller == Bounded {
+		return cmp.Compare(a, b)
+	}
+	if min(len(a), len(b)) < WorkThreshold {
+		return cmp.Compare(a, b)
+	}
+	return compareStringSlow(poller, a, b)
+}
+
+//go:noinline
+func compareStringSlow[S ~string](poller Poller, a, b S) int {
+	polled := false
+	for min(len(a), len(b)) > Interval {
+		if a[:Interval] != b[:Interval] {
+			if !polled {
+				chargeWork(poller, Interval)
+			}
+			return cmp.Compare(a[:Interval], b[:Interval])
+		}
+		a, b = a[Interval:], b[Interval:]
+		poller.Poll()
+		polled = true
+	}
+	if !polled {
+		if rem := min(len(a), len(b)); rem >= WorkThreshold {
+			chargeWork(poller, rem)
+		}
+	}
+	return cmp.Compare(a, b)
+}
+
+// EqualString reports whether a and b have identical bytes, polling poller along a long
+// common prefix. A nil poller skips polling.
+func EqualString[S ~string](poller Poller, a, b S) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if poller == nil || poller == Bounded || len(a) < WorkThreshold {
+		return a == b
+	}
+	return equalStringSlow(poller, a, b)
+}
+
+//go:noinline
+func equalStringSlow[S ~string](poller Poller, a, b S) bool {
+	if len(a) <= Interval {
+		chargeWork(poller, len(a))
+		return a == b
+	}
+	for len(a) > Interval {
+		if a[:Interval] != b[:Interval] {
+			return false
+		}
+		a, b = a[Interval:], b[Interval:]
+		poller.Poll()
+	}
+	return a == b
 }
 
 func chunkEnd(i, chunk, n int) int {
