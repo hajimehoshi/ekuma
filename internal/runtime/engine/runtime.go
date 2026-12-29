@@ -1152,9 +1152,11 @@ func (cx *ExecutionContext) defineClassElement(this heap.Value, e *heap.ClassEle
 			v = cx.Call(e.Val, this)
 		}
 		if e.Dec != nil {
-			for _, init := range e.Dec.Initializers {
+			for i, init := range e.Dec.Initializers {
+				cx.PollAt(int64(i))
 				v = cx.Call(init, this, v)
 			}
+			cx.FinishPollAt(int64(len(e.Dec.Initializers)))
 		}
 		if private {
 			cx.ensureCanAddPrivate(this, heap.ValueRawObject(e.Key))
@@ -1163,9 +1165,11 @@ func (cx *ExecutionContext) defineClassElement(this heap.Value, e *heap.ClassEle
 			cx.definePublicField(heap.ValueRawObject(this), e.Key, v, &e.Cache)
 		}
 		if e.Dec != nil {
-			for _, init := range e.Dec.Extra {
+			for i, init := range e.Dec.Extra {
+				cx.PollAt(int64(i))
 				cx.Call(init, this)
 			}
+			cx.FinishPollAt(int64(len(e.Dec.Extra)))
 		}
 	case bytecode.ElemMethod:
 		cx.definePrivate(this, heap.ValueRawObject(e.Key), heap.RawObjectValue(e.Val))

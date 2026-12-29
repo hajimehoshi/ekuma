@@ -303,6 +303,7 @@ func (cx *ExecutionContext) ToBigInt(v heap.Value) heap.Value {
 
 // looseEquals implements IsLooselyEqual.
 func (cx *ExecutionContext) looseEquals(a, b heap.Value) bool {
+	//ekuma:bounded-loop at most 3 iterations (each iteration converts an object to a primitive or a boolean to a number)
 	for {
 		if a.IsNumber() && b.IsNumber() {
 			return a.Number() == b.Number()

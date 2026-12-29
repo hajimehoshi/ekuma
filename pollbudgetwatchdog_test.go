@@ -3744,6 +3744,25 @@ func TestPollingCancellationGapsWatchdog(t *testing.T) {
 			`,
 			code: `ta.toSorted(Math.min);`,
 		},
+		{
+			name: "DecoratorFieldInitializersNative",
+			setup: `
+				function dec() { return Math.abs; }
+				var src = "class C { " + "@dec ".repeat(1000) + "x = 1; } C;";
+				var C = eval(src);
+			`,
+			code: `for (var i = 0; i < 70; i++) new C();`,
+		},
+		{
+			name: "DecoratorFieldExtraInitializersNative",
+			setup: fmt.Sprintf(`
+				function dec(_, ctx) {
+					for (var i = 0; i < %d; i++) ctx.addInitializer(Math.abs);
+				}
+				class C { @dec x = 1; }
+			`, poll.Interval+64),
+			code: `new C();`,
+		},
 	}
 
 	for _, tc := range cases {
