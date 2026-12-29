@@ -4,8 +4,12 @@
 package engine_test
 
 import (
+	"errors"
+	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
@@ -330,4 +334,50 @@ func TestForInLazyPrototypeMutation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestKeyStringSymbolLimitAndPoll(t *testing.T) {
+	t.Run("EnforcesStringLengthLimit", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		desc := wtf8.String(strings.Repeat("a", 12))
+		sym := cx.NewSymbol(desc, true)
+
+		prev := limits.SetStringLength(16)
+		defer limits.SetStringLength(prev)
+
+		// "Symbol(" (7) + 12 + ")" (1) = 20 > 16 must throw RangeError.
+		var threw bool
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					threw = true
+				}
+			}()
+			_ = cx.KeyString(heap.NamedKey(sym))
+		}()
+		if !threw {
+			t.Error("KeyString did not throw when Symbol(desc) exceeded limits.StringLength()")
+		}
+	})
+
+	t.Run("PollsOnLargeDescription", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		desc := wtf8.String(strings.Repeat("a", poll.Interval*2))
+		sym := cx.NewSymbol(desc, true)
+		stop := errors.New("stop")
+
+		cx.Interrupt(stop)
+		var interrupted bool
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					interrupted = true
+				}
+			}()
+			_ = cx.KeyString(heap.NamedKey(sym))
+		}()
+		if !interrupted {
+			t.Error("KeyString did not stop on interrupted context for large symbol description")
+		}
+	})
 }
