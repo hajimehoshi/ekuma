@@ -72,7 +72,13 @@
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale.
 - Property inline caches on live functions may retain a small bounded number of the most recently
-  observed object shapes and prototypes in the same realm.
+  observed object shapes and prototypes in the same realm. Stale or newly cross-realm entries are
+  pruned lazily on subsequent execution after prototype or slot-storage epoch changes, or cleared
+  when dynamic code caches are swept across GC cycles.
+- Internal weak tables and caches (including shape transition tables, interned string tables,
+  compiled dynamic code caches, and `WeakMap`/`WeakSet` metadata) are pruned lazily on later
+  operations once Go GC cycles have elapsed rather than reclaimed deterministically on every
+  deletion or GC cycle.
 - Iterative prototype walks (`for-in`, `Object.prototype.isPrototypeOf`, `instanceof`,
   `Object.prototype.__lookupGetter__`, and `Object.prototype.__lookupSetter__`) cap the number of
   `Proxy` hops at the engine depth limit (`MaxEngineDepth`, 400 on non-Wasm targets and 300 on
