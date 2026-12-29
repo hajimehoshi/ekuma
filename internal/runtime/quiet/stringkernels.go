@@ -6,6 +6,7 @@ package quiet
 import (
 	"math"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -24,7 +25,11 @@ func StringFromCharCodeKernel(q Context, this, x heap.Value) (heap.Value, bool) 
 	if !x.IsNumber() {
 		return heap.Undefined, false
 	}
-	return q.unitString(uint16(numconv.ToUint32(x.Number()))), true
+	s := q.unitString(uint16(numconv.ToUint32(x.Number())))
+	if s.StringByteLength() > limits.StringLength() {
+		return heap.Undefined, false
+	}
+	return s, true
 }
 
 func StringCharAtKernel(q Context, this, x heap.Value) (heap.Value, bool) {

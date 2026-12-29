@@ -167,9 +167,12 @@ func numberToString(cx *engine.ExecutionContext, this value.Value, args []value.
 		cx.ThrowRangeError("toString() radix must be between 2 and 36")
 	}
 	if radix == 10 {
-		return cx.ToStringValue(value.Number(n))
+		v := cx.ToStringValue(value.Number(n))
+		checkStringLength(cx, v.StringByteLength())
+		return v
 	}
 	s := numconv.NumberToRadixString(n, int(radix))
+	checkStringLength(cx, len(s))
 	cx.ChargeAlloc(len(s))
 	return cx.NewString(s)
 }
@@ -185,42 +188,58 @@ func numberToFixed(cx *engine.ExecutionContext, this value.Value, args []value.V
 		cx.ThrowRangeError("toFixed() digits argument must be between 0 and 100")
 	}
 	if n != n || math.IsInf(n, 0) || math.Abs(n) >= 1e21 {
-		return cx.ToStringValue(value.Number(n))
+		v := cx.ToStringValue(value.Number(n))
+		checkStringLength(cx, v.StringByteLength())
+		return v
 	}
 	var buf [numconv.NumberFormatBufSize]byte
-	return cx.NewASCIIStringBytes(numconv.AppendFixed(buf[:0], n, int(d)))
+	b := numconv.AppendFixed(buf[:0], n, int(d))
+	checkStringLength(cx, len(b))
+	return cx.NewASCIIStringBytes(b)
 }
 
 func numberToPrecision(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := thisNumber(cx, this, "toPrecision")
 	if arg(args, 0).IsUndefined() {
-		return cx.ToStringValue(value.Number(n))
+		v := cx.ToStringValue(value.Number(n))
+		checkStringLength(cx, v.StringByteLength())
+		return v
 	}
 	p := cx.ToIntegerOrInfinity(args[0])
 	if n != n || math.IsInf(n, 0) {
-		return cx.ToStringValue(value.Number(n))
+		v := cx.ToStringValue(value.Number(n))
+		checkStringLength(cx, v.StringByteLength())
+		return v
 	}
 	if p < 1 || p > 100 {
 		cx.ThrowRangeError("toPrecision() argument must be between 1 and 100")
 	}
 	var buf [numconv.NumberFormatBufSize]byte
-	return cx.NewASCIIStringBytes(numconv.AppendPrecision(buf[:0], n, int(p)))
+	b := numconv.AppendPrecision(buf[:0], n, int(p))
+	checkStringLength(cx, len(b))
+	return cx.NewASCIIStringBytes(b)
 }
 
 func numberToExponential(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	n := thisNumber(cx, this, "toExponential")
 	d := cx.ToIntegerOrInfinity(arg(args, 0))
 	if n != n || math.IsInf(n, 0) {
-		return cx.ToStringValue(value.Number(n))
+		v := cx.ToStringValue(value.Number(n))
+		checkStringLength(cx, v.StringByteLength())
+		return v
 	}
 	if d < 0 || d > 100 {
 		cx.ThrowRangeError("toExponential() argument must be between 0 and 100")
 	}
 	var buf [numconv.NumberFormatBufSize]byte
+	var b []byte
 	if arg(args, 0).IsUndefined() {
-		return cx.NewASCIIStringBytes(numconv.AppendExponentialAuto(buf[:0], n))
+		b = numconv.AppendExponentialAuto(buf[:0], n)
+	} else {
+		b = numconv.AppendExponential(buf[:0], n, int(d))
 	}
-	return cx.NewASCIIStringBytes(numconv.AppendExponential(buf[:0], n, int(d)))
+	checkStringLength(cx, len(b))
+	return cx.NewASCIIStringBytes(b)
 }
 
 func booleanConstructor(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

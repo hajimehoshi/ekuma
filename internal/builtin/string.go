@@ -225,7 +225,9 @@ func stringFromCharCode(cx *engine.ExecutionContext, this value.Value, args []va
 		} else {
 			u = uint16(cx.ToUint32(a))
 		}
-		return cx.UnitString(u)
+		s := cx.UnitString(u)
+		checkStringLength(cx, s.StringByteLength())
+		return s
 	}
 	var asciiBuf [256]byte
 	ascii := asciiBuf[:0]
@@ -269,6 +271,7 @@ func stringFromCharCode(cx *engine.ExecutionContext, this value.Value, args []va
 		ascii = poll.Append(cx, ascii, byte(u))
 	}
 	cx.FinishPollAt(int64(len(args)))
+	checkStringLength(cx, len(ascii))
 	return cx.NewASCIIStringBytes(ascii)
 }
 

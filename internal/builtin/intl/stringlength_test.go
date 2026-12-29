@@ -312,3 +312,19 @@ func TestNumberFormatToPartsPreservesBacking(t *testing.T) {
 		}
 	}
 }
+
+func TestDurationFormatAndInvalidDateLocaleStringLength(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	defer intl.SetMaxStringLengthForTest(4)()
+
+	for _, src := range []string{
+		`new Intl.DurationFormat("en").format({ hours: 1, minutes: 2 })`,
+		`Temporal.Duration.from({ hours: 1, minutes: 2 }).toLocaleString("en")`,
+		`new Date(NaN).toLocaleString("en")`,
+		`new Date(NaN).toLocaleDateString("en")`,
+		`new Date(NaN).toLocaleTimeString("en")`,
+	} {
+		evalRangeError(t, cx, src)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -233,6 +234,248 @@ func TestFastPathAdversarialMatrix(t *testing.T) {
 				out.push(run(() => { mNum.set(16, 32); return mNum.size; }));
 				out.push(run(() => { mStr.set("k16", 32); return mStr.size; }));
 				out.push(run(() => { mBig.set(16n, 32); return mBig.size; }));
+				return out;
+			})()`,
+		},
+		{
+			name: "DateEmptyZoneNameUnderShrunkLimit",
+			setup: func(cx *engine.ExecutionContext) func() {
+				prevStr := limits.StringLength()
+				cx.SetDefaultTimeZone(datetime.LocationZone(time.FixedZone("", 0)))
+				g := cx.GlobalObject().Object()
+				cx.Define(g, cx.Intern("__setStrLimit"), cx.NewFunction("__setStrLimit", func(cx *engine.ExecutionContext, this heap.Value, args []heap.Value) heap.Value {
+					limits.SetStringLength(int(args[0].Number()))
+					return heap.Undefined
+				}), heap.FlagsData)
+				return func() {
+					limits.SetStringLength(prevStr)
+					cx.SetDefaultTimeZone(nil)
+				}
+			},
+			src: `(() => {
+				const out = [];
+				function run(fn) {
+					try {
+						return ["ok", fn()];
+					} catch (e) {
+						return ["err", e.name];
+					}
+				}
+				const d = new Date(0);
+				__setStrLimit(32);
+				const r1 = run(() => d.toTimeString());
+				const r2 = run(() => d.toString());
+				const r3 = run(() => Date());
+				__setStrLimit(8);
+				const r4 = run(() => d.toTimeString());
+				const r5 = run(() => d.toString());
+				const r6 = run(() => Date());
+				__setStrLimit(1024);
+				if (r1[0] !== "ok" || r1[1] !== "00:00:00 GMT+0000") {
+					throw new Error("toTimeString@32: " + JSON.stringify(r1));
+				}
+				for (const [label, r] of [["toString@32", r2], ["Date()@32", r3], ["toTimeString@8", r4], ["toString@8", r5], ["Date()@8", r6]]) {
+					if (r[0] !== "err" || r[1] !== "RangeError") {
+						throw new Error(label + ": expected RangeError, got " + JSON.stringify(r));
+					}
+				}
+				out.push(r1, r2, r3, r4, r5, r6);
+				return out;
+			})()`,
+		},
+		{
+			name: "ShrunkStringLengthBuiltinsAndKernels",
+			setup: func(cx *engine.ExecutionContext) func() {
+				prevStr := limits.StringLength()
+				cx.SetDefaultTimeZone(datetime.LocationZone(time.UTC))
+				g := cx.GlobalObject().Object()
+				cx.Define(g, cx.Intern("__setStrLimit"), cx.NewFunction("__setStrLimit", func(cx *engine.ExecutionContext, this heap.Value, args []heap.Value) heap.Value {
+					limits.SetStringLength(int(args[0].Number()))
+					return heap.Undefined
+				}), heap.FlagsData)
+				cx.Define(g, cx.Intern("__restoreStrLimit"), cx.NewFunction("__restoreStrLimit", func(cx *engine.ExecutionContext, this heap.Value, args []heap.Value) heap.Value {
+					limits.SetStringLength(prevStr)
+					return heap.Undefined
+				}), heap.FlagsData)
+				return func() {
+					limits.SetStringLength(prevStr)
+					cx.SetDefaultTimeZone(nil)
+				}
+			},
+			src: `(() => {
+				const out = [];
+				function run(fn) {
+					try {
+						return ["ok", fn()];
+					} catch (e) {
+						return ["err", e.name];
+					}
+				}
+
+				// Pre-create strings and warm caches before lowering limits.
+				const d = new Date(0);
+				const badDate = new Date(NaN);
+				const preURI = "abcde%20f";
+				const preURIFit = "%41%42%43%44";
+				const preURIMalformed = "ab%ZZ";
+				const preUnescape = "abcde%21";
+				const preTag = Object.prototype.toString.call([]);
+				out.push(preTag);
+
+				// Warm Date and Number kernels.
+				for (let i = 0; i < 4; i++) {
+					d.toUTCString();
+					d.toString();
+					d.toISOString();
+					badDate.toString();
+					badDate.toUTCString();
+					String.fromCharCode(65);
+					(12345).toString();
+					(12345).toString(2);
+					(1.5).toFixed(4);
+					(1.5).toPrecision(4);
+					(1.5).toExponential(4);
+				}
+
+				// 1. Date fast-path (0-arg) vs slow-path (1-arg) under limits 8 and 16.
+				const expectRange = [];
+				const expectOK = [];
+				for (const lim of [8, 16]) {
+					__setStrLimit(lim);
+					const rUTC0 = run(() => d.toUTCString());
+					const rUTC1 = run(() => d.toUTCString(0));
+					const rStr0 = run(() => d.toString());
+					const rStr1 = run(() => d.toString(0));
+					const rISO0 = run(() => d.toISOString());
+					const rISO1 = run(() => d.toISOString(0));
+					const rBadStr0 = run(() => badDate.toString());
+					const rBadStr1 = run(() => badDate.toString(0));
+					const rBadUTC0 = run(() => badDate.toUTCString());
+					const rBadUTC1 = run(() => badDate.toUTCString(0));
+					const rBadThis = run(() => Date.prototype.toISOString.call({}));
+					const rBadISO = run(() => badDate.toISOString());
+					out.push(rUTC0, rUTC1, rStr0, rStr1, rISO0, rISO1, rBadStr0, rBadStr1, rBadUTC0, rBadUTC1, rBadThis, rBadISO);
+					expectRange.push(
+						["toUTCString@" + lim, rUTC0], ["toUTCString(0)@" + lim, rUTC1],
+						["toString@" + lim, rStr0], ["toString(0)@" + lim, rStr1],
+						["toISOString@" + lim, rISO0], ["toISOString(0)@" + lim, rISO1],
+						["badDate.toISOString@" + lim, rBadISO],
+					);
+					if (lim === 8) {
+						expectRange.push(
+							["badDate.toString@8", rBadStr0], ["badDate.toString(0)@8", rBadStr1],
+							["badDate.toUTCString@8", rBadUTC0], ["badDate.toUTCString(0)@8", rBadUTC1],
+						);
+					} else {
+						expectOK.push(
+							["badDate.toString@16", rBadStr0, "Invalid Date"],
+							["badDate.toString(0)@16", rBadStr1, "Invalid Date"],
+							["badDate.toUTCString@16", rBadUTC0, "Invalid Date"],
+							["badDate.toUTCString(0)@16", rBadUTC1, "Invalid Date"],
+						);
+					}
+					if (rBadThis[0] !== "err" || rBadThis[1] !== "TypeError") {
+						__restoreStrLimit();
+						throw new Error("toISOString invalid this: " + JSON.stringify(rBadThis));
+					}
+				}
+
+				// 2. String.fromCharCode 1-arg non-ASCII and multi-arg pure-ASCII with valueOf order.
+				__setStrLimit(1);
+				const rFCC1 = run(() => String.fromCharCode(0x41));
+				const rFCC2 = run(() => String.fromCharCode(0x80));
+				const rFCC3 = run(() => String.fromCharCode(0x3042));
+				__setStrLimit(2);
+				const rFCC4 = run(() => String.fromCharCode(0x80));
+				const rFCC5 = run(() => String.fromCharCode(0x3042));
+				__setStrLimit(4);
+				const effects = [];
+				const mkArg = (code, label) => ({
+					valueOf() {
+						effects.push(label);
+						return code;
+					},
+				});
+				const rFCC6 = run(() => String.fromCharCode(65, 66, 67, 68));
+				const rFCC7 = run(() => String.fromCharCode(65, 66, 67, 68, 69));
+				const rFCC8 = run(() => String.fromCharCode(mkArg(65, "a"), mkArg(66, "b"), mkArg(67, "c"), mkArg(68, "d"), mkArg(69, "e")));
+				out.push(rFCC1, rFCC2, rFCC3, rFCC4, rFCC5, rFCC6, rFCC7, rFCC8, effects.join(","));
+				expectOK.push(["fromCharCode(0x41)@1", rFCC1, "A"], ["fromCharCode(0x80)@2", rFCC4, "\u0080"], ["fromCharCode(4)@4", rFCC6, "ABCD"]);
+				expectRange.push(
+					["fromCharCode(0x80)@1", rFCC2], ["fromCharCode(0x3042)@1", rFCC3],
+					["fromCharCode(0x3042)@2", rFCC5], ["fromCharCode(5)@4", rFCC7], ["fromCharCode(5 objs)@4", rFCC8],
+				);
+
+				// 3. decodeURI, decodeURIComponent, unescape overflow vs valid vs malformed.
+				__setStrLimit(4);
+				const rDec1 = run(() => decodeURI(preURI));
+				const rDec2 = run(() => decodeURIComponent(preURI));
+				const rUnesc1 = run(() => unescape(preUnescape));
+				const rDecFit = run(() => decodeURI(preURIFit));
+				const rDecCompFit = run(() => decodeURIComponent(preURIFit));
+				const rUnescFit = run(() => unescape(preURIFit));
+				const rMal1 = run(() => decodeURI(preURIMalformed));
+				const rMal2 = run(() => decodeURIComponent(preURIMalformed));
+				out.push(rDec1, rDec2, rUnesc1, rDecFit, rDecCompFit, rUnescFit, rMal1, rMal2);
+				expectRange.push(["decodeURI overflow", rDec1], ["decodeURIComponent overflow", rDec2], ["unescape overflow", rUnesc1]);
+				expectOK.push(["decodeURI fit", rDecFit, "ABCD"], ["decodeURIComponent fit", rDecCompFit, "ABCD"], ["unescape fit", rUnescFit, "ABCD"]);
+
+				// 4. Cached ObjectTagString hit under shrunk limit.
+				__setStrLimit(8);
+				const rTag = run(() => Object.prototype.toString.call([]));
+				out.push(rTag);
+				expectRange.push(["ObjectTagString cache hit", rTag]);
+
+				// 5. Inline BigInt64.prototype.toString(2) and Number.prototype formatting parity.
+				__setStrLimit(8);
+				const rBigOver = run(() => (1n << 30n).toString(2));
+				const rBigOK = run(() => (1n << 4n).toString(2));
+				const rNum10 = run(() => (123456789).toString());
+				const rNum10Arg = run(() => (123456789).toString(10));
+				const rNum2OK = run(() => (255).toString(2));
+				const rNum2Over = run(() => (511).toString(2));
+				const rFixed = run(() => (1.5).toFixed(10));
+				const rPrec = run(() => (1.5).toPrecision(10));
+				const rExp = run(() => (1.5).toExponential(10));
+				const rFixedBig = run(() => (1e25).toFixed());
+				__setStrLimit(2);
+				const rNaNStr = run(() => (NaN).toString());
+				const rNaNFixed = run(() => (NaN).toFixed());
+				const rNaNPrec = run(() => (NaN).toPrecision(1));
+				const rNaNExp = run(() => (NaN).toExponential());
+				const rInfExp = run(() => (Infinity).toExponential(1));
+				const rNum3 = run(() => (123).toString());
+				const rNum2 = run(() => (12).toString());
+				out.push(rBigOver, rBigOK, rNum10, rNum10Arg, rNum2OK, rNum2Over, rFixed, rPrec, rExp, rFixedBig);
+				out.push(rNaNStr, rNaNFixed, rNaNPrec, rNaNExp, rInfExp, rNum3, rNum2);
+				expectRange.push(
+					["bigint64.toString(2)", rBigOver], ["num.toString()", rNum10], ["num.toString(10)", rNum10Arg],
+					["num.toString(2)", rNum2Over], ["toFixed", rFixed], ["toPrecision", rPrec], ["toExponential", rExp],
+					["NaN.toString", rNaNStr], ["NaN.toFixed", rNaNFixed], ["NaN.toPrecision", rNaNPrec],
+					["NaN.toExponential", rNaNExp], ["Inf.toExponential", rInfExp], ["123.toString@2", rNum3],
+				);
+				expectOK.push(["bigint64 ok", rBigOK, "10000"], ["255.toString(2)", rNum2OK, "11111111"], ["12.toString@2", rNum2, "12"]);
+
+				__restoreStrLimit();
+				if (effects.join(",") !== "a,b,c,d,e") {
+					throw new Error("fromCharCode valueOf order: " + effects.join(","));
+				}
+				for (const [label, r] of expectRange) {
+					if (r[0] !== "err" || r[1] !== "RangeError") {
+						throw new Error(label + ": expected RangeError, got " + JSON.stringify(r));
+					}
+				}
+				for (const [label, r, want] of expectOK) {
+					if (r[0] !== "ok" || r[1] !== want) {
+						throw new Error(label + ": expected " + want + ", got " + JSON.stringify(r));
+					}
+				}
+				for (const [label, r] of [["decodeURI malformed", rMal1], ["decodeURIComponent malformed", rMal2]]) {
+					if (r[0] !== "err" || r[1] !== "URIError") {
+						throw new Error(label + ": expected URIError, got " + JSON.stringify(r));
+					}
+				}
+				out.push(run(() => Object.prototype.toString.call([])));
 				return out;
 			})()`,
 		},

@@ -80,7 +80,7 @@ func formatDateString(cx *engine.ExecutionContext, method string, tv float64) va
 		}
 		// Measure the fixed fields and parentheses before copying a long zone name.
 		maxLen := limits.StringLength()
-		if len(name) > maxLen-64 && name[0] != '+' && name[0] != '-' {
+		if len(name) > 0 && name[0] != '+' && name[0] != '-' && len(name) > max(0, maxLen-64) {
 			if len(name) > maxLen-len(format(cx, tv, offset, ""))-len(" ()") {
 				cx.ThrowRangeError("invalid string length")
 			}
@@ -542,6 +542,7 @@ func dateStringNative(name string) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		tv := thisDate(cx, this, name)
 		if math.IsNaN(tv) {
+			checkStringLength(cx, len("Invalid Date"))
 			return cx.NewString("Invalid Date")
 		}
 		return formatDateString(cx, name, tv)
@@ -553,7 +554,9 @@ func dateToISOString(cx *engine.ExecutionContext, this value.Value, args []value
 	if math.IsNaN(tv) {
 		cx.ThrowRangeError("invalid time value")
 	}
-	return cx.NewString(wtf8.FromASCII(datetime.ISOString(tv)))
+	s := datetime.ISOString(tv)
+	checkStringLength(cx, len(s))
+	return cx.NewString(wtf8.FromASCII(s))
 }
 
 func dateToJSON(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

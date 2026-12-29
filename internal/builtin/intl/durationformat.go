@@ -248,8 +248,7 @@ func durationFormatResolvedOptions(cx *engine.ExecutionContext, this value.Value
 
 func durationFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	df := thisDurationFormat(cx, this, "format")
-	//ekuma:bounded-wtf8 valid UTF-8 CLDR formatted duration
-	return cx.NewString(wtf8.String(df.format(cx, toDurationRecord(cx, arg(args, 0)))))
+	return newString(cx, df.format(cx, toDurationRecord(cx, arg(args, 0))))
 }
 
 func durationFormatFormatToParts(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -268,6 +267,5 @@ func durationToLocaleString(cx *engine.ExecutionContext, this value.Value, args 
 		cx.ThrowTypeError("Temporal.Duration.prototype.toLocaleString called on an object that is not a Temporal.Duration")
 	}
 	df := createDurationFormat(cx, arg(args, 0), arg(args, 1))
-	//ekuma:bounded-wtf8 valid UTF-8 CLDR formatted duration
-	return cx.NewString(wtf8.String(df.format(cx, d.Fields())))
+	return newString(cx, df.format(cx, d.Fields()))
 }

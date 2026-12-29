@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -119,6 +120,9 @@ func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) heap.Value {
 	m := heap.RealmObjectTagStrings(&r.realmPart)
 	if len(tag) <= objectTagMaxLen {
 		if v, ok := m[tag]; ok {
+			if v.StringByteLength() > limits.StringLength() {
+				cx.ThrowRangeError("invalid string length")
+			}
 			return v
 		}
 	}

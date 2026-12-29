@@ -388,14 +388,18 @@ func (cx *ExecutionContext) BigIntToString(v heap.Value, radix int) wtf8.String 
 // BigIntToStringBacked is [ExecutionContext.BigIntToString] returning a BackedString with the
 // output's backing size.
 func (cx *ExecutionContext) BigIntToStringBacked(v heap.Value, radix int) wtf8.BackedString {
+	maxLen := limits.StringLength()
 	if i, ok := v.BigInt64(); ok {
-		return wtf8.OwnedBackedString(strconv.FormatInt(i, radix))
+		s := strconv.FormatInt(i, radix)
+		if len(s) > maxLen {
+			cx.ThrowRangeError("invalid string length")
+		}
+		return wtf8.OwnedBackedString(s)
 	}
 	x := v.BigInt()
 	n := wordBitLen(x.Bits())
 	// In a power-of-two radix 2^k, x has ceil(BitLen(x)/k) digits. In any other radix, it has
 	// more than (BitLen(x)-1)/log2(radix) digits.
-	maxLen := limits.StringLength()
 	if bits.OnesCount(uint(radix)) == 1 {
 		k := int64(bits.TrailingZeros(uint(radix)))
 		var sign int64

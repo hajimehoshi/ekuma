@@ -224,10 +224,14 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.St
 		//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by uriDecode
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
-			b.TryWriteString(cx, s[i:limit])
+			if !b.TryWriteString(cx, s[i:limit]) {
+				cx.ThrowRangeError("invalid string length")
+			}
 			return limit
 		}
-		b.TryWriteString(cx, s[i:i+j])
+		if !b.TryWriteString(cx, s[i:i+j]) {
+			cx.ThrowRangeError("invalid string length")
+		}
 		i += j
 		o, ok := hexByte(s, i+1)
 		if !ok {
@@ -236,9 +240,13 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.St
 		if o < 0x80 {
 			//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by uriDecode
 			if strings.IndexByte(preserveEscapeSet, o) >= 0 {
-				b.TryWriteString(cx, s[i:i+3])
+				if !b.TryWriteString(cx, s[i:i+3]) {
+					cx.ThrowRangeError("invalid string length")
+				}
 			} else {
-				b.TryWriteByte(cx, o)
+				if !b.TryWriteByte(cx, o) {
+					cx.ThrowRangeError("invalid string length")
+				}
 			}
 			i += 3
 			continue
@@ -272,7 +280,9 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.St
 		if r == utf8.RuneError && size <= 1 {
 			throwURIError(cx, "URI malformed")
 		}
-		b.TryWriteRune(cx, r)
+		if !b.TryWriteRune(cx, r) {
+			cx.ThrowRangeError("invalid string length")
+		}
 	}
 	return i
 }
@@ -340,26 +350,36 @@ func unescapeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.Str
 		//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by unescape
 		j := strings.IndexByte(string(s[i:limit]), '%')
 		if j < 0 {
-			b.TryWriteString(cx, s[i:limit])
+			if !b.TryWriteString(cx, s[i:limit]) {
+				cx.ThrowRangeError("invalid string length")
+			}
 			return limit
 		}
-		b.TryWriteString(cx, s[i:i+j])
+		if !b.TryWriteString(cx, s[i:i+j]) {
+			cx.ThrowRangeError("invalid string length")
+		}
 		i += j
 		if i+1 < len(s) && s[i+1] == 'u' {
 			hi, ok1 := hexByte(s, i+2)
 			lo, ok2 := hexByte(s, i+4)
 			if ok1 && ok2 {
-				b.TryWriteUnit(cx, uint16(hi)<<8|uint16(lo))
+				if !b.TryWriteUnit(cx, uint16(hi)<<8|uint16(lo)) {
+					cx.ThrowRangeError("invalid string length")
+				}
 				i += 6
 				continue
 			}
 		}
 		if o, ok := hexByte(s, i+1); ok {
-			b.TryWriteUnit(cx, uint16(o))
+			if !b.TryWriteUnit(cx, uint16(o)) {
+				cx.ThrowRangeError("invalid string length")
+			}
 			i += 3
 			continue
 		}
-		b.TryWriteByte(cx, '%')
+		if !b.TryWriteByte(cx, '%') {
+			cx.ThrowRangeError("invalid string length")
+		}
 		i++
 	}
 	return i

@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -44,7 +45,11 @@ func DateToISOStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	var buf [32]byte
-	return q.newASCIIStringBytes(datetime.AppendISOString(buf[:0], t)), true
+	b := datetime.AppendISOString(buf[:0], t)
+	if len(b) > limits.StringLength() {
+		return heap.Undefined, false
+	}
+	return q.newASCIIStringBytes(b), true
 }
 
 func DateToUTCStringKernel(q Context, this heap.Value) (heap.Value, bool) {
@@ -53,10 +58,17 @@ func DateToUTCStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	if math.IsNaN(t) {
+		if len("Invalid Date") > limits.StringLength() {
+			return heap.Undefined, false
+		}
 		return q.newString("Invalid Date"), true
 	}
 	var buf [40]byte
-	return q.newASCIIStringBytes(datetime.AppendUTCString(buf[:0], t)), true
+	b := datetime.AppendUTCString(buf[:0], t)
+	if len(b) > limits.StringLength() {
+		return heap.Undefined, false
+	}
+	return q.newASCIIStringBytes(b), true
 }
 
 func DateToStringKernel(q Context, this heap.Value) (heap.Value, bool) {
@@ -68,6 +80,9 @@ func DateToStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	if math.IsNaN(t) {
+		if len("Invalid Date") > limits.StringLength() {
+			return heap.Undefined, false
+		}
 		return q.newString("Invalid Date"), true
 	}
 	tz, ok := q.defaultTimeZone()
@@ -81,9 +96,16 @@ func DateToStringKernel(q Context, this heap.Value) (heap.Value, bool) {
 	}
 	var buf [64]byte
 	b := datetime.AppendString(buf[:0], t, offset, name)
+	if len(b) > limits.StringLength() {
+		return heap.Undefined, false
+	}
 	//ekuma:bounded-wtf8 ASCII check on date formatting buffer
 	if wtf8.IsASCII(wtf8.String(b)) {
 		return q.newASCIIStringBytes(b), true
 	}
-	return q.newString(wtf8.FromValidUTF8(poll.Bounded, string(b))), true
+	s := wtf8.FromValidUTF8(poll.Bounded, string(b))
+	if len(s) > limits.StringLength() {
+		return heap.Undefined, false
+	}
+	return q.newString(s), true
 }

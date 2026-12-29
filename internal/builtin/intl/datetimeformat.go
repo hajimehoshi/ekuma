@@ -836,7 +836,7 @@ func dateToLocaleStringNative(name string, cacheSlot int, required, defaults str
 			cx.ThrowTypeError("Date.prototype." + name + " requires that 'this' be a Date")
 		}
 		if math.IsNaN(t) {
-			return cx.NewString("Invalid Date")
+			return newString(cx, "Invalid Date")
 		}
 		locales := arg(args, 0)
 		options := arg(args, 1)
