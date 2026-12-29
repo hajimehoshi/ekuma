@@ -40,3 +40,7 @@ func (r *RealmPart) checkArrayProtoPlain() {}
 func (r *RealmPart) CheckPropCache(*PropCache) {}
 
 func (r *RealmPart) CheckGlobalCache(*GlobalCache) {}
+
+func (p *FuncProto) checkCrossRealmEpoch() {}
+
+func (p *FuncProto) checkShortcutCaches(*PropCache, *LeafInfo, *simpleNewWrapper) {}

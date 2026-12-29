@@ -892,3 +892,168 @@ func TestExecQuietDeleteSyncsEpochAndRecoversFastPath(t *testing.T) {
 		}
 	}
 }
+
+func TestSharedFuncProtoClassFieldsCrossRealmPruning(t *testing.T) {
+	attachForeign := func(cx *engine.ExecutionContext) weak.Pointer[heap.Object] {
+		other := cx.CreateRealm(func(*engine.ExecutionContext) {})
+		foreignObj := other.NewOrdinaryObject()
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("__foreign"), heap.RawObjectValue(foreignObj), heap.FlagsData)
+		return weak.Make(foreignObj)
+	}
+
+	t.Run("SiblingClassClosure", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "shared_class_fields.js", `
+			class Base {
+				constructor(x) { return x; }
+			}
+			function makeSub(val) {
+				return class Sub extends Base {
+					f = val;
+				};
+			}
+			const Sub1 = makeSub(1);
+			const Sub2 = makeSub(2);
+			(function() {
+				const p = {};
+				const o = new Sub1(Object.create(p));
+				if (o.f !== 1) throw new Error("Sub1 prime failed");
+				Object.setPrototypeOf(p, globalThis.__foreign);
+				delete globalThis.__foreign;
+			})();
+			// Running Sub2 syncs the shared FuncProto and prunes Sub1's classFields cache too.
+			const o2 = new Sub2({});
+			if (o2.f !== 2) throw new Error("Sub2 failed");
+		`)
+		waitForWeakNil(t, foreignWeak, "shared FuncProto sibling classFields foreign prototype")
+	})
+
+	t.Run("SyncedFieldsWithoutReenteringFuncProto", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "synced_fields_direct.js", `
+			class Base {
+				constructor(x) { return x; }
+			}
+			class Sub extends Base {
+				f = 1;
+			}
+			globalThis.__Sub = Sub;
+			(function() {
+				const p = {};
+				const o = new Sub(Object.create(p));
+				if (o.f !== 1) throw new Error("prime failed");
+				Object.setPrototypeOf(p, globalThis.__foreign);
+				delete globalThis.__foreign;
+			})();
+		`)
+		subObj := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__Sub")).Object()
+		// Calling SyncedFields directly prunes ClassElement.Cache even without re-entering Sub's FuncProto.
+		_ = heap.ObjectFn(subObj).SyncedFields()
+		waitForWeakNil(t, foreignWeak, "direct SyncedFields ClassElement.Cache foreign prototype")
+	})
+}
+
+func TestFuncProtoAccessorsSelfSyncCrossRealmEpoch(t *testing.T) {
+	attachForeign := func(cx *engine.ExecutionContext) weak.Pointer[heap.Object] {
+		other := cx.CreateRealm(func(*engine.ExecutionContext) {})
+		foreignObj := other.NewOrdinaryObject()
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("__foreign"), heap.RawObjectValue(foreignObj), heap.FlagsData)
+		return weak.Make(foreignObj)
+	}
+
+	t.Run("SimpleCtor", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "selfsync_simplector.js", `
+			function Simple(x) { this.x = x; }
+			(function() {
+				const p = {};
+				Simple.prototype = p;
+				const o = new Simple(1);
+				if (o.x !== 1) throw new Error("prime failed");
+				Object.setPrototypeOf(p, globalThis.__foreign);
+				delete globalThis.__foreign;
+				Simple.prototype = {};
+			})();
+		`)
+		fp := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("Simple")).Object()).Code()
+		if fp.SimpleCtor() == nil {
+			t.Fatal("Simple: expected SimpleCtor() != nil")
+		}
+		if got, want := fp.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space); got != want {
+			t.Errorf("Simple CrossRealmEpoch = %d, want %d", got, want)
+		}
+		waitForWeakNil(t, foreignWeak, "SimpleCtor self-sync foreign prototype")
+	})
+
+	t.Run("ForwardCtor", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "selfsync_fwdctor.js", `
+			function Fwd() { this.init.apply(this, arguments); }
+			Fwd.prototype.init = function(x) { this.x = x; };
+			if (new Fwd(1).x !== 1) throw new Error("prime failed");
+			Object.setPrototypeOf(Fwd.prototype.init, globalThis.__foreign);
+			delete globalThis.__foreign;
+			Object.setPrototypeOf(Fwd.prototype.init, Function.prototype);
+		`)
+		fp := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("Fwd")).Object()).Code()
+		if fp.ForwardCtor() == nil {
+			t.Fatal("Fwd: expected ForwardCtor() != nil")
+		}
+		if got, want := fp.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space); got != want {
+			t.Errorf("Fwd CrossRealmEpoch = %d, want %d", got, want)
+		}
+		waitForWeakNil(t, foreignWeak, "ForwardCtor self-sync foreign prototype")
+	})
+
+	t.Run("SimpleNewWrapper", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "selfsync_wrapper.js", `
+			function makeBox(x) { return new Box(x); }
+			function Box(x) { this.x = x; }
+			(function() {
+				const p = {};
+				Box.prototype = p;
+				if (makeBox(1).x !== 1) throw new Error("prime failed");
+				Object.setPrototypeOf(p, globalThis.__foreign);
+				delete globalThis.__foreign;
+				Box.prototype = {};
+			})();
+		`)
+		fp := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("makeBox")).Object()).Code()
+		if fp.SimpleNewWrapper() == nil {
+			t.Fatal("makeBox: expected SimpleNewWrapper() != nil")
+		}
+		if got, want := fp.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space); got != want {
+			t.Errorf("makeBox CrossRealmEpoch = %d, want %d", got, want)
+		}
+		waitForWeakNil(t, foreignWeak, "SimpleNewWrapper self-sync foreign prototype")
+	})
+
+	t.Run("LeafAndReturnedProperty", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "selfsync_leaf.js", `
+			function getHit() { return this.hit; }
+			(function() {
+				const proto = { hit: 2 };
+				const child = Object.create(proto);
+				if (getHit.call(child) !== 2) throw new Error("prime failed");
+				Object.setPrototypeOf(proto, globalThis.__foreign);
+				delete globalThis.__foreign;
+			})();
+		`)
+		fp := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("getHit")).Object()).Code()
+		if fp.Leaf() == nil || fp.ReturnedProperty() == nil {
+			t.Fatal("getHit: expected Leaf() != nil and ReturnedProperty() != nil")
+		}
+		if got, want := fp.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space); got != want {
+			t.Errorf("getHit CrossRealmEpoch = %d, want %d", got, want)
+		}
+		waitForWeakNil(t, foreignWeak, "Leaf/ReturnedProperty self-sync foreign prototype")
+	})
+}

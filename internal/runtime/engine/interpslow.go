@@ -10,13 +10,6 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
-// syncFuncEpoch prunes c's inline caches when the cross-realm prototype epoch has advanced.
-func (ag *agent) syncFuncEpoch(c *heap.FuncProto) {
-	if c.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
-		c.PruneInlineCaches()
-	}
-}
-
 // trySimpleNewWrapper runs the SimpleNewWrapper shortcut for c when all cache guards hold.
 func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto, callArgs []heap.Value) (heap.Value, bool) {
 	nw := c.SimpleNewWrapper()
@@ -42,20 +35,18 @@ func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto
 		return heap.Value{}, false
 	}
 	shape := site.InstanceShape()
-	if fnCode.Caches() == nil {
+	if !fnCode.IsPrepared() {
 		fnCode.Prepare()
 	}
-	ag.syncFuncEpoch(fnCode)
 	sc := fnCode.SimpleCtor()
 	if sc == nil || heap.ObjectFn(ctor).HasFields() || fnCode.Realm() != fp.Realm() {
 		return heap.Value{}, false
 	}
 	finalShape := sc.CachedOut()
 	if sc.CachedRoot() != shape || sc.CachedEpoch() != heap.SpaceProtoEpoch(&ag.space) {
-		finalShape = heap.ResolveSimpleCtor(sc, shape, heap.ValueRawObject(proto), heap.SpaceProtoEpoch(&ag.space))
-		ag.syncFuncEpoch(fnCode)
-		ag.syncFuncEpoch(c)
-		ag.syncFuncEpoch(fp)
+		finalShape = fnCode.ResolveSimpleCtor(shape, heap.ValueRawObject(proto), heap.SpaceProtoEpoch(&ag.space))
+		c.SyncSpaceEpoch(&ag.space)
+		fp.SyncSpaceEpoch(&ag.space)
 		if nw.Global().Holder() == nil || nw.Site().NewSiteAt(heap.ObjectShape(ctor), heap.SpaceProtoEpoch(&ag.space)) == nil {
 			return heap.Value{}, false
 		}

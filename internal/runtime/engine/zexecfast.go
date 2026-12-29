@@ -3265,7 +3265,7 @@ outer:
 						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() && c.CrossRealmEpoch() == crossRealmEpoch {
 							n := ag.frames.depth
 							if uint(n) < maxFrames {
-								if leaf := c.Leaf(); leaf != nil {
+								if leaf := c.LeafFast(); leaf != nil {
 									lk := leaf.Kind()
 									if lk <= heap.LeafReturnParam {
 										if validateExec {
@@ -3427,7 +3427,7 @@ outer:
 																		if mc := mfn.Code(); mc == nil {
 																			c.DropLeaf()
 																		} else if mc.InlineFrames() && mc.Realm() == fp.Realm() && mc.CrossRealmEpoch() == crossRealmEpoch {
-																			if ml := mc.Leaf(); ml != nil && ml.Kind() >= heap.LeafThisProp && ml.Kind() != heap.LeafThisPropCall {
+																			if ml := mc.LeafFast(); ml != nil && ml.Kind() >= heap.LeafThisProp && ml.Kind() != heap.LeafThisPropCall {
 																				if validateExec {
 																					ag.active.checkLeafThisPropCall(c, f, tv, to, e, po, e2)
 																				}
@@ -3819,7 +3819,7 @@ outer:
 							} else if heap.PollerInterrupted(&ag.space.Poller) {
 								break
 							}
-							if c.SimpleNewWrapper() != nil {
+							if c.HasSimpleNewWrapper() {
 								break
 							}
 							callerIdx := uint(n - 1)
@@ -5177,7 +5177,7 @@ outer:
 						if c := fn.Code(); c != nil && c.InlineFrames() && c.Realm() == fp.Realm() && c.CrossRealmEpoch() == crossRealmEpoch {
 							n := ag.frames.depth
 							if uint(n) < maxFrames {
-								if leaf := c.Leaf(); leaf != nil {
+								if leaf := c.LeafFast(); leaf != nil {
 									lk := leaf.Kind()
 									if lk <= heap.LeafReturnParam {
 										if validateExec {
@@ -5239,7 +5239,7 @@ outer:
 								} else if heap.PollerInterrupted(&ag.space.Poller) {
 									break
 								}
-								if c.SimpleNewWrapper() != nil {
+								if c.HasSimpleNewWrapper() {
 									break
 								}
 								callerIdx := uint(n - 1)

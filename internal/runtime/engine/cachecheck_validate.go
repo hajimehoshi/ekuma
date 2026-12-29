@@ -307,7 +307,7 @@ func (cx *ExecutionContext) checkLeafThisPropIndex(c *heap.FuncProto, f *heap.Ob
 func (cx *ExecutionContext) checkLeafThisPropSetGlobal(c *heap.FuncProto, f *heap.Object, tv heap.Value, to *heap.Object, e *heap.CacheEntry) {
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
-	rcx.checkGlobalHit(c, 1, c.Keys()[c.Code()[1].B], c.Leaf().Global(), false)
+	rcx.checkGlobalHit(c, 1, c.Keys()[c.Code()[1].B], c.LeafFast().Global(), false)
 	rcx.checkStoreHit(c, 2, tv, c.Keys()[c.Code()[2].B], to, e.Slot())
 }
 
@@ -315,7 +315,7 @@ func (cx *ExecutionContext) checkLeafThisPropBitGlobal(c *heap.FuncProto, f *hea
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafFast().Global(), false)
 	rcx.checkStoreHit(c, 4, tv, c.Keys()[c.Code()[4].B], to, e2.Slot())
 }
 
@@ -328,15 +328,15 @@ func (cx *ExecutionContext) checkLeafThisPropBitOrEqGlobal(c *heap.FuncProto, f 
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
-	rcx.checkGlobalHit(c, 8, c.Keys()[c.Code()[8].B], c.Leaf().Global2(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafFast().Global(), false)
+	rcx.checkGlobalHit(c, 8, c.Keys()[c.Code()[8].B], c.LeafFast().Global2(), false)
 }
 
 func (cx *ExecutionContext) checkLeafThisPropCmpGlobalProp(c *heap.FuncProto, f *heap.Object, tv heap.Value, to *heap.Object, e1 *heap.CacheEntry, gv heap.Value, goObj *heap.Object, e2 *heap.CacheEntry) {
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e1)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafFast().Global(), false)
 	rcx.checkEntryRead(c, 3, gv, goObj, c.Keys()[c.Code()[3].C], e2)
 }
 
@@ -351,7 +351,7 @@ func (cx *ExecutionContext) checkLeafThisPropSelect(c *heap.FuncProto, f *heap.O
 	cx.checkLeafBasic(c, f)
 	rcx := cx.contextOf(c.Realm())
 	rcx.checkEntryRead(c, 1, tv, to, c.Keys()[c.Code()[1].C], e1)
-	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.Leaf().Global(), false)
+	rcx.checkGlobalHit(c, 2, c.Keys()[c.Code()[2].B], c.LeafFast().Global(), false)
 	rcx.checkEntryRead(c, 3, gv, goObj, c.Keys()[c.Code()[3].C], e2)
 	selPC := 7
 	if eq {
@@ -368,7 +368,7 @@ func (cx *ExecutionContext) checkSimpleCtorInstance(fp *heap.FuncProto, pc int, 
 		panic(validationFailure(fp, pc, "SimpleCtor shortcut used on constructor with class fields"))
 	}
 	cx.checkInstanceShape(fp, pc, proto, fnCode.Realm(), root)
-	sc := fnCode.SimpleCtor()
+	sc := fnCode.SimpleCtorValidate()
 	if sc == nil {
 		panic(validationFailure(fp, pc, "SimpleCtor shortcut used without SimpleCtor metadata"))
 	}
@@ -399,7 +399,7 @@ func (cx *ExecutionContext) checkSimpleCtorInstance(fp *heap.FuncProto, pc int, 
 func (cx *ExecutionContext) checkForwardCtor(fp *heap.FuncProto, pc int, fnCode *heap.FuncProto, root *heap.Shape, proto, applyFn, target *heap.Object, finalShape *heap.Shape, inst *heap.Object) {
 	cx.checkFuncEpoch(fnCode, 0)
 	cx.checkFuncEpoch(heap.ObjectFn(target).Code(), 0)
-	fc := fnCode.ForwardCtor()
+	fc := fnCode.ForwardCtorValidate()
 	if fc == nil {
 		panic(validationFailure(fp, pc, "ForwardCtor shortcut used without ForwardCtor metadata"))
 	}
@@ -420,7 +420,7 @@ func (cx *ExecutionContext) checkForwardCtor(fp *heap.FuncProto, pc int, fnCode 
 func (cx *ExecutionContext) checkSimpleNewWrapper(c *heap.FuncProto, ctor, proto *heap.Object, fnCode *heap.FuncProto, root, finalShape *heap.Shape, inst *heap.Object) {
 	cx.checkFuncEpoch(c, 0)
 	cx.checkFuncEpoch(fnCode, 0)
-	nw := c.SimpleNewWrapper()
+	nw := c.SimpleNewWrapperValidate()
 	if nw == nil {
 		panic(validationFailure(c, 0, "SimpleNewWrapper shortcut used without metadata"))
 	}

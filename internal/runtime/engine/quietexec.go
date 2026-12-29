@@ -61,7 +61,7 @@ func (cx *ExecutionContext) quietDelete(v, key heap.Value, strict bool) (heap.Va
 			return heap.Value{}, false
 		}
 		if heap.SpaceCrossRealmProtoEpoch(cx.space) != epoch {
-			cx.agent.syncFuncEpoch(cx.agent.frames.top().fp)
+			cx.agent.frames.top().fp.SyncSpaceEpoch(cx.space)
 		}
 		return heap.True, true
 	}
@@ -73,7 +73,7 @@ func (cx *ExecutionContext) quietDelete(v, key heap.Value, strict bool) (heap.Va
 	}
 	deleted, handled := heap.SpaceDeletePlainNamed(cx.space, o, heap.ValueRawObject(key))
 	if heap.SpaceCrossRealmProtoEpoch(cx.space) != epoch {
-		cx.agent.syncFuncEpoch(cx.agent.frames.top().fp)
+		cx.agent.frames.top().fp.SyncSpaceEpoch(cx.space)
 	}
 	if !handled || !deleted && strict {
 		return heap.Value{}, false

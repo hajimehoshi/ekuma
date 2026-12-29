@@ -1118,7 +1118,7 @@ func (cx *ExecutionContext) addClassElement(ctor *heap.Object, key, v, v2 heap.V
 
 // initFields defines the instance elements of the class ctor on this.
 func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
-	fields := heap.ObjectFn(ctor).Fields()
+	fields := heap.ObjectFn(ctor).SyncedFields()
 	// Private methods and accessors exist before any field initializer runs.
 	checked := false
 	for i := range fields {

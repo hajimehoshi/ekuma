@@ -4,9 +4,8 @@
 package heap
 
 import (
-	"weak"
-
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -162,6 +161,7 @@ type forwardCtorEntry struct {
 // forwardCtor describes a constructor whose body is `this.<methodKey>.apply(this, arguments)`
 // followed by returning `this` (or `undefined`).
 type forwardCtor struct {
+	owner      *FuncProto
 	methodKey  *Object
 	applyKey   *Object
 	applyRef   *Value
@@ -276,7 +276,7 @@ type FuncProto struct {
 
 	// fieldCaches tracks live classFields owned by constructors sharing this FuncProto so
 	// PruneInlineCaches and ClearInlineCaches can evict stale ClassElement.Cache entries.
-	fieldCaches []weak.Pointer[classFields]
+	fieldCaches cache.WeakList[classFields]
 
 	// plainFunction is the initial state of ordinary closures without upvalues.
 	plainFunction *Function
@@ -341,41 +341,110 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 	return p
 }
 
-func (p *FuncProto) Name() wtf8.String                   { return p.name }
-func (p *FuncProto) Code() []bytecode.Instr              { return p.code }
-func (p *FuncProto) SetCode(code []bytecode.Instr)       { p.code = code }
-func (p *FuncProto) Consts() []Value                     { return p.consts }
-func (p *FuncProto) Keys() []*Object                     { return p.keys }
-func (p *FuncProto) Caches() []PropCache                 { return p.caches }
-func (p *FuncProto) Protos() []*FuncProto                { return p.protos }
-func (p *FuncProto) Templates() []TemplateSite           { return p.templates }
-func (p *FuncProto) RegExps() []RegExpSite               { return p.regExps }
-func (p *FuncProto) ObjectLitShapes() []*Shape           { return p.objectLitShapes }
-func (p *FuncProto) Length() int                         { return p.length }
-func (p *FuncProto) Nparams() int                        { return p.nparams }
-func (p *FuncProto) ClearFrom() int                      { return p.clearFrom }
-func (p *FuncProto) Nclear() int                         { return p.nclear }
-func (p *FuncProto) Nregs() int                          { return p.nregs }
-func (p *FuncProto) Strict() bool                        { return p.strict }
-func (p *FuncProto) IsGenerator() bool                   { return p.isGenerator }
-func (p *FuncProto) IsAsync() bool                       { return p.isAsync }
-func (p *FuncProto) IsDefaultConstructor() bool          { return p.isDefaultConstructor }
-func (p *FuncProto) NeedsExtra() bool                    { return p.needsExtra }
-func (p *FuncProto) LegacyCallerArguments() bool         { return p.legacyCallerArguments }
-func (p *FuncProto) Script() any                         { return p.script }
-func (p *FuncProto) SetScript(script any)                { p.script = script }
-func (p *FuncProto) Realm() *RealmPart                   { return p.realm }
-func (p *FuncProto) ThisReg() int32                      { return p.thisReg }
-func (p *FuncProto) ThisSloppy() bool                    { return p.thisSloppy }
-func (p *FuncProto) HeapRegs() bool                      { return p.heapRegs }
-func (p *FuncProto) InlineFrames() bool                  { return p.inlineFrames }
-func (p *FuncProto) InlineNew() bool                     { return p.inlineNew }
-func (p *FuncProto) PlainReturn() bool                   { return p.plainReturn }
-func (p *FuncProto) ReturnedProperty() *PropCache        { return p.returnedProperty }
-func (p *FuncProto) SimpleCtor() *simpleCtor             { return p.simpleCtor }
-func (p *FuncProto) ForwardCtor() *forwardCtor           { return p.forwardCtor }
-func (p *FuncProto) SimpleNewWrapper() *simpleNewWrapper { return p.simpleNewWrapper }
-func (p *FuncProto) Leaf() *LeafInfo                     { return p.leaf }
+func (p *FuncProto) Name() wtf8.String             { return p.name }
+func (p *FuncProto) Code() []bytecode.Instr        { return p.code }
+func (p *FuncProto) SetCode(code []bytecode.Instr) { p.code = code }
+func (p *FuncProto) Consts() []Value               { return p.consts }
+func (p *FuncProto) Keys() []*Object               { return p.keys }
+
+// IsPrepared reports whether p's inline caches have been allocated by Prepare.
+func (p *FuncProto) IsPrepared() bool { return p.caches != nil }
+
+func (p *FuncProto) Caches() []PropCache {
+	if ValidateExec {
+		p.checkCrossRealmEpoch()
+	}
+	return p.caches
+}
+func (p *FuncProto) Protos() []*FuncProto        { return p.protos }
+func (p *FuncProto) Templates() []TemplateSite   { return p.templates }
+func (p *FuncProto) RegExps() []RegExpSite       { return p.regExps }
+func (p *FuncProto) ObjectLitShapes() []*Shape   { return p.objectLitShapes }
+func (p *FuncProto) Length() int                 { return p.length }
+func (p *FuncProto) Nparams() int                { return p.nparams }
+func (p *FuncProto) ClearFrom() int              { return p.clearFrom }
+func (p *FuncProto) Nclear() int                 { return p.nclear }
+func (p *FuncProto) Nregs() int                  { return p.nregs }
+func (p *FuncProto) Strict() bool                { return p.strict }
+func (p *FuncProto) IsGenerator() bool           { return p.isGenerator }
+func (p *FuncProto) IsAsync() bool               { return p.isAsync }
+func (p *FuncProto) IsDefaultConstructor() bool  { return p.isDefaultConstructor }
+func (p *FuncProto) NeedsExtra() bool            { return p.needsExtra }
+func (p *FuncProto) LegacyCallerArguments() bool { return p.legacyCallerArguments }
+func (p *FuncProto) Script() any                 { return p.script }
+func (p *FuncProto) SetScript(script any)        { p.script = script }
+func (p *FuncProto) Realm() *RealmPart           { return p.realm }
+func (p *FuncProto) ThisReg() int32              { return p.thisReg }
+func (p *FuncProto) ThisSloppy() bool            { return p.thisSloppy }
+func (p *FuncProto) HeapRegs() bool              { return p.heapRegs }
+func (p *FuncProto) InlineFrames() bool          { return p.inlineFrames }
+func (p *FuncProto) InlineNew() bool             { return p.inlineNew }
+func (p *FuncProto) PlainReturn() bool           { return p.plainReturn }
+
+// SyncEpoch prunes p's inline caches if the space's cross-realm prototype epoch has advanced.
+func (p *FuncProto) SyncEpoch() {
+	if p.realm != nil && p.realm.Space != nil && p.crossRealmEpoch != p.realm.Space.crossRealmProtoEpoch {
+		p.PruneInlineCaches()
+	}
+}
+
+// SyncSpaceEpoch prunes p's inline caches if sp's cross-realm prototype epoch has advanced.
+func (p *FuncProto) SyncSpaceEpoch(sp *Space) {
+	if p.crossRealmEpoch != sp.crossRealmProtoEpoch {
+		p.PruneInlineCaches()
+	}
+}
+
+func (p *FuncProto) ReturnedProperty() *PropCache {
+	p.SyncEpoch()
+	return p.returnedProperty
+}
+
+func (p *FuncProto) SimpleCtor() *simpleCtor {
+	p.SyncEpoch()
+	return p.simpleCtor
+}
+
+// ResolveSimpleCtor validates and caches p's simple constructor final shape for root and proto,
+// keeping p's cross-realm epoch synchronized across lazy materialization.
+func (p *FuncProto) ResolveSimpleCtor(root *Shape, proto *Object, epoch uint64) *Shape {
+	p.SyncEpoch()
+	sc := p.simpleCtor
+	if sc == nil {
+		return nil
+	}
+	finalShape := resolveSimpleCtor(sc, root, proto, epoch)
+	p.SyncEpoch()
+	return finalShape
+}
+
+func (p *FuncProto) ForwardCtor() *forwardCtor {
+	p.SyncEpoch()
+	return p.forwardCtor
+}
+
+func (p *FuncProto) SimpleNewWrapper() *simpleNewWrapper {
+	p.SyncEpoch()
+	return p.simpleNewWrapper
+}
+
+// HasSimpleNewWrapper reports whether p has a simpleNewWrapper shortcut without syncing epochs.
+func (p *FuncProto) HasSimpleNewWrapper() bool {
+	return p.simpleNewWrapper != nil
+}
+
+func (p *FuncProto) Leaf() *LeafInfo {
+	p.SyncEpoch()
+	return p.leaf
+}
+
+// LeafFast returns p's frameless leaf shortcut assuming its cross-realm epoch is already current.
+func (p *FuncProto) LeafFast() *LeafInfo {
+	if ValidateExec {
+		p.checkCrossRealmEpoch()
+	}
+	return p.leaf
+}
 
 // DropLeaf makes every later call of p run in a frame.
 func (p *FuncProto) DropLeaf() { p.leaf = nil }
@@ -386,7 +455,14 @@ func (p *FuncProto) LeafKind() LeafKind {
 	}
 	return p.leaf.kind
 }
-func (p *FuncProto) Globals() []GlobalCache  { return p.globals }
+
+func (p *FuncProto) Globals() []GlobalCache {
+	if ValidateExec {
+		p.checkCrossRealmEpoch()
+	}
+	return p.globals
+}
+
 func (p *FuncProto) CrossRealmEpoch() uint64 { return p.crossRealmEpoch }
 
 // registerClassFields records cf weakly on p so inline-cache pruning and clearing cover its
@@ -395,21 +471,7 @@ func (p *FuncProto) registerClassFields(poller poll.Poller, cf *classFields) {
 	if cf == nil {
 		return
 	}
-	if len(p.fieldCaches) == cap(p.fieldCaches) {
-		n := 0
-		var pacer poll.Pacer
-		for _, w := range p.fieldCaches {
-			pacer.Step(poller)
-			if w.Value() != nil {
-				p.fieldCaches[n] = w
-				n++
-			}
-		}
-		pacer.Flush(poller)
-		poll.Clear(poller, p.fieldCaches[n:])
-		p.fieldCaches = p.fieldCaches[:n]
-	}
-	p.fieldCaches = poll.Append(poller, p.fieldCaches, weak.Make(cf))
+	p.fieldCaches.Add(poller, cf)
 }
 
 // PruneInlineCaches evicts stale or foreign-realm inline-cache entries in p and records the
@@ -433,31 +495,19 @@ func (p *FuncProto) PruneInlineCaches() {
 		}
 	}
 	PollerFinishPollAt(&r.Poller, int64(len(p.globals)))
-	if len(p.fieldCaches) != 0 {
-		n := 0
-		for i := range p.fieldCaches {
-			PollerPollAtIndex(&r.Poller, int64(i))
-			cf := p.fieldCaches[i].Value()
-			if cf == nil {
-				continue
-			}
-			for j := range cf.elems {
-				PollerPollAtIndex(&r.Poller, int64(j))
-				r.prunePropCache(&cf.elems[j].Cache)
-			}
-			PollerFinishPollAt(&r.Poller, int64(len(cf.elems)))
-			p.fieldCaches[n] = p.fieldCaches[i]
-			n++
-		}
-		PollerFinishPollAt(&r.Poller, int64(len(p.fieldCaches)))
-		poll.Clear(&r.Poller, p.fieldCaches[n:])
-		p.fieldCaches = p.fieldCaches[:n]
+	if p.fieldCaches.Active() != 0 {
+		p.fieldCaches.ForEach(&r.Poller, func(cf *classFields) {
+			cf.pruneCaches(r)
+		})
 	}
 	if sc := p.simpleCtor; sc != nil && (sc.cachedEpoch != r.protoEpoch || !r.canCacheShape(&r.Poller, sc.cachedRoot) || !r.canCacheShape(&r.Poller, sc.cachedOut)) {
 		sc.clearCache()
 	}
 	if fc := p.forwardCtor; fc != nil {
 		fc.clearStale(r, r.protoEpoch)
+	}
+	if ValidateExec {
+		p.checkShortcutCaches(p.returnedProperty, p.leaf, p.simpleNewWrapper)
 	}
 	p.crossRealmEpoch = r.Space.crossRealmProtoEpoch
 }
@@ -467,31 +517,27 @@ func (p *FuncProto) ClearInlineCaches(poller poll.Poller) {
 	// Leaf and constructor shortcuts point into these slices.
 	poll.Clear(poller, p.caches)
 	poll.Clear(poller, p.globals)
-	if len(p.fieldCaches) != 0 {
-		n := 0
-		var pacer poll.Pacer
-		for _, w := range p.fieldCaches {
-			pacer.Step(poller)
-			cf := w.Value()
-			if cf == nil {
-				continue
-			}
+	if p.fieldCaches.Active() != 0 {
+		p.fieldCaches.ForEach(poller, func(cf *classFields) {
+			var pacer poll.Pacer
 			for j := range cf.elems {
 				pacer.Step(poller)
 				p.realm.clearPropCache(&cf.elems[j].Cache)
 			}
-			p.fieldCaches[n] = w
-			n++
-		}
-		pacer.Flush(poller)
-		poll.Clear(poller, p.fieldCaches[n:])
-		p.fieldCaches = p.fieldCaches[:n]
+			pacer.Flush(poller)
+			if p.realm != nil && p.realm.Space != nil {
+				cf.crossRealmEpoch = p.realm.Space.crossRealmProtoEpoch
+			}
+		})
 	}
 	if sc := p.simpleCtor; sc != nil {
 		sc.cachedRoot, sc.cachedOut, sc.cachedEpoch = nil, nil, 0
 	}
 	if fc := p.forwardCtor; fc != nil {
 		fc.clearAll()
+	}
+	if ValidateExec {
+		p.checkShortcutCaches(p.returnedProperty, p.leaf, p.simpleNewWrapper)
 	}
 	if p.realm != nil && p.realm.Space != nil {
 		p.crossRealmEpoch = p.realm.Space.crossRealmProtoEpoch
@@ -555,6 +601,9 @@ func (p *FuncProto) Prepare() {
 		caches := poll.MakeSlice[PropCache](poller, p.NumCaches)
 		p.globals = poll.MakeSlice[GlobalCache](poller, p.NumGlobalCaches)
 		p.caches = caches
+		if p.realm != nil && p.realm.Space != nil {
+			p.crossRealmEpoch = p.realm.Space.crossRealmProtoEpoch
+		}
 		p.inlineFrames = !p.heapRegs && !p.isClassConstructor
 		p.inlineNew = !p.heapRegs
 		p.plainReturn = len(p.code) < PollReturnCodeLen
@@ -611,6 +660,7 @@ func (p *FuncProto) Prepare() {
 			}
 			if sc.ForwardCtor != nil {
 				p.forwardCtor = &forwardCtor{
+					owner:     p,
 					methodKey: p.keys[sc.ForwardCtor.MethodKey],
 					applyKey:  p.keys[sc.ForwardCtor.ApplyKey],
 				}

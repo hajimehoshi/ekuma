@@ -1417,10 +1417,10 @@ func SpaceDeletePlainNamed(sp *Space, o, key *Object) (deleted, handled bool) {
 	return true, true
 }
 
-// ResolveSimpleCtor validates that assigning sc.fields onto a fresh instance with root shape and
+// resolveSimpleCtor validates that assigning sc.fields onto a fresh instance with root shape and
 // prototype proto cannot invoke prototype setters or fail on non-writable prototype properties,
 // and returns the final shared shape (cached on sc for the current epoch).
-func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64) *Shape {
+func resolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64) *Shape {
 	sc.clearCache()
 	if root.family != OrdinaryRoot || root.private {
 		return nil
@@ -1518,6 +1518,9 @@ func (fc *forwardCtor) removeSlot(slot int) {
 // root shape. It returns the target method and, when the target is a simpleCtor, its resolved
 // final instance shape.
 func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint64) (*Object, *Shape) {
+	if fc.owner != nil {
+		fc.owner.SyncEpoch()
+	}
 	if fc.applyEpoch == epoch && fc.applyRef != nil && fc.applyRef.o == applyFn {
 		fnShape := root.realm.shapes.function
 		//ekuma:bounded-loop scans fixed-size forwardCtor.entries array
@@ -1548,21 +1551,25 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 		if slot >= 0 {
 			fc.removeSlot(slot)
 		}
+		if fc.owner != nil {
+			fc.owner.SyncEpoch()
+		}
 		return nil, nil
 	}
 	curEpoch := r.protoEpoch
 	var finalShape *Shape
-	if sc := m.fn.code.simpleCtor; sc != nil {
+	if sc := m.fn.code.SimpleCtor(); sc != nil {
 		finalShape = sc.cachedOut
 		if sc.cachedRoot != root || sc.cachedEpoch != curEpoch {
-			finalShape = ResolveSimpleCtor(sc, root, proto, curEpoch)
+			finalShape = m.fn.code.ResolveSimpleCtor(root, proto, curEpoch)
 		}
 	}
 	// resolveTarget and ResolveSimpleCtor may materialize a lazy function and advance epochs.
-	if m.fn.code.crossRealmEpoch != r.Space.crossRealmProtoEpoch {
-		m.fn.code.PruneInlineCaches()
-	}
+	m.fn.code.SyncEpoch()
 	fc.cache(r, slot, root, finalShape, proto, m, applyFn, methodRef, applyRef, r.protoEpoch)
+	if fc.owner != nil {
+		fc.owner.SyncEpoch()
+	}
 	return m, finalShape
 }
 

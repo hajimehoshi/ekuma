@@ -15,6 +15,21 @@ type classFields struct {
 
 	//ekuma:retention-policy maps only private accessor keys already stored in elems; lifetime matches class constructor
 	accessors map[*Object]int
+
+	// crossRealmEpoch is the SpaceCrossRealmProtoEpoch at which elems' inline caches were last
+	// known to be free of foreign-realm references.
+	crossRealmEpoch uint64
+}
+
+func (cf *classFields) pruneCaches(r *RealmPart) {
+	for j := range cf.elems {
+		PollerPollAtIndex(&r.Poller, int64(j))
+		r.prunePropCache(&cf.elems[j].Cache)
+	}
+	PollerFinishPollAt(&r.Poller, int64(len(cf.elems)))
+	if r.Space != nil {
+		cf.crossRealmEpoch = r.Space.crossRealmProtoEpoch
+	}
 }
 
 // Function is the state of a callable object.
@@ -81,6 +96,29 @@ func (f *Function) Fields() []ClassElement {
 	return f.fields.elems
 }
 
+// SyncedFields returns the class elements added to every instance of f after pruning any
+// stale cross-realm inline caches when the space's cross-realm prototype epoch has advanced.
+func (f *Function) SyncedFields() []ClassElement {
+	cf := f.fields
+	if cf == nil {
+		return nil
+	}
+	if f.code != nil && f.code.realm != nil && f.code.realm.Space != nil {
+		r := f.code.realm
+		if cf.crossRealmEpoch != r.Space.crossRealmProtoEpoch {
+			cf.pruneCaches(r)
+		}
+	}
+	return cf.elems
+}
+
+func (f *Function) currentCrossRealmEpoch() uint64 {
+	if f.code != nil && f.code.realm != nil && f.code.realm.Space != nil {
+		return f.code.realm.Space.crossRealmProtoEpoch
+	}
+	return 0
+}
+
 func (f *Function) SetHome(home *Object)        { f.home = home }
 func (f *Function) SetConstructor(v bool)       { f.constructor = v }
 func (f *Function) Scopes() *[]*Object          { return f.scopes }
@@ -91,7 +129,8 @@ func (f *Function) SetFields(poller poll.Poller, fields []ClassElement) {
 		return
 	}
 	f.fields = &classFields{
-		elems: fields,
+		elems:           fields,
+		crossRealmEpoch: f.currentCrossRealmEpoch(),
 	}
 	if f.code != nil {
 		f.code.registerClassFields(poller, f.fields)
@@ -102,7 +141,9 @@ func (f *Function) SetScript(script any) { f.script = script }
 // EnsureAccessorIndex returns the private accessor index map for f's fields, building it on first use.
 func (f *Function) EnsureAccessorIndex(poller poll.Poller) map[*Object]int {
 	if f.fields == nil {
-		f.fields = &classFields{}
+		f.fields = &classFields{
+			crossRealmEpoch: f.currentCrossRealmEpoch(),
+		}
 		if f.code != nil {
 			f.code.registerClassFields(poller, f.fields)
 		}
@@ -126,7 +167,8 @@ func (f *Function) EnsureAccessorIndex(poller poll.Poller) map[*Object]int {
 func (f *Function) AddField(poller poll.Poller, e ClassElement) {
 	if f.fields == nil {
 		f.fields = &classFields{
-			elems: []ClassElement{e},
+			elems:           []ClassElement{e},
+			crossRealmEpoch: f.currentCrossRealmEpoch(),
 		}
 		if f.code != nil {
 			f.code.registerClassFields(poller, f.fields)

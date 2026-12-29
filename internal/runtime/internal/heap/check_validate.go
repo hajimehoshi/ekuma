@@ -144,3 +144,53 @@ func ObjectCheckArrayInvariants(o *Object) {
 		}
 	}
 }
+
+func (p *FuncProto) checkCrossRealmEpoch() {
+	if p.caches != nil && p.realm != nil && p.realm.Space != nil && p.crossRealmEpoch != p.realm.Space.crossRealmProtoEpoch {
+		panic("storage: FuncProto inline cache accessed with stale crossRealmEpoch")
+	}
+}
+
+func (p *FuncProto) SimpleCtorValidate() *simpleCtor {
+	p.checkCrossRealmEpoch()
+	return p.simpleCtor
+}
+
+func (p *FuncProto) ForwardCtorValidate() *forwardCtor {
+	p.checkCrossRealmEpoch()
+	return p.forwardCtor
+}
+
+func (p *FuncProto) SimpleNewWrapperValidate() *simpleNewWrapper {
+	p.checkCrossRealmEpoch()
+	return p.simpleNewWrapper
+}
+
+func (p *FuncProto) checkShortcutCaches(retProp *PropCache, leaf *LeafInfo, nw *simpleNewWrapper) {
+	if p.realm == nil {
+		return
+	}
+	if retProp != nil {
+		p.realm.CheckPropCache(retProp)
+	}
+	if leaf != nil {
+		for _, c := range [...]*PropCache{leaf.cache, leaf.cache2, leaf.cache3, leaf.cache4} {
+			if c != nil {
+				p.realm.CheckPropCache(c)
+			}
+		}
+		for _, g := range [...]*GlobalCache{leaf.global, leaf.global2} {
+			if g != nil {
+				p.realm.CheckGlobalCache(g)
+			}
+		}
+	}
+	if nw != nil {
+		if nw.site != nil {
+			p.realm.CheckPropCache(nw.site)
+		}
+		if nw.global != nil {
+			p.realm.CheckGlobalCache(nw.global)
+		}
+	}
+}

@@ -1022,6 +1022,7 @@ func TestSlotReallocBackingCollected(t *testing.T) {
 	gHit := r.Intern("gHit")
 	heap.SpaceAdd(sp, global, gHit, heap.Number(77), heap.FlagsData)
 	gl := heap.RealmLookup(r, global, gHit)
+	fp.SyncEpoch()
 	heap.RealmCacheGlobalSlot(r, &fp.Globals()[0], global, gl.Holder(), gl.Prop())
 
 	protoBacking := heap.ObjectSlotsWeakForTest(proto)
@@ -1051,9 +1052,11 @@ func TestSlotReallocBackingCollected(t *testing.T) {
 	lexHit := r.Intern("lexHit")
 	heap.SpaceAdd(sp, globalLex, lexHit, heap.Number(88), heap.FlagsData)
 	ll := heap.RealmLookup(r, globalLex, lexHit)
+	fp.SyncEpoch()
 	heap.RealmCacheGlobalSlot(r, &fp.Globals()[0], global, ll.Holder(), ll.Prop())
 
 	lexBacking := heap.ObjectSlotsWeakForTest(globalLex)
+	globalShapeBefore := heap.ObjectShape(global)
 	epochBefore = heap.SpaceCrossRealmProtoEpoch(sp)
 	for i := range 32 {
 		k := r.Intern(wtf8.String("lexGrow" + strconv.Itoa(i)))
@@ -1062,9 +1065,11 @@ func TestSlotReallocBackingCollected(t *testing.T) {
 	if heap.SpaceCrossRealmProtoEpoch(sp) == epochBefore {
 		t.Error("expected crossRealmProtoEpoch to advance on globalLex slot growth")
 	}
-	if fp.Globals()[0].Shape() != heap.ObjectShape(global) {
+	if heap.ObjectShape(global) != globalShapeBefore {
 		t.Fatal("expected global.shape to remain unchanged during globalLex growth")
 	}
+	fp.PruneInlineCaches()
+	waitValueNil(t, lexBacking, "GlobalCache same-shape globalLex reallocated slot backing")
 
 	// Re-seed CacheProto and grow proto's slots via SpaceAdd.
 	l = heap.RealmLookup(r, child, hitKey)
@@ -1080,7 +1085,6 @@ func TestSlotReallocBackingCollected(t *testing.T) {
 	}
 
 	fp.PruneInlineCaches()
-	waitValueNil(t, lexBacking, "GlobalCache same-shape globalLex reallocated slot backing")
 	waitValueNil(t, protoGrowBacking, "CacheProto grown slot backing")
 	runtime.KeepAlive(fp)
 	runtime.KeepAlive(proto)
