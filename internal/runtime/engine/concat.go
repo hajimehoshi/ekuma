@@ -16,7 +16,8 @@ import (
 
 // AffixString adds an ASCII prefix and suffix to s, throwing if the result is too long.
 func (cx *ExecutionContext) AffixString(prefix, s, suffix wtf8.String) wtf8.String {
-	if len(s) > limits.MaxStringLength-len(prefix)-len(suffix) {
+	maxLen := limits.StringLength()
+	if len(prefix)+len(suffix) > maxLen || len(s) > maxLen-len(prefix)-len(suffix) {
 		cx.ThrowRangeError("invalid string length")
 	}
 	n := len(prefix) + len(s) + len(suffix)
@@ -50,13 +51,15 @@ const minExclusiveCapacity = 64
 // Concat returns the concatenation of the strings a and b.
 func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 	if sb := heap.TailBuilder(heap.ValueRawObject(a)); sb != nil {
+		maxLen := limits.StringLength()
 		// An ASCII suffix cannot join a surrogate pair.
 		if heap.ObjectIsKnownASCII(heap.ValueRawObject(b)) {
 			y := heap.ObjectRawString(heap.ValueRawObject(b))
 			if y == "" {
 				return a
 			}
-			if len(y) > limits.MaxStringLength-len(heap.ObjectRawString(heap.ValueRawObject(a))) {
+			aLen := len(heap.ObjectRawString(heap.ValueRawObject(a)))
+			if aLen > maxLen || len(y) > maxLen-aLen {
 				cx.ThrowRangeError("invalid string length")
 			}
 			oldCap := sb.Room()
@@ -67,7 +70,8 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 			if n == 0 {
 				return a
 			}
-			if n > limits.MaxStringLength-len(heap.ObjectRawString(heap.ValueRawObject(a))) {
+			aLen := len(heap.ObjectRawString(heap.ValueRawObject(a)))
+			if aLen > maxLen || n > maxLen-aLen {
 				cx.ThrowRangeError("invalid string length")
 				// ThrowRangeError does not return. Returning keeps b's bits out of what
 				// Concat saves on entry.
@@ -80,12 +84,14 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 		}
 	}
 	if d := heap.DequeBuilder(heap.ValueRawObject(b)); d != nil {
+		maxLen := limits.StringLength()
 		if heap.ObjectIsKnownASCII(heap.ValueRawObject(a)) {
 			x := heap.ObjectRawString(heap.ValueRawObject(a))
 			if x == "" {
 				return b
 			}
-			if len(x) > limits.MaxStringLength-len(heap.ObjectRawString(heap.ValueRawObject(b))) {
+			bLen := len(heap.ObjectRawString(heap.ValueRawObject(b)))
+			if bLen > maxLen || len(x) > maxLen-bLen {
 				cx.ThrowRangeError("invalid string length")
 			}
 			oldCap := d.BackingCap()
@@ -96,7 +102,8 @@ func (cx *ExecutionContext) Concat(a, b heap.Value) heap.Value {
 			if n == 0 {
 				return b
 			}
-			if n > limits.MaxStringLength-len(heap.ObjectRawString(heap.ValueRawObject(b))) {
+			bLen := len(heap.ObjectRawString(heap.ValueRawObject(b)))
+			if bLen > maxLen || n > maxLen-bLen {
 				cx.ThrowRangeError("invalid string length")
 				return heap.Undefined
 			}
@@ -131,6 +138,9 @@ func (cx *ExecutionContext) concatShort(a heap.Value, aN int, b heap.Value, bN i
 	if !ok {
 		return heap.Value{}, false
 	}
+	if n > limits.StringLength() {
+		cx.ThrowRangeError("invalid string length")
+	}
 	return heap.RealmPackedShortString(&cx.realm.realmPart, data, n), true
 }
 
@@ -143,8 +153,9 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 	if y == "" && a.IsString() {
 		return a
 	}
-	if len(y) > limits.MaxStringLength-len(x) {
-		if !wtf8.JoinsPair(x, y) || len(y)-2 > limits.MaxStringLength-len(x) {
+	maxLen := limits.StringLength()
+	if len(x) > maxLen || len(y) > maxLen-len(x) {
+		if !wtf8.JoinsPair(x, y) || len(x)-2 > maxLen || len(y) > maxLen-(len(x)-2) {
 			cx.ThrowRangeError("invalid string length")
 		}
 	}
@@ -267,7 +278,8 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 // ASCII bytes y.
 func (cx *ExecutionContext) concatStringASCIIBytes(a heap.Value, y []byte) heap.Value {
 	aN := a.StringByteLength()
-	if len(y) > limits.MaxStringLength-aN {
+	maxLen := limits.StringLength()
+	if aN > maxLen || len(y) > maxLen-aN {
 		cx.ThrowRangeError("invalid string length")
 	}
 	n := aN + len(y)
@@ -352,7 +364,8 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a heap.Value, y []byte) heap.
 // non-empty string b.
 func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b heap.Value) heap.Value {
 	bN := b.StringByteLength()
-	if len(x) > limits.MaxStringLength-bN {
+	maxLen := limits.StringLength()
+	if bN > maxLen || len(x) > maxLen-bN {
 		cx.ThrowRangeError("invalid string length")
 	}
 	n := len(x) + bN
@@ -429,8 +442,10 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b heap.Value) heap.
 
 // ConcatStrings returns the concatenation of the strings parts.
 func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
+	maxLen := limits.StringLength()
 	if len(parts) >= 2 && heap.TailBuilder(heap.ValueRawObject(parts[0])) == nil && heap.DequeBuilder(heap.ValueRawObject(parts[len(parts)-1])) == nil {
 		var buf [heap.MaxStackConcatBytes]byte
+		bufCap := min(len(buf), maxLen)
 		var written, nonEmpty int
 		last := -1
 		fast := true
@@ -441,7 +456,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			if nbytes == 0 {
 				continue
 			}
-			if written+nbytes > len(buf) {
+			if written+nbytes > bufCap {
 				fast = false
 				break
 			}
@@ -504,7 +519,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		}
 		// A lone surrogate occupies three bytes in WTF-8.
 		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].String(), p.String()) {
-			b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+			b := wtf8.LimitedBuilder{Limit: maxLen}
 			//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64) or stringPartsOnStack (16)
 			for _, part := range parts {
 				if data, sn, ok := part.PackedShortString(); ok {
@@ -518,7 +533,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			}
 			return cx.realmPart.NewBuilderString(&b.Builder)
 		}
-		if nbytes > limits.MaxStringLength-n {
+		if nbytes > maxLen-n {
 			cx.ThrowRangeError("invalid string length")
 		}
 		n += nbytes
@@ -632,13 +647,14 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 	return cx.newBuffered(parts, n, ca.Appends() >= heap.BufferAfter)
 }
 
-// checkConcatLength throws a RangeError if concatenating parts exceeds [limits.MaxStringLength].
+// checkConcatLength throws a RangeError if concatenating parts exceeds the active string length limit.
 func (cx *ExecutionContext) checkConcatLength(parts []heap.Value) {
+	maxLen := limits.StringLength()
 	var n int
 	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 	for _, p := range parts {
 		nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p)))
-		if nbytes > limits.MaxStringLength-n {
+		if nbytes > maxLen-n {
 			cx.checkConcatLengthSlow(parts)
 			return
 		}
@@ -647,6 +663,7 @@ func (cx *ExecutionContext) checkConcatLength(parts []heap.Value) {
 }
 
 func (cx *ExecutionContext) checkConcatLengthSlow(parts []heap.Value) {
+	maxLen := limits.StringLength()
 	var n, previousBytes int
 	last := -1
 	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
@@ -660,7 +677,7 @@ func (cx *ExecutionContext) checkConcatLengthSlow(parts []heap.Value) {
 		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].String(), p.String()) {
 			n -= 2
 		}
-		if nbytes > limits.MaxStringLength-n {
+		if nbytes > maxLen-n {
 			cx.ThrowRangeError("invalid string length")
 		}
 		n += nbytes
@@ -742,8 +759,9 @@ func (cx *ExecutionContext) concatenated(s wtf8.String, count heap.ConcatCount) 
 // holds a and receives the result. A result that is a new builder string is exclusively owned.
 func (cx *ExecutionContext) appendString(a, b heap.Value) heap.Value {
 	if heap.ObjectExtConcatCount(heap.ValueRawObject(a)).Appends() >= heap.BufferAfter {
+		maxLen := limits.StringLength()
 		aLen, bLen := a.StringByteLength(), b.StringByteLength()
-		if bLen > 0 && bLen <= limits.MaxStringLength-aLen && a.IsASCII() && b.IsASCII() {
+		if bLen > 0 && aLen <= maxLen && bLen <= maxLen-aLen && a.IsASCII() && b.IsASCII() {
 			sb := new(heap.StringBuf)
 			sb.Grow(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
 			sb.WriteString(&cx.Poller, string(heap.ObjectRawString(heap.ValueRawObject(a))))
@@ -764,11 +782,12 @@ func (cx *ExecutionContext) appendString(a, b heap.Value) heap.Value {
 // appendInPlace appends the string b to the string a, which is exclusively owned,
 // and reports whether it did.
 func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
+	maxLen := limits.StringLength()
 	if sb := heap.TailBuilder(heap.ValueRawObject(a)); sb != nil {
 		x := heap.ObjectRawString(heap.ValueRawObject(a))
 		if heap.ObjectIsKnownASCII(heap.ValueRawObject(b)) {
 			y := heap.ObjectRawString(heap.ValueRawObject(b))
-			if len(y) > limits.MaxStringLength-len(x) {
+			if len(x) > maxLen || len(y) > maxLen-len(x) {
 				cx.ThrowRangeError("invalid string length")
 				return false
 			}
@@ -777,7 +796,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			return true
 		}
 		if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
-			if n > limits.MaxStringLength-len(x) {
+			if len(x) > maxLen || n > maxLen-len(x) {
 				cx.ThrowRangeError("invalid string length")
 				return false
 			}
@@ -791,7 +810,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !sb.CanRewriteTail(3) {
 				return false
 			}
-			if len(y)-2 > limits.MaxStringLength-len(x) {
+			if len(x)-2 > maxLen || len(y) > maxLen-(len(x)-2) {
 				cx.ThrowRangeError("invalid string length")
 				return false
 			}
@@ -799,7 +818,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			heap.ObjectExtendExclusiveJoined(heap.ValueRawObject(a), cx, sb, len(x), y)
 			return true
 		}
-		if len(y) > limits.MaxStringLength-len(x) {
+		if len(x) > maxLen || len(y) > maxLen-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -814,7 +833,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 	x := heap.ObjectRawString(heap.ValueRawObject(a))
 	if heap.ObjectIsKnownASCII(heap.ValueRawObject(b)) {
 		y := heap.ObjectRawString(heap.ValueRawObject(b))
-		if len(y) > limits.MaxStringLength-len(x) {
+		if len(x) > maxLen || len(y) > maxLen-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -823,7 +842,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		return true
 	}
 	if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
-		if n > limits.MaxStringLength-len(x) {
+		if len(x) > maxLen || n > maxLen-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -837,7 +856,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !d.CanRewriteBack(3) {
 			return false
 		}
-		if len(y)-2 > limits.MaxStringLength-len(x) {
+		if len(x)-2 > maxLen || len(y) > maxLen-(len(x)-2) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -845,7 +864,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(), false)
 		return true
 	}
-	if len(y) > limits.MaxStringLength-len(x) {
+	if len(x) > maxLen || len(y) > maxLen-len(x) {
 		cx.ThrowRangeError("invalid string length")
 		return false
 	}
@@ -857,8 +876,9 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 // prependString returns b + a for a variable that held a, with a new deque marked exclusive.
 func (cx *ExecutionContext) prependString(a, b heap.Value) heap.Value {
 	if heap.ObjectExtConcatCount(heap.ValueRawObject(a)).Prepends() >= heap.BufferAfter {
+		maxLen := limits.StringLength()
 		aLen, bLen := a.StringByteLength(), b.StringByteLength()
-		if bLen > 0 && bLen <= limits.MaxStringLength-aLen && a.IsASCII() && b.IsASCII() {
+		if bLen > 0 && aLen <= maxLen && bLen <= maxLen-aLen && a.IsASCII() && b.IsASCII() {
 			d := heap.NewPrependBuf(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
 			d.Prepend(&cx.Poller, heap.ObjectRawString(heap.ValueRawObject(a)))
 			d.Prepend(&cx.Poller, b.String())
@@ -880,13 +900,14 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 	if d == nil {
 		return false
 	}
+	maxLen := limits.StringLength()
 	x := heap.ObjectRawString(heap.ValueRawObject(a))
 	if heap.ObjectIsKnownASCII(heap.ValueRawObject(b)) {
 		y := heap.ObjectRawString(heap.ValueRawObject(b))
 		if len(y) == 0 {
 			return true
 		}
-		if len(y) > limits.MaxStringLength-len(x) {
+		if len(x) > maxLen || len(y) > maxLen-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -898,7 +919,7 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 		if n == 0 {
 			return true
 		}
-		if n > limits.MaxStringLength-len(x) {
+		if len(x) > maxLen || n > maxLen-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -912,7 +933,7 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 		if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !d.CanRewriteFront(3) {
 			return false
 		}
-		if len(y)-2 > limits.MaxStringLength-len(x) {
+		if len(x)-2 > maxLen || len(y) > maxLen-(len(x)-2) {
 			cx.ThrowRangeError("invalid string length")
 			return false
 		}
@@ -920,7 +941,7 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(), true)
 		return true
 	}
-	if len(y) > limits.MaxStringLength-len(x) {
+	if len(x) > maxLen || len(y) > maxLen-len(x) {
 		cx.ThrowRangeError("invalid string length")
 		return false
 	}

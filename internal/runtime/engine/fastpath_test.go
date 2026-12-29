@@ -115,6 +115,7 @@ var fastPathCalls = map[string]bool{
 	"bits.Add64":                            true,
 	"bits.Mul64":                            true,
 	"numconv.InInt64Range":                  true,
+	"limits.StringLength":                   true,
 	"shortstrings.IsASCII":                  true,
 	"math.Float32frombits":                  true,
 	"math.Float32bits":                      true,

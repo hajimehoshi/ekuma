@@ -942,3 +942,124 @@ func TestBigIntConstructorBoundary(t *testing.T) {
 		}
 	})
 }
+
+const limitsPath = modulePath + "/internal/limits"
+
+// maxStringLengthConstUsers lists non-test functions outside internal/limits that intentionally
+// reference limits.MaxStringLength instead of the active runtime limits.StringLength() accessor.
+var maxStringLengthConstUsers = map[string]string{
+	"ekuma.VM.hostErrorMessage":                      "diagnostic host error message clipping must not truncate under shrunk JS string limits",
+	"ekuma.Realm.newSyntheticModule":                 "context-free host API panic invariant on export names",
+	"json.writer.appendNumber":                       "guards unchecked fast path that assumes unshrunk buffer capacity",
+	"json.writer.appendPrimitives":                   "guards unchecked fast path that assumes unshrunk buffer capacity",
+	"json.writer.serializeArray":                     "guards unchecked fast path that assumes unshrunk buffer capacity",
+	"parser.init":                                    "initializes parser-local maxTokenBytes test knob",
+	"runtime/engine.ExecutionContext.newErrorBacked": "diagnostic error message clipping must not truncate under shrunk JS string limits",
+	"runtime/engine.mustFitHostString":               "host-panic storage invariant for PanicOnOverflow and unpolled host strings",
+	"runtime/engine.SyntaxError.Error":               "diagnostic syntax error clipping must not truncate under shrunk JS string limits",
+	"runtime/engine.SyntaxError.messageWithPosition": "diagnostic syntax error clipping must not truncate under shrunk JS string limits",
+	"runtime/internal/heap.errorStackString":         "diagnostic stack trace formatting must not truncate under shrunk JS string limits",
+	"runtime/internal/heap.Object.cachesUTF16":       "32-bit stringPos cursor representation invariant on already-allocated strings",
+	"runtime/internal/heap.Object.substring":         "32-bit stringPos cursor representation invariant on already-allocated strings",
+}
+
+// maxBufferLengthConstUsers lists non-test functions outside internal/limits that intentionally
+// reference limits.MaxBufferLength instead of the active runtime limits.BufferLength() accessor.
+var maxBufferLengthConstUsers = map[string]string{
+	"ekuma.Realm.NewArrayBuffer": "context-free host API panic invariant on caller-supplied slice",
+}
+
+// TestMaxStringLengthBoundary checks that direct references to limits.MaxStringLength and
+// limits.MaxBufferLength in non-test packages outside internal/limits are confined to explicit
+// architectural/diagnostic allowlists so JS string and buffer creation paths always consult
+// limits.StringLength() and limits.BufferLength().
+func TestMaxStringLengthBoundary(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var limitsPkg *types.Package
+		for _, p := range prog.pkgs {
+			if p.path == limitsPath {
+				limitsPkg = p.pkg
+				break
+			}
+		}
+		if limitsPkg == nil {
+			t.Fatal("internal/limits package not found")
+		}
+
+		maxStrObj := limitsPkg.Scope().Lookup("MaxStringLength")
+		if maxStrObj == nil {
+			t.Fatal("limits.MaxStringLength not found")
+		}
+		maxBufObj := limitsPkg.Scope().Lookup("MaxBufferLength")
+		if maxBufObj == nil {
+			t.Fatal("limits.MaxBufferLength not found")
+		}
+
+		usedStrAllow := map[string]bool{}
+		usedBufAllow := map[string]bool{}
+		inspect := func(p *checkedPackage, node ast.Node, owner string) {
+			ast.Inspect(node, func(n ast.Node) bool {
+				id, ok := n.(*ast.Ident)
+				if !ok {
+					return true
+				}
+				switch used(p.info.Uses[id]) {
+				case maxStrObj:
+					if maxStringLengthConstUsers[owner] != "" {
+						usedStrAllow[owner] = true
+					} else {
+						t.Errorf("%v: %s references limits.MaxStringLength; use limits.StringLength() or allowlist architectural/diagnostic use",
+							p.fset.Position(id.Pos()), owner)
+					}
+				case maxBufObj:
+					if maxBufferLengthConstUsers[owner] != "" {
+						usedBufAllow[owner] = true
+					} else {
+						t.Errorf("%v: %s references limits.MaxBufferLength; use limits.BufferLength() or allowlist architectural/diagnostic use",
+							p.fset.Position(id.Pos()), owner)
+					}
+				}
+				return true
+			})
+		}
+
+		for _, p := range prog.pkgs {
+			if !strings.HasPrefix(p.path, modulePath) || p.path == limitsPath {
+				continue
+			}
+			for _, file := range p.files {
+				for _, decl := range file.Decls {
+					switch d := decl.(type) {
+					case *ast.GenDecl:
+						for _, spec := range d.Specs {
+							vs, ok := spec.(*ast.ValueSpec)
+							if !ok {
+								continue
+							}
+							for _, val := range vs.Values {
+								inspect(&p, val, p.pkg.Name()+".init")
+							}
+						}
+					case *ast.FuncDecl:
+						if d.Body == nil {
+							continue
+						}
+						inspect(&p, d.Body, shortOwner(&p, d))
+					}
+				}
+			}
+		}
+
+		for _, name := range slices.Sorted(maps.Keys(maxStringLengthConstUsers)) {
+			if !usedStrAllow[name] {
+				t.Errorf("%s needs no maxStringLengthConstUsers entry", name)
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(maxBufferLengthConstUsers)) {
+			if !usedBufAllow[name] {
+				t.Errorf("%s needs no maxBufferLengthConstUsers entry", name)
+			}
+		}
+	})
+}

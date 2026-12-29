@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/list"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -130,7 +131,7 @@ func initListFormat(cx *engine.ExecutionContext, ns *value.Object) {
 func listFormatFormat(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	lf := thisListFormat(cx, this, "format")
 	_, items := stringListValuesFromIterable(cx, arg(args, 0), false)
-	b := wtf8.LimitedBuilder{Limit: maxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 	if err := lf.f.FormatTo(cx, &b, items, maxListFormatParts); err != nil {
 		if errors.Is(err, list.ErrTooManyParts) {
 			cx.ThrowRangeError("too many list elements")

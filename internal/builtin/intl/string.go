@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -175,7 +176,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			}
 			return cx.Call(baseCaseMethod(cx), value)
 		}
-		mapped, ok := wtf8.MapWellFormedLimited(cx, value.String(), maxStringLength, func(_ poll.Poller, s string, rem int) (wtf8.BackedString, bool) {
+		mapped, ok := wtf8.MapWellFormedLimited(cx, value.String(), limits.StringLength(), func(_ poll.Poller, s string, rem int) (wtf8.BackedString, bool) {
 			m := caseMapper{
 				src:   s,
 				upper: upper,

@@ -1735,7 +1735,8 @@ func typedArrayJoinOverflows(n, live int, sep wtf8.String) bool {
 	if n <= 0 {
 		return false
 	}
-	if live > limits.MaxStringLength {
+	maxLen := limits.StringLength()
+	if live > maxLen {
 		return true
 	}
 	if n == 1 || len(sep) == 0 {
@@ -1747,7 +1748,7 @@ func typedArrayJoinOverflows(n, live int, sep wtf8.String) bool {
 	if wtf8.JoinsPair(sep, sep) {
 		step -= 2
 	}
-	rem := int64(limits.MaxStringLength) - int64(live)
+	rem := int64(maxLen) - int64(live)
 	if int64(len(sep)) > rem {
 		return true
 	}
@@ -1802,19 +1803,20 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 	case element.Uint32:
 		maxDigits = 10
 	}
-	if int64(sepTotal)+int64(live)*int64(maxDigits) <= 256 {
+	maxLen := limits.StringLength()
+	if int64(sepTotal)+int64(live)*int64(maxDigits) <= min(256, int64(maxLen)) {
 		return joinIntTypedArrayShort(cx, t, n, live, sep, typ, size)
 	}
 	perElem := 4
 	if typ == element.Uint8 || typ == element.Uint8Clamped {
 		perElem = 3
 	}
-	est := min(sepTotal+min(live, limits.MaxStringLength/perElem)*perElem, limits.MaxStringLength)
+	est := min(sepTotal+min(live, maxLen/perElem)*perElem, maxLen)
 	var sb poll.StringBuilder
 	sb.Grow(cx, min(est, poll.Interval))
 	var numBuf [16]byte
 	writeSep := func() {
-		if sb.Len()+len(sep) > limits.MaxStringLength {
+		if sb.Len()+len(sep) > maxLen {
 			cx.ThrowRangeError("invalid string length")
 		}
 		sb.WriteString(cx, sep)
@@ -1823,7 +1825,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 		if k > 0 {
 			writeSep()
 		}
-		if sb.Len()+len(num) > limits.MaxStringLength {
+		if sb.Len()+len(num) > maxLen {
 			cx.ThrowRangeError("invalid string length")
 		}
 		sb.Write(cx, num)
@@ -1854,7 +1856,7 @@ func joinIntTypedArray(cx *engine.ExecutionContext, t *value.TypedArray, n, live
 			}
 			lockedRunsStep(cx, t, 0, live, stepLimit, false, func(b []byte, i, j int) bool {
 				end := min(j, len(b)/size)
-				if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= limits.MaxStringLength {
+				if i < end && int64(sb.Len())+int64(end-i)*(sepLen+11) <= int64(maxLen) {
 					if (typ == element.Uint8 || typ == element.Uint8Clamped) && len(sep) <= 1 {
 						var chunk [256]byte
 						buf := chunk[:0]

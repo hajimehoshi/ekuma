@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
@@ -140,7 +141,7 @@ func (cx *ExecutionContext) repeatShort(s heap.Value, count int) (heap.Value, bo
 	}
 	data := heap.ValueShortStringBits(s)
 	repeated, repeatedN, ok := shortstrings.Repeat(data, n, count)
-	if !ok {
+	if !ok || repeatedN > limits.StringLength() {
 		return heap.Value{}, false
 	}
 	return heap.RealmPackedShortString(&cx.realm.realmPart, repeated, repeatedN), true
@@ -205,7 +206,7 @@ func (cx *ExecutionContext) padShort(s, fill heap.Value, need int, atStart bool)
 	} else {
 		data, n, ok = shortstrings.Concat(data, n, padding, paddingN)
 	}
-	if !ok {
+	if !ok || n > limits.StringLength() {
 		return heap.Value{}, false
 	}
 	if n == 1 && byte(data) < 0x80 {

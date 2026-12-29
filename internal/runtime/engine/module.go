@@ -436,12 +436,13 @@ func (m *Module) GetModuleNamespace() (heap.Value, error) {
 // SyntaxError.
 func (cx *ExecutionContext) ParseJSONModule(src string, hostDefined any) (*Module, error) {
 	v, err := cx.enterNoJobs(func() heap.Value {
-		if len(src) > limits.MaxStringLength {
+		maxLen := limits.StringLength()
+		if len(src) > maxLen {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if cx.realm.parseJSON != nil {
 			bs := wtf8.FromValidUTF8Backed(cx, src)
-			if len(bs.Str) > limits.MaxStringLength {
+			if len(bs.Str) > maxLen {
 				cx.ThrowRangeError("invalid string length")
 			}
 			return cx.realm.parseJSON(cx, bs)

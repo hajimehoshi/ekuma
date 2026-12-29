@@ -119,8 +119,9 @@ func (b *StringBuf) Grow(p *Poller, n int) {
 	} else {
 		newCap = max(cap(b.buf)+cap(b.buf)/2, len(b.buf)+n)
 	}
-	if newCap > limits.MaxStringLength && len(b.buf)+n <= limits.MaxStringLength {
-		newCap = limits.MaxStringLength
+	maxLen := limits.StringLength()
+	if newCap > maxLen && len(b.buf)+n <= maxLen {
+		newCap = maxLen
 	}
 	nb := poll.MakeSliceCap[byte](pollerOrBounded(p), len(b.buf), newCap)
 	Copy(p, nb, b.buf)
@@ -133,8 +134,9 @@ const maxDoubleCap = 1 << 20
 
 func (b *StringBuf) growDouble(p *Poller, need int) {
 	newCap := max(cap(b.buf)*2, len(b.buf)+need)
-	if newCap > limits.MaxStringLength && len(b.buf)+need <= limits.MaxStringLength {
-		newCap = limits.MaxStringLength
+	maxLen := limits.StringLength()
+	if newCap > maxLen && len(b.buf)+need <= maxLen {
+		newCap = maxLen
 	}
 	nb := poll.MakeSliceCap[byte](pollerOrBounded(p), len(b.buf), newCap)
 	Copy(p, nb, b.buf)
@@ -495,7 +497,8 @@ func RealmExtendTailASCII(r *RealmPart, a *Object, b Value, exclusive bool) (Val
 		return Value{o: a}, true
 	}
 	old := len(sb.buf)
-	if bLen > limits.MaxStringLength-old {
+	maxLen := limits.StringLength()
+	if old > maxLen || bLen > maxLen-old {
 		return Value{}, false
 	}
 	oldCap := sb.Room()
@@ -612,6 +615,7 @@ func appendASCIIPartToBuf(buf *[256]byte, written *int, v Value) (int, bool) {
 }
 
 func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) (Value, bool) {
+	maxLen := limits.StringLength()
 	var buf [256]byte
 	var written int
 	overflowIdx := -1
@@ -670,6 +674,9 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 		}
 		if overflowIdx == -1 {
 			PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
+			if written > maxLen {
+				return Value{}, false
+			}
 			return r.NewASCIIStringBytes(buf[:written]), true
 		}
 		PollerFinishPollAt(&r.Space.Poller, int64(overflowIdx+1))
@@ -688,7 +695,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			return Value{}, false
 		}
 		total += int64(len(ObjectRawString(e.o)))
-		if total > limits.MaxStringLength {
+		if total > int64(maxLen) {
 			PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 			return Value{}, false
 		}
@@ -801,7 +808,7 @@ type DequeBuf struct {
 // polling p before allocating large buffers.
 func NewDequeBuf(p *Poller, initialLen int) *DequeBuf {
 	slack := max(initialLen/4, 64)
-	c := min(max(64, initialLen+slack), limits.MaxStringLength)
+	c := max(initialLen, min(max(64, initialLen+slack), limits.StringLength()))
 	start := (c - initialLen) / 2
 	return &DequeBuf{
 		buf:         poll.MakeSlice[byte](pollerOrBounded(p), c),
@@ -816,7 +823,7 @@ func NewDequeBuf(p *Poller, initialLen int) *DequeBuf {
 // front slack for prepend chains, polling p before allocating large buffers.
 func NewPrependBuf(p *Poller, initialLen int) *DequeBuf {
 	slack := max(initialLen/4, 64)
-	c := min(max(64, initialLen+slack), limits.MaxStringLength)
+	c := max(initialLen, min(max(64, initialLen+slack), limits.StringLength()))
 	return &DequeBuf{
 		buf:         poll.MakeSlice[byte](pollerOrBounded(p), c),
 		start:       c,
@@ -871,8 +878,9 @@ func (d *DequeBuf) grow(p *Poller, pre, suf int) {
 	} else {
 		newCap = max(len(d.buf)+len(d.buf)/2, total+total/2, 64)
 	}
-	if newCap > limits.MaxStringLength {
-		newCap = max(total, limits.MaxStringLength)
+	maxLen := limits.StringLength()
+	if newCap > maxLen {
+		newCap = max(total, maxLen)
 	}
 	nb := poll.MakeSlice[byte](pollerOrBounded(p), newCap)
 	var newStart int

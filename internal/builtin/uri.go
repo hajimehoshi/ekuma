@@ -206,7 +206,7 @@ func uriDecode(cx *engine.ExecutionContext, s wtf8.String, preserveEscapeSet str
 	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return value.Undefined, false
 	}
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 	b.Grow(cx, min(len(s), uriRun))
 	for i := 0; i < len(s); {
 		i = uriDecodeRun(cx, &b, s, i, i+uriRun, preserveEscapeSet)
@@ -323,7 +323,7 @@ func unescape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
 	if wtf8.IndexByte(cx, s, '%') < 0 {
 		return value.Undefined, false
 	}
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 	b.Grow(cx, min(len(s), uriRun))
 	for i := 0; i < len(s); {
 		i = unescapeRun(cx, &b, s, i, i+uriRun)

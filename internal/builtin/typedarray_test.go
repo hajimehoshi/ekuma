@@ -242,7 +242,7 @@ func TestJoinBuilderOverflowIndex(t *testing.T) {
 		};
 		let errName = "none";
 		try { Array.prototype.join.call(arr, ","); } catch (e) { errName = e.name; }
-		errName + ":" + seen.join("-");
+		errName === "RangeError" ? seen.join("-") : errName;
 	`)
 	if err != nil {
 		t.Fatalf("ParseScript: %v", err)
@@ -251,8 +251,8 @@ func TestJoinBuilderOverflowIndex(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ScriptEvaluation: %v", err)
 	}
-	if got := string(v.String()); got != "RangeError:0-1" {
-		t.Errorf("join overflow result = %q, want RangeError:0-1", got)
+	if got := string(v.String()); got != "0-1" {
+		t.Errorf("join overflow result = %q, want 0-1 (with RangeError)", got)
 	}
 }
 

@@ -18,11 +18,15 @@ func joinSeparatorsOverflow(n int64, sep wtf8.String) bool {
 	if n <= 1 || len(sep) == 0 {
 		return false
 	}
+	limit := limits.StringLength()
+	if len(sep) > limit {
+		return true
+	}
 	step := len(sep)
 	if wtf8.JoinsPair(sep, sep) {
 		step -= 2
 	}
-	return n-2 > (int64(limits.StringLength())-int64(len(sep)))/int64(step)
+	return n-2 > (int64(limit)-int64(len(sep)))/int64(step)
 }
 
 // joinLenCounter tracks the WTF-8 byte length of a joined string without buffering its bytes,

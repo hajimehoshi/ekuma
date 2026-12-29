@@ -1264,7 +1264,7 @@ func (cx *ExecutionContext) setFuncName(f, k heap.Value, prefix int) {
 	var nameVal heap.Value
 	if prefix == bytecode.NamePrefixNone && !k.IsSymbol() {
 		nameVal = cx.ToStringValue(k)
-		if nameVal.StringByteLength() > limits.MaxStringLength {
+		if nameVal.StringByteLength() > limits.StringLength() {
 			cx.ThrowRangeError("invalid string length")
 		}
 	} else {
@@ -1275,7 +1275,7 @@ func (cx *ExecutionContext) setFuncName(f, k heap.Value, prefix int) {
 		case bytecode.NamePrefixSet:
 			name = cx.AffixString("set ", name, "")
 		default:
-			if len(name) > limits.MaxStringLength {
+			if len(name) > limits.StringLength() {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}

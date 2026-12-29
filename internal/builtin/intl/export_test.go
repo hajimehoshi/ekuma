@@ -3,15 +3,17 @@
 
 package intl
 
-import "github.com/hajimehoshi/ekuma/internal/intl/locale"
+import (
+	"github.com/hajimehoshi/ekuma/internal/intl/locale"
+	"github.com/hajimehoshi/ekuma/internal/limits"
+)
 
 // SetMaxStringLengthForTest overrides the string length limit for testing and returns a
 // function that restores the previous limit.
 func SetMaxStringLengthForTest(n int) func() {
-	prev := maxStringLength
-	maxStringLength = n
+	prev := limits.SetStringLength(n)
 	return func() {
-		maxStringLength = prev
+		limits.SetStringLength(prev)
 	}
 }
 

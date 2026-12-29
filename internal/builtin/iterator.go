@@ -1186,7 +1186,7 @@ func iteratorJoin(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		})
 	}
 	r := getIteratorDirect(cx, it)
-	sb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	sb := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 	first := true
 	var i int64
 	for {

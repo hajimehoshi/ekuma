@@ -395,20 +395,21 @@ func (cx *ExecutionContext) BigIntToStringBacked(v heap.Value, radix int) wtf8.B
 	n := wordBitLen(x.Bits())
 	// In a power-of-two radix 2^k, x has ceil(BitLen(x)/k) digits. In any other radix, it has
 	// more than (BitLen(x)-1)/log2(radix) digits.
+	maxLen := limits.StringLength()
 	if bits.OnesCount(uint(radix)) == 1 {
 		k := int64(bits.TrailingZeros(uint(radix)))
 		var sign int64
 		if x.Sign() < 0 {
 			sign = 1
 		}
-		if sign+(n+k-1)/k > limits.MaxStringLength {
+		if sign+(n+k-1)/k > int64(maxLen) {
 			cx.ThrowRangeError("invalid string length")
 		}
-	} else if float64(n-1)/math.Log2(float64(radix)) > limits.MaxStringLength {
+	} else if float64(n-1)/math.Log2(float64(radix)) > float64(maxLen) {
 		cx.ThrowRangeError("invalid string length")
 	}
 	s := numconv.FormatBigIntBacked(cx, x, radix)
-	if len(s.Str) > limits.MaxStringLength {
+	if len(s.Str) > maxLen {
 		cx.ThrowRangeError("invalid string length")
 	}
 	return s

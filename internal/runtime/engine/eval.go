@@ -809,7 +809,7 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 			params = cx.ToString(args[0])
 			body = cx.ToString(args[1])
 		default:
-			b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+			b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 			for i, a := range args[:len(args)-1] {
 				cx.PollAt(int64(i))
 				if i > 0 {

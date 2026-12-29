@@ -346,7 +346,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 			return heap.Undefined, false
 		}
 		if q.discard {
-			if !hasDollar || int64(len(text))+int64(len(rep))*int64(max(len(text), 1)) <= int64(limits.MaxStringLength) {
+			if !hasDollar || int64(len(text))+int64(len(rep))*int64(max(len(text), 1)) <= int64(limits.StringLength()) {
 				return heap.Undefined, true
 			}
 			return heap.Undefined, false
@@ -359,7 +359,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 		if !hasDollar {
 			return replaceOnce(q, text, start, start+len(literal), rep, ascii), true
 		}
-		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+		b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 		b.Grow(q.realm, len(text))
 		var pacer poll.Pacer
 		span := [2]int{start, start + len(literal)}
@@ -403,7 +403,7 @@ func wellFormedReplace(s, replacement heap.Value) bool {
 // invalid string length error are handled by the generic call.
 func shortReplacement(subject, match, replacement, maxMatches int) bool {
 	n := int64(subject) + int64(max(replacement-match, 0))*int64(maxMatches)
-	return n <= min(limits.MaxStringLength, maxRegExpKernelBytes)
+	return n <= int64(min(limits.StringLength(), maxRegExpKernelBytes))
 }
 
 func replacedString(q Context, b []byte, ascii bool) heap.Value {
@@ -862,7 +862,8 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 	fullUnicode := f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	length := s.StringLength()
 	groupCount := re.GroupCount()
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	maxLen := limits.StringLength()
+	b := wtf8.LimitedBuilder{Limit: maxLen}
 	var pacer poll.Pacer
 	var lastMatch heap.LegacyRegExpMatch
 	var curPos wtf8.Pos
@@ -912,7 +913,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		if next >= 0 {
 			if discardBounded {
 				discardBytes += maxMatchBytes
-				if discardBytes > int64(limits.MaxStringLength) {
+				if discardBytes > int64(maxLen) {
 					pacer.Flush(q.realm)
 					return heap.Undefined, UnmodifiedDeclined
 				}
@@ -929,7 +930,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 								return heap.Undefined, UnmodifiedDeclined
 							}
 							next = -1
-							b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+							b = wtf8.LimitedBuilder{Limit: maxLen}
 						} else {
 							next = caps[1]
 						}
@@ -941,7 +942,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 							pacer.Flush(q.realm)
 							return heap.Undefined, UnmodifiedDeclined
 						}
-						b = wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+						b = wtf8.LimitedBuilder{Limit: maxLen}
 					}
 				}
 			}

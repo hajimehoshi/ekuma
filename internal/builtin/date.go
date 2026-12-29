@@ -79,8 +79,9 @@ func formatDateString(cx *engine.ExecutionContext, method string, tv float64) va
 			format = datetime.TimeString
 		}
 		// Measure the fixed fields and parentheses before copying a long zone name.
-		if len(name) > limits.MaxStringLength-64 && name[0] != '+' && name[0] != '-' {
-			if len(name) > limits.MaxStringLength-len(format(cx, tv, offset, ""))-len(" ()") {
+		maxLen := limits.StringLength()
+		if len(name) > maxLen-64 && name[0] != '+' && name[0] != '-' {
+			if len(name) > maxLen-len(format(cx, tv, offset, ""))-len(" ()") {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}

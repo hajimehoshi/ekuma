@@ -36,11 +36,12 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 	if len(sep) > poll.Interval {
 		return Value{}, FastDeclined
 	}
+	maxLen := int64(limits.StringLength())
 	if !wtf8.IsASCII(sep) {
 		if o.isPacked() && ObjectElemCount(o) > 0 {
 			sepMin := int64(minJoinedBytes(sep))
 			count := int64(ObjectElemCount(o))
-			if sepMin*(count-1)+count > limits.MaxStringLength {
+			if sepMin*(count-1)+count > maxLen {
 				return Value{}, FastOverflow
 			}
 		}
@@ -60,7 +61,7 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 	var short bool
 	for i, e := range elems {
 		if i > 0 {
-			if n += int64(len(sep)); n > limits.MaxStringLength {
+			if n += int64(len(sep)); n > maxLen {
 				return Value{}, FastOverflow
 			}
 		}
@@ -77,7 +78,7 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 		} else if !e.IsASCII() {
 			return Value{}, FastDeclined
 		}
-		if n += int64(m); n > limits.MaxStringLength {
+		if n += int64(m); n > maxLen {
 			return Value{}, FastOverflow
 		}
 		if i&(poll.Interval-1) == poll.Interval-1 {
@@ -150,11 +151,12 @@ func RealmJoinWouldOverflowFrom(r *RealmPart, o *Object, length, start, written 
 func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf8.String) bool {
 	elems := o.valueElems()
 	sepMin := int64(minJoinedBytes(sep))
+	maxLen := int64(limits.StringLength())
 	noInherited := ObjectInheritsNoIndex(o)
 	for i := start; i < len(elems); i++ {
 		if i > 0 {
 			n += sepMin
-			if n > limits.MaxStringLength {
+			if n > maxLen {
 				r.ChargeWork(i - start + 1)
 				return true
 			}
@@ -184,7 +186,7 @@ func (r *RealmPart) joinWouldOverflowFrom(o *Object, start int, n int64, sep wtf
 			r.ChargeWork(i - start + 1)
 			return false
 		}
-		if n > limits.MaxStringLength {
+		if n > maxLen {
 			r.ChargeWork(i - start + 1)
 			return true
 		}
@@ -204,9 +206,10 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		return r.NewString(""), FastOK
 	}
 	r.ChargeWork(n)
+	maxLen := int64(limits.StringLength())
 	sepLen := len(sep)
 	sepBytes := int64(sepLen) * int64(n-1)
-	if sepBytes+int64(n) > limits.MaxStringLength {
+	if sepBytes+int64(n) > maxLen {
 		return Value{}, FastOverflow
 	}
 	var b poll.StringBuilder
@@ -219,14 +222,14 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 		ints := o.int32Elems()
 		for i, v := range ints {
 			if i > 0 {
-				if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
+				if int64(b.Len())+int64(sepLen) > maxLen {
 					pace.Flush(r)
 					return Value{}, FastOverflow
 				}
 				b.WriteString(r, string(sep))
 			}
 			s := strconv.AppendInt(buf[:0], int64(v), 10)
-			if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
+			if int64(b.Len())+int64(len(s)) > maxLen {
 				pace.Flush(r)
 				return Value{}, FastOverflow
 			}
@@ -239,14 +242,14 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 	nums := o.float64Elems()
 	for i, v := range nums {
 		if i > 0 {
-			if int64(b.Len())+int64(sepLen) > limits.MaxStringLength {
+			if int64(b.Len())+int64(sepLen) > maxLen {
 				pace.Flush(r)
 				return Value{}, FastOverflow
 			}
 			b.WriteString(r, string(sep))
 		}
 		s := numconv.AppendNumber(buf[:0], v)
-		if int64(b.Len())+int64(len(s)) > limits.MaxStringLength {
+		if int64(b.Len())+int64(len(s)) > maxLen {
 			pace.Flush(r)
 			return Value{}, FastOverflow
 		}
@@ -259,7 +262,7 @@ func (r *RealmPart) joinPackedNumbers(o *Object, sep wtf8.String) (Value, FastRe
 
 // RealmAppendPackedJSONNumbers is quiet.Context.AppendPackedJSONNumbers.
 func RealmAppendPackedJSONNumbers(r *RealmPart, dst []byte, o *Object, n int64) ([]byte, FastResult) {
-	return r.appendPackedJSONNumbers(dst, o, n, limits.MaxStringLength)
+	return r.appendPackedJSONNumbers(dst, o, n, limits.StringLength())
 }
 
 func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxLen int) ([]byte, FastResult) {
@@ -276,13 +279,13 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 	est := min(n*4, poll.Interval, int64(maxLen)-int64(len(dst))+1)
 	if int64(cap(dst)-len(dst)) < est {
 		//ekuma:bounded-narrow est <= poll.Interval and len(dst)+est <= maxLen+1
-		dst = growJSONNumbers(r, dst, int(est))
+		dst = growJSONNumbers(r, dst, int(est), maxLen)
 	}
 	if o.isPackedInts() {
 		ints := o.int32Elems()
 		for i, v := range ints {
 			if cap(dst)-len(dst) < 12 && cap(dst) >= poll.Interval {
-				dst = growJSONNumbers(r, dst, 12)
+				dst = growJSONNumbers(r, dst, 12, maxLen)
 			}
 			if i > 0 {
 				dst = append(dst, ',')
@@ -300,7 +303,7 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 	nums := o.float64Elems()
 	for i, v := range nums {
 		if cap(dst)-len(dst) < 32 && cap(dst) >= poll.Interval {
-			dst = growJSONNumbers(r, dst, 32)
+			dst = growJSONNumbers(r, dst, 32, maxLen)
 		}
 		if i > 0 {
 			dst = append(dst, ',')
@@ -320,8 +323,8 @@ func (r *RealmPart) appendPackedJSONNumbers(dst []byte, o *Object, n int64, maxL
 	return dst, FastOK
 }
 
-func growJSONNumbers(r *RealmPart, dst []byte, extra int) []byte {
-	room := max(len(dst)+extra, min(limits.MaxStringLength, cap(dst)+cap(dst)/2))
+func growJSONNumbers(r *RealmPart, dst []byte, extra, maxLen int) []byte {
+	room := max(len(dst)+extra, min(maxLen, cap(dst)+cap(dst)/2))
 	grown := poll.MakeSliceCap[byte](r, len(dst), room)
 	poll.Copy(r, grown, dst)
 	return grown

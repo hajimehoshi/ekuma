@@ -177,11 +177,20 @@ func TestFastPathAdversarialMatrix(t *testing.T) {
 				// Dynamically lower limits mid-execution.
 				__shrinkLimits(8, 12, 16);
 
-				// String limit checks across concat, compound +=, repeat, join, RegExp.replace.
-				out.push(run(() => { sObj.s += "efghi"; return sObj.s; }));
-				out.push(run(() => "ab".repeat(5)));
-				out.push(run(() => ["aaa", "bbb", "ccc"].join("-")));
-				out.push(run(() => "a1b2c3".replace(/\d/g, "xxxx")));
+				// String limit checks across concat, compound +=, repeat, join, TypedArray.join,
+				// Iterator.join, RegExp.replace, and JSON.stringify.
+				const shrunkStringResults = [
+					["+=", run(() => { sObj.s += "efghi"; return sObj.s; })],
+					["repeat", run(() => "ab".repeat(5))],
+					["array.join", run(() => ["aaa", "bbb", "ccc"].join("-"))],
+					["typedarray.join", run(() => new Uint8Array([100, 100, 100]).join(","))],
+					["iterator.join", run(() => ["aaa", "bbb", "ccc"].values().join("-"))],
+					["regexp.replace", run(() => "a1b2c3".replace(/\d/g, "xxxx"))],
+					["json.stringify", run(() => JSON.stringify(["aaa", "bbb", "ccc"]))],
+				];
+				for (const [, r] of shrunkStringResults) {
+					out.push(r);
+				}
 
 				// Buffer limit checks across ArrayBuffer and TypedArray fast paths.
 				out.push(run(() => new ArrayBuffer(16).byteLength));
@@ -200,7 +209,26 @@ func TestFastPathAdversarialMatrix(t *testing.T) {
 
 				// Restore limits and confirm operations succeed again.
 				__restoreLimits();
-				out.push(run(() => "ab".repeat(6)));
+				for (const [label, r] of shrunkStringResults) {
+					if (r[0] !== "err" || r[1] !== "RangeError") {
+						throw new Error(label + ": expected RangeError under shrunk string limit, got " + JSON.stringify(r));
+					}
+				}
+				const restoredStringResults = [
+					["+=", run(() => { sObj.s += "efghi"; return sObj.s; })],
+					["repeat", run(() => "ab".repeat(6))],
+					["array.join", run(() => ["aaa", "bbb", "ccc"].join("-"))],
+					["typedarray.join", run(() => new Uint8Array([100, 100, 100]).join(","))],
+					["iterator.join", run(() => ["aaa", "bbb", "ccc"].values().join("-"))],
+					["regexp.replace", run(() => "a1b2c3".replace(/\d/g, "xxxx"))],
+					["json.stringify", run(() => JSON.stringify(["aaa", "bbb", "ccc"]))],
+				];
+				for (const [label, r] of restoredStringResults) {
+					if (r[0] !== "ok") {
+						throw new Error(label + ": expected success after restoring limits, got " + JSON.stringify(r));
+					}
+					out.push(r);
+				}
 				out.push(run(() => new ArrayBuffer(24).byteLength));
 				out.push(run(() => { mNum.set(16, 32); return mNum.size; }));
 				out.push(run(() => { mStr.set("k16", 32); return mStr.size; }));

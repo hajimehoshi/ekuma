@@ -1015,9 +1015,9 @@ func mustFitHostString(n int) {
 }
 
 // checkHostStringLen throws or panics, as overflow tells, when n, the length of a string in bytes,
-// exceeds [limits.MaxStringLength].
+// exceeds the string length limit.
 func (cx *ExecutionContext) checkHostStringLen(n int, overflow OverflowMode) {
-	if overflow == ThrowOnOverflow && n > limits.MaxStringLength {
+	if overflow == ThrowOnOverflow && n > limits.StringLength() {
 		cx.ThrowRangeError("invalid string length")
 	}
 	mustFitHostString(n)

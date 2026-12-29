@@ -474,7 +474,8 @@ func stringRepeat(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	if byteLength == 0 {
 		return cx.NewString("")
 	}
-	if n > limits.MaxStringLength {
+	maxLen := limits.StringLength()
+	if n > float64(maxLen) {
 		cx.ThrowRangeError("invalid string length")
 	}
 	if n == 1 {
@@ -485,13 +486,13 @@ func stringRepeat(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	}
 	text := s.String()
 	if wtf8.JoinsPair(text, text) {
-		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+		b := wtf8.LimitedBuilder{Limit: maxLen}
 		if !b.TryWriteRepeated(cx, text, int(n)) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewBuilderString(&b.Builder)
 	}
-	if int64(int(n))*int64(byteLength) > limits.MaxStringLength {
+	if int64(int(n))*int64(byteLength) > int64(maxLen) {
 		cx.ThrowRangeError("invalid string length")
 	}
 	return cx.NewOwnedString(repeatString(cx, text, int(n)))
@@ -521,7 +522,8 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if fill.StringByteLength() == 0 {
 			return s
 		}
-		if target > limits.MaxStringLength {
+		maxLen := limits.StringLength()
+		if target > int64(maxLen) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		need := target - n
@@ -549,8 +551,8 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if rem != 0 {
 			remSub = fill.Substring(cx, 0, rem)
 		}
-		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
-		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= limits.MaxStringLength {
+		b := wtf8.LimitedBuilder{Limit: maxLen}
+		if est := int64(s.StringByteLength()) + reps*int64(len(text)) + int64(len(remSub)); est <= int64(maxLen) {
 			b.Grow(cx, limits.ClampInt(est, 0, poll.Interval))
 		}
 		if !atStart && !b.TryWriteRepeated(cx, s.String(), 1) {
@@ -707,7 +709,8 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		// CreateHTML.
 		s := thisStringValue(cx, this, name)
-		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+		maxLen := limits.StringLength()
+		b := wtf8.LimitedBuilder{Limit: maxLen}
 		b.WriteString("<" + tag)
 		if attr != "" {
 			v := cx.ToString(arg(args, 0))
@@ -738,7 +741,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 				cx.ThrowRangeError("invalid string length")
 			}
 		}
-		if b.Len()+1+s.StringByteLength()+2+len(tag)+1 > limits.MaxStringLength {
+		if b.Len()+1+s.StringByteLength()+2+len(tag)+1 > maxLen {
 			cx.ThrowRangeError("invalid string length")
 		}
 		if !b.TryWriteString(cx, ">") || !tryWriteString(cx, &b, s) || !b.TryWriteString(cx, "</"+tag+">") {
@@ -1043,6 +1046,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			if pos < 0 {
 				return s
 			}
+			maxLen := limits.StringLength()
 			if all && !hasDollar && searchLen == 0 && len(repStr) > 0 {
 				minRep := len(repStr)
 				if r, _ := wtf8.DecodeRune(repStr); wtf8.IsLowSurrogate(r) {
@@ -1051,11 +1055,11 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 				if r, _ := wtf8.DecodeLastRune(repStr); wtf8.IsHighSurrogate(r) {
 					minRep -= 2
 				}
-				if minRep > 0 && int64(minRep) > (limits.MaxStringLength-int64(s.StringByteLength()))/int64(n+1) {
+				if s.StringByteLength() > maxLen || (minRep > 0 && int64(minRep) > (int64(maxLen)-int64(s.StringByteLength()))/int64(n+1)) {
 					cx.ThrowRangeError("invalid string length")
 				}
 			}
-			b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+			b := wtf8.LimitedBuilder{Limit: maxLen}
 			if !all {
 				b.Grow(cx, min(poll.Interval, replacementCapacity(s.StringByteLength(), search.StringByteLength(), len(repStr), 1)))
 			} else if len(repStr) <= search.StringByteLength() {
@@ -1097,7 +1101,7 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 		if pos < 0 {
 			return s
 		}
-		b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+		b := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 		var end int
 		for pos >= 0 {
 			pacer.Steps(cx, pos+advance-end)
@@ -1186,7 +1190,7 @@ func replacementCapacity(inputBytes, searchBytes, replacementBytes, matches int)
 	// A match can split a surrogate pair, so its standalone WTF-8 byte length
 	// can overstate the bytes removed. Substitutions can also change the result size.
 	size := int64(inputBytes) + int64(matches)*int64(replacementBytes-searchBytes)
-	if size < 0 || size > limits.MaxStringLength {
+	if size < 0 || size > int64(limits.StringLength()) {
 		return 0
 	}
 	return int(size)
@@ -1194,7 +1198,7 @@ func replacementCapacity(inputBytes, searchBytes, replacementBytes, matches int)
 
 // checkStringLength throws a RangeError when n is more bytes than a string may have.
 func checkStringLength(cx *engine.ExecutionContext, n int) {
-	if n > limits.MaxStringLength {
+	if n > limits.StringLength() {
 		cx.ThrowRangeError("invalid string length")
 	}
 }
@@ -1212,7 +1216,7 @@ func appendStringPartOrBuild(cx *engine.ExecutionContext, parts []value.Value, l
 		return parts, length, false
 	}
 	if len(parts) == cap(parts) {
-		b.Limit = limits.MaxStringLength
+		b.Limit = limits.StringLength()
 		//ekuma:bounded-loop len(parts) bounded by stringPartsOnStack (16)
 		for _, p := range parts {
 			if !tryWriteString(cx, b, p) {
@@ -1599,7 +1603,7 @@ func nextBoundary(s string, boundary func(s string) int) int {
 // mapLimited is mapWellFormed, throwing a RangeError instead when the result would be longer than
 // MaxStringLength.
 func mapLimited(cx *engine.ExecutionContext, s wtf8.String, m stringMapping) wtf8.BackedString {
-	mapped, ok := wtf8.MapWellFormedLimited(cx, s, limits.MaxStringLength, func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
+	mapped, ok := wtf8.MapWellFormedLimited(cx, s, limits.StringLength(), func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
 		return mapInChunksLimited(cx, part, remaining, m)
 	})
 	if !ok {

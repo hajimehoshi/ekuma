@@ -1176,10 +1176,11 @@ func errorToString(cx *engine.ExecutionContext, this value.Value, args []value.V
 		}
 		return cx.NewString(name)
 	}
-	if len(name) > limits.MaxStringLength-2 || len(msg) > limits.MaxStringLength-2-len(name) {
+	maxLen := limits.StringLength()
+	if maxLen < 2 || len(name) > maxLen-2 || len(msg) > maxLen-2-len(name) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: maxLen}
 	n := len(name) + len(msg) + 2
 	b.Grow(cx, n)
 	if n > poll.Interval {

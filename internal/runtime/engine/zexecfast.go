@@ -1566,7 +1566,7 @@ outer:
 						if !isPrepend {
 							if sb := heap.ObjectRaw(ao).TailBuf(); sb != nil {
 								old := sb.Len()
-								if old == len(heap.ObjectRawString(ao)) && old+n <= sb.Room() && old+n <= limits.MaxStringLength {
+								if old == len(heap.ObjectRawString(ao)) && old+n <= sb.Room() && old+n <= limits.StringLength() {
 									if n <= shortstrings.MaxBytes {
 										if data := heap.ValueShortStringBits(y); shortstrings.IsASCII(data) {
 											dst := sb.Extend(old + n)
@@ -1607,7 +1607,7 @@ outer:
 						}
 					} else if d := heap.ObjectRaw(ao).DequeBuf(); d != nil {
 						old := d.Len()
-						if old == len(heap.ObjectRawString(ao)) && old+n <= limits.MaxStringLength {
+						if old == len(heap.ObjectRawString(ao)) && old+n <= limits.StringLength() {
 							var off int
 							if isPrepend {
 								if n > d.Start() {

@@ -40,7 +40,7 @@ func nativeFunctionSourceName(cx *ExecutionContext, fn *heap.Function) wtf8.Stri
 
 // FunctionSourceText returns the result of Function.prototype.toString for f.
 func FunctionSourceText(cx *ExecutionContext, f *heap.Object) wtf8.BackedString {
-	return functionSourceTextLimited(cx, f, limits.MaxStringLength)
+	return functionSourceTextLimited(cx, f, limits.StringLength())
 }
 
 func functionSourceTextLimited(cx *ExecutionContext, f *heap.Object, limit int) wtf8.BackedString {

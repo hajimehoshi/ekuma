@@ -847,10 +847,11 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 			regs[i.A] = cx.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])
 		case bytecode.OpCheckConcat:
 			var n int
+			maxLen := limits.StringLength()
 			//ekuma:bounded-loop OpCheckConcat operand count bounded by maxConcatParts (64)
 			for _, p := range regs[i.B : i.B+i.C] {
 				nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p)))
-				if nbytes > limits.MaxStringLength-n {
+				if nbytes > maxLen-n {
 					goto retry
 				}
 				n += nbytes

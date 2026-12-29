@@ -98,7 +98,7 @@ type Stringifier struct {
 
 // Stringify implements JSON.stringify.
 func (s *Stringifier) Stringify(cx *engine.ExecutionContext, value, replacer, space rtvalue.Value) rtvalue.Value {
-	return s.stringify(cx, value, replacer, space, limits.MaxStringLength)
+	return s.stringify(cx, value, replacer, space, limits.StringLength())
 }
 
 func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, space rtvalue.Value, limit int) rtvalue.Value {

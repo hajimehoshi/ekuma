@@ -624,10 +624,11 @@ func regExpToString(cx *engine.ExecutionContext, this value.Value, args []value.
 	r := thisObject(cx, this, "RegExp.prototype.toString")
 	src := cx.ToString(cx.Get(r, value.NamedKey(cx.Key(value.KeySource))))
 	fl := cx.ToString(cx.Get(r, value.NamedKey(cx.Key(value.KeyFlags))))
-	if len(src) > limits.MaxStringLength-2 || len(fl) > limits.MaxStringLength-2-len(src) {
+	maxLen := limits.StringLength()
+	if maxLen < 2 || len(src) > maxLen-2 || len(fl) > maxLen-2-len(src) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	b := wtf8.LimitedBuilder{Limit: maxLen}
 	n := len(src) + len(fl) + 2
 	b.Grow(cx, n)
 	if n > poll.Interval {
@@ -952,7 +953,8 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 		length:   length,
 		template: template,
 	}
-	b := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+	maxLen := limits.StringLength()
+	b := wtf8.LimitedBuilder{Limit: maxLen}
 	// next is the index after the last replaced match, or -1 once the result is too long.
 	next := 0
 	found := false
@@ -1088,19 +1090,19 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			}
 			if next < 0 {
 				if !named.IsUndefined() && hasDollar {
-					rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+					rb := wtf8.LimitedBuilder{Limit: maxLen}
 					subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				}
 				continue
 			}
 			if position < next {
 				// The replacement is unused, but computing it can run JavaScript.
-				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+				rb := wtf8.LimitedBuilder{Limit: maxLen}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				continue
 			}
 			if !named.IsUndefined() && hasDollar {
-				rb := wtf8.LimitedBuilder{Limit: limits.MaxStringLength}
+				rb := wtf8.LimitedBuilder{Limit: maxLen}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
 				replacement := rb.String()
 				if !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
@@ -1547,7 +1549,7 @@ func prepareRegExpEscape(cx *engine.ExecutionContext, b *poll.StringBuilder, sta
 	checkStringLength(cx, b.Len()+(pos-last)+escLen+(len(s)-nextPos))
 	if !*started {
 		*started = true
-		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), limits.MaxStringLength, mapChunk)
+		grow := min(len(s)+max(8, min((len(s)-pos)/2, 32)), limits.StringLength(), mapChunk)
 		b.Grow(cx, grow)
 	}
 	if pos > last {

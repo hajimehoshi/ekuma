@@ -165,12 +165,9 @@ func arg(args []value.Value, i int) value.Value {
 	return value.Undefined
 }
 
-// maxStringLength is the maximum byte length for created strings; tests may lower it.
-var maxStringLength = limits.MaxStringLength
-
 // checkStringLength throws a RangeError when n is more bytes than a string may have.
 func checkStringLength(cx *engine.ExecutionContext, n int) {
-	if n > maxStringLength {
+	if n > limits.StringLength() {
 		cx.ThrowRangeError("invalid string length")
 	}
 }

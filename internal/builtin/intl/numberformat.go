@@ -11,6 +11,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -479,7 +480,7 @@ func (nf *numberFormatData) parseRangeArgs(cx *engine.ExecutionContext, args []r
 // *numberFormatData.
 func numberFormatFunction(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := cx.ActiveNativeState().(*numberFormatData)
-	x := toIntlMathematicalValueLimited(cx, nf, arg(args, 0), maxStringLength, math.MaxInt, true)
+	x := toIntlMathematicalValueLimited(cx, nf, arg(args, 0), limits.StringLength(), math.MaxInt, true)
 	return formatNumberString(cx, nf, x)
 }
 
@@ -523,8 +524,9 @@ func numberFormatFormat(cx *engine.ExecutionContext, this rtvalue.Value, args []
 
 func numberFormatFormatRange(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := thisNumberFormat(cx, this, "formatRange")
-	x, y := nf.parseRangeArgs(cx, args, maxStringLength, math.MaxInt, true)
-	s, ok := nf.f.FormatRangeToStringBacked(cx, x, y, maxStringLength)
+	maxLen := limits.StringLength()
+	x, y := nf.parseRangeArgs(cx, args, maxLen, math.MaxInt, true)
+	s, ok := nf.f.FormatRangeToStringBacked(cx, x, y, maxLen)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -533,8 +535,9 @@ func numberFormatFormatRange(cx *engine.ExecutionContext, this rtvalue.Value, ar
 
 func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := thisNumberFormat(cx, this, "formatRangeToParts")
-	x, y := nf.parseRangeArgs(cx, args, maxStringLength, maxNumberFormatParts, false)
-	parts, ok := nf.f.FormatRangeLimited(cx, x, y, maxStringLength, maxNumberFormatParts)
+	maxLen := limits.StringLength()
+	x, y := nf.parseRangeArgs(cx, args, maxLen, maxNumberFormatParts, false)
+	parts, ok := nf.f.FormatRangeLimited(cx, x, y, maxLen, maxNumberFormatParts)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -545,8 +548,9 @@ func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Va
 
 func numberFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, args []rtvalue.Value) rtvalue.Value {
 	nf := thisNumberFormat(cx, this, "formatToParts")
-	x := toIntlMathematicalValueLimited(cx, nf, arg(args, 0), maxStringLength, maxNumberFormatParts, false)
-	parts, ok := nf.f.FormatLimited(cx, x, maxStringLength, maxNumberFormatParts)
+	maxLen := limits.StringLength()
+	x := toIntlMathematicalValueLimited(cx, nf, arg(args, 0), maxLen, maxNumberFormatParts, false)
+	parts, ok := nf.f.FormatLimited(cx, x, maxLen, maxNumberFormatParts)
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -608,7 +612,7 @@ func (nf *numberFormatData) resolvedOptions(cx *engine.ExecutionContext) rtvalue
 }
 
 func formatNumberString(cx *engine.ExecutionContext, nf *numberFormatData, x number.Decimal) rtvalue.Value {
-	s, ok := nf.f.FormatToStringBacked(cx, x, maxStringLength)
+	s, ok := nf.f.FormatToStringBacked(cx, x, limits.StringLength())
 	if !ok {
 		cx.ThrowRangeError("invalid string length")
 	}
@@ -669,7 +673,7 @@ func bigIntToLocaleString(cx *engine.ExecutionContext, this rtvalue.Value, args 
 		cx.ThrowTypeError("BigInt.prototype.toLocaleString requires that 'this' be a BigInt")
 	}
 	nf := localeNumberFormat(cx, args)
-	if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(x), maxStringLength, math.MaxInt, true) {
+	if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(x), limits.StringLength(), math.MaxInt, true) {
 		cx.ThrowRangeError("invalid string length")
 	}
 	return formatNumberString(cx, nf, bigIntDecimal(cx, x))
