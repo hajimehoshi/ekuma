@@ -252,6 +252,12 @@ type PluralIdentity struct {
 	exp      int
 }
 
+// Equal reports whether id and other represent the same formatted decimal value,
+// polling poller along long mantissa strings.
+func (id PluralIdentity) Equal(poller poll.Poller, other PluralIdentity) bool {
+	return id.exp == other.exp && poll.EqualString(poller, id.mantissa, other.mantissa)
+}
+
 // formatWithIdentity formats the finite decimal x, returning the decimal string for plural
 // rule selection, the compact exponent (0 for other notations), and an uncapped identity for
 // equality comparison in ResolvePluralRange.

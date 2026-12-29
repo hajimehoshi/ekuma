@@ -154,7 +154,7 @@ func pluralRulesSelectRange(cx *engine.ExecutionContext, this value.Value, args 
 	// come from FormatNumericToString without a sign, so opposite-sign endpoints with the same
 	// magnitude (e.g. -1 and 1, or -0 and 0) compare equal. V8/ICU4X compares signed values
 	// instead, whereas Ekuma follows the specification.
-	if xid == yid && !x.IsInf() && !y.IsInf() {
+	if xid.Equal(cx, yid) && !x.IsInf() && !y.IsInf() {
 		return cx.NewString(wtf8.FromASCII(xc))
 	}
 	// CLDR range overrides apply only to cardinal rules.

@@ -1735,3 +1735,51 @@ func TestFormatResidualWorkPolls(t *testing.T) {
 		})
 	}
 }
+
+func TestPluralIdentityEqualPoll(t *testing.T) {
+	pf := number.NewPluralFormatter(locale.CLDR("en"), "standard", false, number.Digits{
+		MinimumIntegerDigits:  1,
+		MaximumFractionDigits: 0,
+		RoundingType:          number.FractionDigits,
+		RoundingIncrement:     1,
+		RoundingMode:          "halfExpand",
+	})
+	prefix := "1" + strings.Repeat("2", poll.Interval*2+17)
+	x := number.FromInteger(nil, prefix+"3")
+	y := number.FromInteger(nil, prefix+"4")
+
+	_, _, xid := pf.FormatWithIdentity(nil, x)
+	_, _, yid := pf.FormatWithIdentity(nil, y)
+
+	var polls int
+	p := poll.Func(func() {
+		polls++
+	})
+	if !xid.Equal(p, xid) {
+		t.Error("xid.Equal(xid) = false, want true")
+	}
+	if polls < 2 {
+		t.Errorf("Equal polls = %d, want >= 2", polls)
+	}
+	if xid.Equal(p, yid) {
+		t.Error("xid.Equal(yid) = true, want false")
+	}
+
+	type stopSignal struct{}
+	var cancelled bool
+	func() {
+		defer func() {
+			if r := recover(); r == (stopSignal{}) {
+				cancelled = true
+			} else if r != nil {
+				panic(r)
+			}
+		}()
+		_ = xid.Equal(poll.Func(func() {
+			panic(stopSignal{})
+		}), xid)
+	}()
+	if !cancelled {
+		t.Error("PluralIdentity.Equal did not cancel when poller panicked")
+	}
+}
