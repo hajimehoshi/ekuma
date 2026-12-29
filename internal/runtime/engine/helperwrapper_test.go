@@ -4,6 +4,8 @@
 package engine_test
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
@@ -71,4 +73,55 @@ func TestSimpleNewWrapper(t *testing.T) {
 			}
 		}
 	})
+}
+
+func TestSimpleNewWrapperGlobalLexRealloc(t *testing.T) {
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "script1.js", `
+		function makeTarget(x) {
+			return new Target(x);
+		}
+	`)
+	cx.Run(func() {
+		fn := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("makeTarget")).Object()).Code()
+		fn.Prepare()
+		if fn.SimpleNewWrapper() == nil {
+			t.Fatal("makeTarget: expected SimpleNewWrapper() != nil")
+		}
+	})
+
+	evalHelperTestScript(t, cx, "script2.js", `
+		let Target = function OldCtor(x) {
+			this.kind = "OLD";
+			this.x = x;
+		};
+		const warm1 = makeTarget(1);
+		if (warm1.kind !== "OLD" || warm1.x !== 1) {
+			throw new Error("warm1 failed: " + warm1.kind + "," + warm1.x);
+		}
+		const warm2 = makeTarget(2);
+		if (warm2.kind !== "OLD" || warm2.x !== 2) {
+			throw new Error("warm2 failed: " + warm2.kind + "," + warm2.x);
+		}
+	`)
+
+	var script3 strings.Builder
+	for i := range 64 {
+		fmt.Fprintf(&script3, "let g%d = %d;\n", i, i)
+	}
+	script3.WriteString(`
+		Target = function NewCtor(x) {
+			this.kind = "NEW";
+			this.x = x;
+		};
+		const after1 = makeTarget(42);
+		if (after1.kind !== "NEW" || after1.x !== 42) {
+			throw new Error("first call after realloc got " + after1.kind + "," + after1.x);
+		}
+		const after2 = makeTarget(43);
+		if (after2.kind !== "NEW" || after2.x !== 43) {
+			throw new Error("warmed call after realloc got " + after2.kind + "," + after2.x);
+		}
+	`)
+	evalHelperTestScript(t, cx, "script3.js", script3.String())
 }

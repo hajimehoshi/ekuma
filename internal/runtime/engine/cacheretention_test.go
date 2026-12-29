@@ -25,6 +25,17 @@ func waitForWeakShapeNil(t *testing.T, wp weak.Pointer[heap.Shape], label string
 	t.Errorf("%s was still retained after GC", label)
 }
 
+func waitForWeakValueNil(t *testing.T, wp weak.Pointer[heap.Value], label string) {
+	t.Helper()
+	for range 20 {
+		runtime.GC()
+		if wp.Value() == nil {
+			return
+		}
+	}
+	t.Errorf("%s was still retained after GC", label)
+}
+
 func TestGlobalCacheClearsOnNonCacheableMiss(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -428,6 +439,77 @@ func TestCrossRealmICPruning(t *testing.T) {
 		`)
 		waitForWeakNil(t, foreignWeak, "same-realm proxy wrapping foreign target")
 	})
+
+	t.Run("ReturnedProperty", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "returnedprop.js", `
+			function getHit() { return this.hit; }
+			function callGetHit(o) { return o.getHit(); }
+			const mainObj = { hit: 1, getHit };
+			for (let i = 0; i < 5; i++) {
+				if (callGetHit(mainObj) !== 1) throw new Error("prime own failed");
+			}
+			(function() {
+				const proto = { hit: 2, getHit };
+				const child = Object.create(proto);
+				if (getHit.call(child) !== 2) throw new Error("prime proto failed");
+				Object.setPrototypeOf(proto, globalThis.__foreign);
+				delete globalThis.__foreign;
+			})();
+			if (callGetHit(mainObj) !== 1) throw new Error("post-prune call failed");
+		`)
+		getHitCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("getHit")).Object()).Code()
+		if getHitCode.ReturnedProperty() == nil || getHitCode.LeafKind() != heap.LeafThisProp {
+			t.Fatalf("getHit shortcuts = (ReturnedProperty=%v, LeafKind=%v), want non-nil and LeafThisProp", getHitCode.ReturnedProperty() != nil, getHitCode.LeafKind())
+		}
+		if got, want := getHitCode.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space); got != want {
+			t.Errorf("getHit CrossRealmEpoch = %d, want %d", got, want)
+		}
+		waitForWeakNil(t, foreignWeak, "ReturnedProperty stale CacheProto foreign prototype")
+		if engine.ValidateExec {
+			callFn := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("callGetHit"))
+			var counts engine.TierStepCounts
+			engine.TraceTierSteps(callFn, &counts)
+			evalHelperTestScript(t, cx, "returnedprop_fast.js", `
+				for (let i = 0; i < 5; i++) {
+					if (callGetHit(mainObj) !== 1) throw new Error("fast call failed");
+				}
+			`)
+			if counts.Fast == 0 || counts.Slow != 0 {
+				t.Errorf("callGetHit tier steps after prune = %+v, want Fast > 0 and Slow == 0", counts)
+			}
+		}
+	})
+
+	t.Run("SimpleNewWrapperTargetCtor", func(t *testing.T) {
+		cx := newTestContext(t)
+		foreignWeak := attachForeign(cx)
+		evalHelperTestScript(t, cx, "script1.js", `
+			function makeTarget(x) { return new Target(x); }
+		`)
+		evalHelperTestScript(t, cx, "script2.js", `
+			function TargetA(x) { this.x = x; }
+			function TargetB(x) { this.x = x; }
+			TargetB.prototype = TargetA.prototype;
+			let Target = TargetA;
+			(function() {
+				const oldProto = {};
+				TargetB.call(Object.create(oldProto), 1);
+				makeTarget(1);
+				makeTarget(2);
+				Object.setPrototypeOf(oldProto, globalThis.__foreign);
+				delete globalThis.__foreign;
+			})();
+			// Re-warm makeTarget on TargetA so makeTarget's CrossRealmEpoch is current while
+			// TargetB's remains stale.
+			makeTarget(3);
+			makeTarget(4);
+			Target = TargetB;
+			if (makeTarget(5).x !== 5) throw new Error("TargetB call failed");
+		`)
+		waitForWeakNil(t, foreignWeak, "SimpleNewWrapper wrapped SimpleCtor foreign prototype")
+	})
 }
 
 func TestSlotReallocICDoesNotPinOldBacking(t *testing.T) {
@@ -473,5 +555,27 @@ func TestSlotReallocICDoesNotPinOldBacking(t *testing.T) {
 			if (readGKeep() !== 77) throw new Error("post failed");
 		`)
 		waitForWeakShapeNil(t, oldShape, "GlobalCache old global shape")
+	})
+
+	t.Run("SimpleNewWrapperGlobalLex", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "script1.js", `
+			function makeTarget(x) { return new Target(x); }
+		`)
+		evalHelperTestScript(t, cx, "script2.js", `
+			let Target = function OldCtor(x) { this.x = x; };
+			if (makeTarget(1).x !== 1) throw new Error("warm 1 failed");
+			if (makeTarget(2).x !== 2) throw new Error("warm 2 failed");
+		`)
+		lexBacking := weak.Make(heap.ObjectRaw(heap.RealmGlobalLex(engine.RealmPartOf(cx))).SlotRef(0))
+		var script3 strings.Builder
+		for i := range 64 {
+			fmt.Fprintf(&script3, "let g%d = %d;\n", i, i)
+		}
+		script3.WriteString(`
+			if (makeTarget(3).x !== 3) throw new Error("post-realloc failed");
+		`)
+		evalHelperTestScript(t, cx, "script3.js", script3.String())
+		waitForWeakValueNil(t, lexBacking, "SimpleNewWrapper discarded globalLex slot backing")
 	})
 }

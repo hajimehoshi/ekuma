@@ -58,9 +58,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	enterQuiet := false
 
 	for {
-		if fp.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
-			fp.PruneInlineCaches()
-		}
+		ag.syncFuncEpoch(fp)
 		if enterQuiet {
 			enterQuiet = false
 			if ag.execTier != execTierSlow {
@@ -1554,9 +1552,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				if fnCode.Caches() == nil {
 					fnCode.Prepare()
 				}
-				if fnCode.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
-					fnCode.PruneInlineCaches()
-				}
+				ag.syncFuncEpoch(fnCode)
 				if sc := fnCode.SimpleCtor(); sc != nil && !heap.ObjectFn(f).HasFields() && fnCode.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len() < maxFrames {
 					finalShape := sc.CachedOut()
 					if sc.CachedRoot() != shape || sc.CachedEpoch() != heap.SpaceProtoEpoch(&ag.space) {
@@ -1578,9 +1574,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					applyFn := heap.RealmIntrinsic(fp.Realm(), heap.IntrinsicFunctionPrototypeApply)
 					if target, finalShape := fc.Resolve(shape, heap.ValueRawObject(proto), applyFn, heap.SpaceProtoEpoch(&ag.space)); target != nil {
 						tCode := heap.ObjectFn(target).Code()
-						if tCode.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
-							tCode.PruneInlineCaches()
-						}
+						ag.syncFuncEpoch(tCode)
 						if finalShape != nil {
 							inst := heap.NewSimpleInstance(finalShape, tCode.SimpleCtor(), regs[b+2:b+2+argc])
 							if validateExec {
@@ -2429,6 +2423,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					ag.active.ThrowRangeError("maximum call stack size exceeded")
 				}
 				if site := c.ReturnedProperty(); site != nil && !isNew && newTarget == nil && c.Realm() == fp.Realm() && callThis.IsObject() {
+					ag.syncFuncEpoch(c)
 					s := heap.ObjectShape(heap.ValueRawObject(callThis))
 					if e := site.EntryPolyAt(s, heap.SpaceProtoEpoch(&ag.space)); e != nil {
 						if e.Kind() == heap.CacheOwn || e.Kind() == heap.CacheOwnNum {
@@ -2457,6 +2452,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					}
 				}
 				if c.SimpleNewWrapper() != nil && !isNew && newTarget == nil && c.Realm() == fp.Realm() && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len()+1 < maxFrames {
+					ag.syncFuncEpoch(c)
 					if v, ok := ag.trySimpleNewWrapper(ag.active, fp, c, ag.stack[argBase:argBase+argc]); ok {
 						if ret < 0 {
 							compoundOld = v

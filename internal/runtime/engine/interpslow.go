@@ -10,6 +10,13 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
+// syncFuncEpoch prunes c's inline caches when the cross-realm prototype epoch has advanced.
+func (ag *agent) syncFuncEpoch(c *heap.FuncProto) {
+	if c.CrossRealmEpoch() != heap.SpaceCrossRealmProtoEpoch(&ag.space) {
+		c.PruneInlineCaches()
+	}
+}
+
 // trySimpleNewWrapper runs the SimpleNewWrapper shortcut for c when all cache guards hold.
 func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto, callArgs []heap.Value) (heap.Value, bool) {
 	nw := c.SimpleNewWrapper()
@@ -38,6 +45,7 @@ func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto
 	if fnCode.Caches() == nil {
 		fnCode.Prepare()
 	}
+	ag.syncFuncEpoch(fnCode)
 	sc := fnCode.SimpleCtor()
 	if sc == nil || heap.ObjectFn(ctor).HasFields() || fnCode.Realm() != fp.Realm() {
 		return heap.Value{}, false

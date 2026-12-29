@@ -258,8 +258,17 @@ func (cx *ExecutionContext) checkInstanceShape(fp *heap.FuncProto, pc int, proto
 	}
 }
 
+// checkFuncEpoch checks that c's inline caches have been pruned for the current cross-realm
+// prototype epoch before a shortcut trusts them.
+func (cx *ExecutionContext) checkFuncEpoch(c *heap.FuncProto, pc int) {
+	if got, want := c.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(cx.space); got != want {
+		panic(validationFailure(c, pc, fmt.Sprintf("stale CrossRealmEpoch %d, want %d", got, want)))
+	}
+}
+
 // checkReturnedProperty checks the answer of e, the entry of the property that c returns of this.
 func (cx *ExecutionContext) checkReturnedProperty(c *heap.FuncProto, this heap.Value, e *heap.CacheEntry) {
+	cx.checkFuncEpoch(c, 1)
 	get := c.Code()[1]
 	if get.Op != bytecode.OpGetProp {
 		panic(validationFailure(c, 1, "the property that the function returns is not read here"))
@@ -268,6 +277,7 @@ func (cx *ExecutionContext) checkReturnedProperty(c *heap.FuncProto, this heap.V
 }
 
 func (cx *ExecutionContext) checkLeafBasic(c *heap.FuncProto, f *heap.Object) {
+	cx.checkFuncEpoch(c, 0)
 	if !c.InlineFrames() || c.IsGenerator() || c.IsAsync() || heap.ObjectFn(f) == nil || heap.ObjectFn(f).IsClassConstructor() || c.Realm() != cx.realmPart {
 		panic(validationFailure(c, 0, "leaf shortcut called on ineligible function"))
 	}
@@ -353,6 +363,7 @@ func (cx *ExecutionContext) checkLeafThisPropSelect(c *heap.FuncProto, f *heap.O
 // checkSimpleCtorInstance validates that constructing inst via the SimpleCtor shortcut on fnCode
 // matches creating an empty ordinary instance with root/proto and assigning each field in order.
 func (cx *ExecutionContext) checkSimpleCtorInstance(fp *heap.FuncProto, pc int, fnCode *heap.FuncProto, f *heap.Object, root *heap.Shape, proto *heap.Object, finalShape *heap.Shape, inst *heap.Object) {
+	cx.checkFuncEpoch(fnCode, 0)
 	if heap.ObjectFn(f) == nil || heap.ObjectFn(f).HasFields() {
 		panic(validationFailure(fp, pc, "SimpleCtor shortcut used on constructor with class fields"))
 	}
@@ -386,6 +397,8 @@ func (cx *ExecutionContext) checkSimpleCtorInstance(fp *heap.FuncProto, pc int, 
 // checkForwardCtor validates the prototype method and Function.prototype.apply resolution of fc,
 // and when inst is non-nil validates the constructed SimpleCtor instance.
 func (cx *ExecutionContext) checkForwardCtor(fp *heap.FuncProto, pc int, fnCode *heap.FuncProto, root *heap.Shape, proto, applyFn, target *heap.Object, finalShape *heap.Shape, inst *heap.Object) {
+	cx.checkFuncEpoch(fnCode, 0)
+	cx.checkFuncEpoch(heap.ObjectFn(target).Code(), 0)
 	fc := fnCode.ForwardCtor()
 	if fc == nil {
 		panic(validationFailure(fp, pc, "ForwardCtor shortcut used without ForwardCtor metadata"))
@@ -405,6 +418,8 @@ func (cx *ExecutionContext) checkForwardCtor(fp *heap.FuncProto, pc int, fnCode 
 // checkSimpleNewWrapper validates the global lookup, constructor prototype lookup, instance root
 // shape, and SimpleCtor instance construction performed by the SimpleNewWrapper shortcut.
 func (cx *ExecutionContext) checkSimpleNewWrapper(c *heap.FuncProto, ctor, proto *heap.Object, fnCode *heap.FuncProto, root, finalShape *heap.Shape, inst *heap.Object) {
+	cx.checkFuncEpoch(c, 0)
+	cx.checkFuncEpoch(fnCode, 0)
 	nw := c.SimpleNewWrapper()
 	if nw == nil {
 		panic(validationFailure(c, 0, "SimpleNewWrapper shortcut used without metadata"))
