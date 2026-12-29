@@ -171,11 +171,14 @@ func skipDigits(poller poll.Poller, s wtf8.String, i, lastPoll int) (int, int) {
 }
 
 // scanString scans a string whose opening quote is at i and returns its contents, end offset,
-// updated lastPoll offset, whether it is sliced from s, and whether it is valid.
+// updated lastPoll offset, whether it is sliced from s, whether its decoded byte length exceeded
+// limit, and whether it is valid.
 // The contents of a string without escapes are a substring of s, and sliced is true.
 // Otherwise they are built in b, which [scanString] resets first, and sliced is false.
+// When the decoded string exceeds limit, scanning continues to validate the rest of the token
+// without buffering further bytes.
 // poller is as for [scanNumber].
-func scanString(poller poll.Poller, s wtf8.String, i, lastPoll int, b *wtf8.Buffer) (wtf8.String, int, int, bool, bool) {
+func scanString(poller poll.Poller, s wtf8.String, i, lastPoll int, b *wtf8.Buffer, limit int) (wtf8.String, int, int, bool, bool, bool) {
 	start := i + 1
 	i = start
 	for i < len(s) {
@@ -192,10 +195,11 @@ func scanString(poller poll.Poller, s wtf8.String, i, lastPoll int, b *wtf8.Buff
 		for i < end {
 			c := s[i]
 			if c == '"' {
-				return s[start:i], i + 1, lastPoll, true, true
+				str := s[start:i]
+				return str, i + 1, lastPoll, true, len(str) > limit, true
 			}
 			if c < 0x20 {
-				return "", i, lastPoll, false, false
+				return "", i, lastPoll, false, false, false
 			}
 			if c == '\\' {
 				goto escaped
@@ -207,15 +211,36 @@ func scanString(poller poll.Poller, s wtf8.String, i, lastPoll int, b *wtf8.Buff
 			lastPoll = i
 		}
 	}
-	return "", i, lastPoll, false, false
+	return "", i, lastPoll, false, false, false
 
 escaped:
 	// The string has escapes. b joins the halves of a pair that an escape and the text around it form.
 	b.Reset()
+	overflow := i-start > limit
 	writePolled := func(chunk wtf8.String) {
+		if overflow || len(chunk) == 0 {
+			return
+		}
+		if len(chunk) > limit-b.Len()+2 {
+			overflow = true
+			return
+		}
 		for part := range wtf8.Chunks(poller, chunk, scanStep) {
 			b.WriteString(poller, part)
 		}
+		if b.Len() > limit {
+			overflow = true
+		}
+	}
+	appendByte := func(c byte) {
+		if overflow {
+			return
+		}
+		if b.Len() >= limit {
+			overflow = true
+			return
+		}
+		b.AppendByte(poller, c)
 	}
 	writePolled(s[start:i])
 	var pace poll.Pacer
@@ -230,52 +255,64 @@ escaped:
 		}
 		if i >= len(s) || s[i] < 0x20 {
 			pace.Flush(poller)
-			return "", i, i, false, false
+			return "", i, i, false, false, false
 		}
 		writePolled(s[run:i])
 		if s[i] == '"' {
 			pace.Flush(poller)
-			return b.String(poller), i + 1, i + 1, false, true
+			if overflow {
+				return "", i + 1, i + 1, false, true, true
+			}
+			return b.String(poller), i + 1, i + 1, false, false, true
 		}
 		escape := i
 		i++
 		if i >= len(s) {
 			pace.Flush(poller)
-			return "", i, i, false, false
+			return "", i, i, false, false, false
 		}
 		c := s[i]
 		switch c {
 		case '"', '\\', '/':
-			b.AppendByte(poller, c)
+			appendByte(c)
 		case 'b':
-			b.AppendByte(poller, '\b')
+			appendByte('\b')
 		case 'f':
-			b.AppendByte(poller, '\f')
+			appendByte('\f')
 		case 'n':
-			b.AppendByte(poller, '\n')
+			appendByte('\n')
 		case 'r':
-			b.AppendByte(poller, '\r')
+			appendByte('\r')
 		case 't':
-			b.AppendByte(poller, '\t')
+			appendByte('\t')
 		case 'u':
 			var u uint16
 			for range 4 {
 				i++
 				if i >= len(s) {
 					pace.Flush(poller)
-					return "", i, i, false, false
+					return "", i, i, false, false, false
 				}
 				d := numconv.DigitValue(s[i])
 				if d >= 16 {
 					pace.Flush(poller)
-					return "", i, i, false, false
+					return "", i, i, false, false, false
 				}
 				u = u<<4 | uint16(d)
 			}
-			b.WriteUnit(poller, u)
+			if !overflow {
+				if b.Len() >= limit {
+					overflow = true
+				} else {
+					b.WriteUnit(poller, u)
+					if b.Len() > limit {
+						overflow = true
+					}
+				}
+			}
 		default:
 			pace.Flush(poller)
-			return "", i, i, false, false
+			return "", i, i, false, false, false
 		}
 		i++
 		pace.Steps(poller, i-escape)

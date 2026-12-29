@@ -199,11 +199,14 @@ func (p *Parser) skipSpace() {
 // parseString parses a string, whose opening quote is at the current position, and returns its
 // contents and whether they are a sub-slice of the source text.
 func (p *Parser) parseString() (wtf8.String, bool) {
-	str, end, lastPoll, sliced, ok := scanString(p.cx, p.src, p.pos, p.lastPollPos, &p.buf)
+	str, end, lastPoll, sliced, overflow, ok := scanString(p.cx, p.src, p.pos, p.lastPollPos, &p.buf, limits.StringLength())
 	p.pos = end
 	p.lastPollPos = lastPoll
 	if !ok {
 		p.fail()
+	}
+	if overflow {
+		p.cx.ThrowRangeError("invalid string length")
 	}
 	return str, sliced
 }

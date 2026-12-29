@@ -1245,3 +1245,159 @@ func TestRawJSONMultiRunNumberPolls(t *testing.T) {
 		}
 	})
 }
+
+func TestDynamicStringLimitJSONParse(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	setup, err := cx.ParseScript(nil, "setup.js", `
+		var unescapedVal = '{"a":"abcdef"}';
+		var escapedVal = '{"a":"abc\\u0064ef"}';
+		var unescapedKey = '{"abcdef":1}';
+		var escapedKey = '{"abc\\u0064ef":1}';
+		var malformedAfterLimit = '{"a":"abcdef\\q"}';
+		var fitsEscaped = '{"a":"abc\\u0064"}';
+		var reviverSourceOverflow = '"abcd"';
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := setup.ScriptEvaluation(); err != nil {
+		t.Fatal(err)
+	}
+
+	prev := limits.SetStringLength(4)
+	defer limits.SetStringLength(prev)
+
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "unescaped_value_overflow",
+			src:  `JSON.parse(unescapedVal)`,
+			want: "RangeError",
+		},
+		{
+			name: "escaped_value_overflow",
+			src:  `JSON.parse(escapedVal)`,
+			want: "RangeError",
+		},
+		{
+			name: "unescaped_key_overflow",
+			src:  `JSON.parse(unescapedKey)`,
+			want: "RangeError",
+		},
+		{
+			name: "escaped_key_overflow",
+			src:  `JSON.parse(escapedKey)`,
+			want: "RangeError",
+		},
+		{
+			name: "malformed_escape_precedence",
+			src:  `JSON.parse(malformedAfterLimit)`,
+			want: "SyntaxError",
+		},
+		{
+			name: "escaped_within_limit",
+			src:  `JSON.parse(fitsEscaped).a`,
+			want: "abcd",
+		},
+		{
+			name: "reviver_source_overflow",
+			src:  `JSON.parse(reviverSourceOverflow, (k, v) => v)`,
+			want: "RangeError",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(`(() => { try { return `+tc.src+`; } catch (e) { return e.name; } })()`))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			v, _, err := script.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("ScriptEvaluation: %v", err)
+			}
+			if !v.IsString() || string(v.String()) != tc.want {
+				t.Errorf("%s = %s, want %s", tc.name, value.DisplayString(v), tc.want)
+			}
+		})
+	}
+}
+
+func TestDynamicStringLimitJSONStringify(t *testing.T) {
+	prev := limits.SetStringLength(limits.MaxStringLength)
+	defer limits.SetStringLength(prev)
+
+	newContext := func(t *testing.T) *engine.ExecutionContext {
+		t.Helper()
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		cx.Run(func() {
+			cx.Set(cx.Global(), cx.KeyOfString("shrinkLimit"), cx.NewFunction("shrinkLimit", func(cx *engine.ExecutionContext, _ value.Value, args []value.Value) value.Value {
+				if len(args) > 0 && args[0].IsNumber() {
+					limits.SetStringLength(int(args[0].Number()))
+				}
+				return value.Undefined
+			}))
+		})
+		return cx
+	}
+
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "toJSON_shrinks_below_existing_len",
+			src: `JSON.stringify({
+				pad: "0123456789abcdef",
+				x: { toJSON() { shrinkLimit(8); return 1; } },
+			})`,
+		},
+		{
+			name: "toJSON_shrinks_below_cap_then_subsequent_write_overflows",
+			src: `JSON.stringify({
+				a: "0123456789",
+				b: { toJSON() { shrinkLimit(24); return 1; } },
+				c: "abcdefghij",
+			})`,
+		},
+		{
+			name: "replacer_shrinks_below_existing_len",
+			src: `JSON.stringify({ a: "0123456789", b: 1 }, (k, v) => {
+				if (k === "b") shrinkLimit(8);
+				return v;
+			})`,
+		},
+		{
+			name: "replacer_shrinks_on_last_property_before_closing_brace",
+			src: `JSON.stringify({ a: "0123456789" }, (k, v) => {
+				if (k === "a") shrinkLimit(16);
+				return v;
+			})`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			limits.SetStringLength(limits.MaxStringLength)
+			defer limits.SetStringLength(limits.MaxStringLength)
+			cx := newContext(t)
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(`(() => { try { `+tc.src+`; return "no error"; } catch (e) { return e instanceof RangeError ? "ok" : e.name + ": " + e.message; } })()`))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			v, _, err := script.ScriptEvaluation()
+			if err != nil {
+				t.Fatalf("ScriptEvaluation: %v", err)
+			}
+			if !v.IsString() || v.String() != "ok" {
+				t.Errorf("%s = %s, want RangeError", tc.name, value.DisplayString(v))
+			}
+		})
+	}
+}

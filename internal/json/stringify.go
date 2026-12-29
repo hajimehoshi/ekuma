@@ -29,6 +29,7 @@ type writer struct {
 	cx       *engine.ExecutionContext
 	buf      []byte
 	small    []byte
+	largeBuf bool
 	limit    int
 	lastPoll int
 
@@ -129,7 +130,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 		w.indent = s.indent[:0]
 		defer func() {
 			s.busy = false
-			if cap(w.buf) <= maxRetainedBuffer {
+			if !w.largeBuf && cap(w.buf) <= maxRetainedBuffer {
 				s.out = w.buf[:0]
 			} else {
 				s.out = w.small
@@ -203,6 +204,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 				w.props = append(w.props, item)
 			}
 		}
+		w.syncLimit()
 	}
 
 	if space.IsObject() {
@@ -211,6 +213,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 		} else if _, ok := rtvalue.ThisStringValue(space); ok {
 			space = cx.ToStringValue(space)
 		}
+		w.syncLimit()
 	}
 	if space.IsNumber() {
 		n := min(10, numconv.ToIntegerOrInfinity(space.Number()))
@@ -237,7 +240,28 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 	} else if len(w.buf) >= poll.WorkThreshold {
 		poll.Work(cx, len(w.buf))
 	}
+	w.syncLimit()
+	if len(w.buf) > limits.StringLength() {
+		cx.ThrowRangeError("invalid string length")
+	}
 	return cx.NewStringBytes(w.buf)
+}
+
+// syncLimit tightens w.limit to the active string length limit, clamping w.buf's capacity
+// so fast paths assuming cap(w.buf) <= w.limit remain valid, and throws RangeError if
+// len(w.buf) already exceeds the active limit.
+func (w *writer) syncLimit() {
+	limit := min(w.limit, limits.StringLength())
+	if limit == w.limit {
+		return
+	}
+	if len(w.buf) > limit {
+		w.cx.ThrowRangeError("invalid string length")
+	}
+	w.limit = limit
+	if cap(w.buf) > limit {
+		w.buf = w.buf[:len(w.buf):limit]
+	}
 }
 
 // Buffer capacity never exceeds the limit, so only growth needs a length check.
@@ -255,6 +279,7 @@ func (w *writer) grow(n int) {
 	var dst []byte
 	if size > maxRetainedBuffer && cap(w.buf) <= maxRetainedBuffer {
 		w.small = w.buf[:0]
+		w.largeBuf = true
 		if size <= maxPooledBuffer {
 			if buf, ok := outputBuffers.Get().([]byte); ok && cap(buf) >= size {
 				dst = buf[:len(w.buf):min(cap(buf), w.limit)]
@@ -372,9 +397,11 @@ func (w *writer) resolveValue(holder *rtvalue.Object, key rtvalue.PropKey, value
 		if f := cx.GetVCached(value, w.keyToJSON, cacheAt(&w.toJSONCaches, len(w.stack))); f.IsCallable() {
 			value = cx.Call(f.Object(), value, cx.KeyValue(key))
 		}
+		w.syncLimit()
 	}
 	if w.replacer != nil {
 		value = cx.Call(w.replacer, rtvalue.ObjectValue(holder), cx.KeyValue(key), value)
+		w.syncLimit()
 	}
 	if value.IsObject() {
 		o := value.Object()
@@ -385,11 +412,14 @@ func (w *writer) resolveValue(holder *rtvalue.Object, key rtvalue.PropKey, value
 				w.hasKeyRawJSON = true
 			}
 			raw := cx.ToString(cx.Get(o, w.keyRawJSON))
+			w.syncLimit()
 			return rtvalue.Value{}, raw, true, true
 		case isClass(rtvalue.ThisNumberValue(value)):
 			value = rtvalue.Number(cx.ToNumber(value))
+			w.syncLimit()
 		case isClass(rtvalue.ThisStringValue(value)):
 			value = cx.ToStringValue(value)
+			w.syncLimit()
 		case isClass(rtvalue.ThisBooleanValue(value)):
 			b, _ := rtvalue.ThisBooleanValue(value)
 			value = rtvalue.Bool(b)
@@ -558,6 +588,7 @@ func (w *writer) serializeObject(o *rtvalue.Object) {
 		w.keys = cx.EnumerableOwnKeys(o, w.keys)
 		w.keysDirty = false
 		count = len(w.keys) - base
+		w.syncLimit()
 	}
 	w.token("{")
 	empty := true
@@ -578,6 +609,7 @@ func (w *writer) serializeObject(o *rtvalue.Object) {
 		} else {
 			v = cx.Get(o, k)
 		}
+		w.syncLimit()
 		if w.replacer == nil && !v.IsObject() && !v.IsBigInt() {
 			if v.IsUndefined() || v.IsSymbol() {
 				continue
@@ -714,6 +746,7 @@ func (w *writer) serializeArray(o *rtvalue.Object) {
 	cx := w.cx
 	depth := len(w.stack)
 	n := cx.LengthOfArrayLike(o)
+	w.syncLimit()
 	if n > 0 {
 		// Every array element emits at least 1 byte, plus "[", n-1 commas, and "]".
 		avail := int64(w.limit - len(w.buf))
@@ -787,6 +820,7 @@ func (w *writer) serializeArray(o *rtvalue.Object) {
 		cx.PollStep()
 		k := indexKey(cx, i)
 		v := cx.Get(o, k)
+		w.syncLimit()
 		if !w.serialize(o, k, v) {
 			w.token("null")
 		}

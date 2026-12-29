@@ -56,6 +56,9 @@ func (r *reviver) internalize(holder *value.Object, name value.PropKey, rec *rec
 	ctx := cx.NewOrdinaryObject()
 	if rec != nil && value.SameValue(cx, rec.value, val) {
 		if !val.IsObject() {
+			if len(rec.source) > limits.StringLength() {
+				cx.ThrowRangeError("invalid string length")
+			}
 			cx.CreateDataPropertyOrThrow(ctx, value.NamedKey(r.keySource), cx.SliceString(r.srcVal, rec.source))
 		}
 	} else {

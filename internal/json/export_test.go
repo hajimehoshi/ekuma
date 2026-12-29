@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -29,7 +30,7 @@ func ScanNumber(poller poll.Poller, s wtf8.String, i int) (float64, int, bool) {
 }
 
 func ScanString(poller poll.Poller, s wtf8.String, i int, b *wtf8.Buffer) (wtf8.String, int, bool, bool) {
-	str, end, _, sliced, ok := scanString(poller, s, i, i, b)
+	str, end, _, sliced, _, ok := scanString(poller, s, i, i, b, limits.StringLength())
 	return str, end, sliced, ok
 }
 
