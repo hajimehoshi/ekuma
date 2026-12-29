@@ -312,7 +312,7 @@ func addAsyncTimeout(now time.Time, timeout float64) time.Time {
 }
 
 // blockWaiterState holds a SharedDataBlock's waiter lists and serializes Atomics.notify
-// across batches so concurrent notifications do not interleave.
+// across batches with concurrent notifications and waiter removals.
 // Lock order: notifyMu before blk.Lock() before agent.mailbox.mu.
 type blockWaiterState struct {
 	waiterlist.Lists[waiterData]
@@ -356,9 +356,22 @@ func unlist(w *waiter) bool {
 	if blk == nil {
 		return w.Data.claimed.CompareAndSwap(false, true)
 	}
+	state := waiterListsOf(blk)
+	if state == nil {
+		state = waiterListsLocked(blk)
+		if state == nil {
+			return false
+		}
+	}
+	state.notifyMu.Lock()
+	defer state.notifyMu.Unlock()
+	return unlistLocked(blk, state, w)
+}
+
+func unlistLocked(blk *heap.SharedDataBlock, state *blockWaiterState, w *waiter) bool {
 	blk.Lock()
 	defer blk.Unlock()
-	if !waiterListsOf(blk).Remove(w) {
+	if !state.Remove(w) {
 		return false
 	}
 	w.Data.claimed.Store(true)

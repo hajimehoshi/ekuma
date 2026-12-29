@@ -8,6 +8,7 @@ import (
 	"math"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -566,4 +567,176 @@ func TestNotifyWaitersConcurrentAtomicity(t *testing.T) {
 			}
 		}
 	}
+}
+
+type pollCallbackCounter struct {
+	calls atomic.Int32
+	on    func(call int32)
+}
+
+func (c *pollCallbackCounter) AllocsBytes() uint64 {
+	n := c.calls.Add(1)
+	if c.on != nil {
+		c.on(n)
+	}
+	return 0
+}
+
+func TestNotifyWaitersUnlistRaceAcrossBatchPoll(t *testing.T) {
+	t.Run("AsyncExpireDuringBatchPoll", func(t *testing.T) {
+		const (
+			targetIdx = 65
+			notifyCnt = 68
+			total     = 70
+		)
+		waiterCx := newTestContext(t)
+		notifier, host := engine.NewExecutionContext(nil)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
+
+		baseTime := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		var nowUnixNano atomic.Int64
+		nowUnixNano.Store(baseTime.UnixNano())
+		waiterCx.SetClock(func() time.Time {
+			return time.Unix(0, nowUnixNano.Load()).UTC()
+		})
+
+		wb := waiterCx.NewSharedArrayBufferObject(nil, block)
+		wta := heap.ObjectExtState(waiterCx.NewTypedArrayObject(nil, element.Int32, wb, 0, 1)).(*heap.TypedArray)
+		nb := heap.ObjectExtState(notifier.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+
+		results := make([]string, total)
+		var mu sync.Mutex
+		thenKey := waiterCx.Key(heap.KeyThen)
+		for i := range total {
+			timeout := math.Inf(1)
+			if i == targetIdx {
+				timeout = 10
+			}
+			p, ok := waiterCx.Wait(wta, 0, 0, timeout, true)
+			if !ok {
+				t.Fatalf("waitAsync %d did not register", i)
+			}
+			idx := i
+			onFulfilled := waiterCx.NewFunction("record", func(cx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+				mu.Lock()
+				defer mu.Unlock()
+				results[idx] = string(cx.ToString(args[0]))
+				return heap.Undefined
+			})
+			thenFn := waiterCx.GetV(p, thenKey)
+			waiterCx.CallValue(thenFn, p, onFulfilled)
+		}
+
+		expireStarted := make(chan struct{})
+		expireDone := make(chan error, 1)
+		counter := &pollCallbackCounter{
+			on: func(call int32) {
+				// Call 1 is PollerStartPollWatchdog; call 2 is the first cx.Poll() between batch 1 (0..63) and batch 2 (64..67).
+				if call != 2 {
+					return
+				}
+				nowUnixNano.Store(baseTime.Add(time.Second).UnixNano())
+				go func() {
+					close(expireStarted)
+					_, err := waiterCx.RunJobs()
+					expireDone <- err
+				}()
+				<-expireStarted
+				time.Sleep(15 * time.Millisecond)
+			},
+		}
+
+		var delivered int
+		host.RunWithPollWatchdog(0, nil, counter, func() {
+			delivered = notifier.NotifyWaiters(nb, 0, notifyCnt)
+		})
+		if err := <-expireDone; err != nil {
+			t.Fatalf("concurrent RunJobs: %v", err)
+		}
+		if _, err := waiterCx.RunJobs(); err != nil {
+			t.Fatalf("final RunJobs: %v", err)
+		}
+
+		if delivered != notifyCnt {
+			t.Errorf("delivered = %d, want %d", delivered, notifyCnt)
+		}
+		mu.Lock()
+		for i := range notifyCnt {
+			if results[i] != "ok" {
+				t.Errorf("waiter %d result = %q, want %q", i, results[i], "ok")
+			}
+		}
+		for i := notifyCnt; i < total; i++ {
+			if results[i] != "" {
+				t.Errorf("waiter %d unexpectedly resolved with %q", i, results[i])
+			}
+		}
+		mu.Unlock()
+		if rem := notifier.NotifyWaiters(nb, 0, math.Inf(1)); rem != total-notifyCnt {
+			t.Errorf("remaining waiters = %d, want %d", rem, total-notifyCnt)
+		}
+	})
+
+	t.Run("SyncTimeoutDuringBatchPoll", func(t *testing.T) {
+		const (
+			beforeSync = 65
+			afterSync  = 4
+			notifyCnt  = 68
+		)
+		fillerCx := newTestContext(t)
+		syncCx := newTestContext(t)
+		syncCx.SetAgentCanSuspend(true)
+		notifier, host := engine.NewExecutionContext(nil)
+		block := heap.NewSharedDataBlock(nil, 4, -1)
+
+		fb := fillerCx.NewSharedArrayBufferObject(nil, block)
+		fta := heap.ObjectExtState(fillerCx.NewTypedArrayObject(nil, element.Int32, fb, 0, 1)).(*heap.TypedArray)
+		sb := syncCx.NewSharedArrayBufferObject(nil, block)
+		sta := heap.ObjectExtState(syncCx.NewTypedArrayObject(nil, element.Int32, sb, 0, 1)).(*heap.TypedArray)
+		nb := heap.ObjectExtState(notifier.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+
+		for i := range beforeSync {
+			if _, ok := fillerCx.Wait(fta, 0, 0, math.Inf(1), true); !ok {
+				t.Fatalf("waitAsync %d did not register", i)
+			}
+		}
+
+		syncResult := make(chan string, 1)
+		go func() {
+			v, _ := syncCx.Wait(sta, 0, 0, 20, false)
+			syncResult <- string(syncCx.ToString(v))
+		}()
+		// Allow syncCx to enter suspend and enlist before adding trailing waiters.
+		time.Sleep(5 * time.Millisecond)
+
+		for i := range afterSync {
+			if _, ok := fillerCx.Wait(fta, 0, 0, math.Inf(1), true); !ok {
+				t.Fatalf("trailing waitAsync %d did not register", i)
+			}
+		}
+
+		counter := &pollCallbackCounter{
+			on: func(call int32) {
+				// Pause at the batch 1 -> batch 2 poll boundary long enough for syncCx's 20ms timer to expire.
+				if call == 2 {
+					time.Sleep(30 * time.Millisecond)
+				}
+			},
+		}
+
+		var delivered int
+		host.RunWithPollWatchdog(0, nil, counter, func() {
+			delivered = notifier.NotifyWaiters(nb, 0, notifyCnt)
+		})
+		if delivered != notifyCnt {
+			t.Errorf("delivered = %d, want %d", delivered, notifyCnt)
+		}
+		if got := <-syncResult; got != "ok" {
+			t.Errorf("sync waiter result = %q, want %q", got, "ok")
+		}
+		wantRem := beforeSync + 1 + afterSync - notifyCnt
+		if rem := notifier.NotifyWaiters(nb, 0, math.Inf(1)); rem != wantRem {
+			t.Errorf("remaining waiters = %d, want %d", rem, wantRem)
+		}
+	})
 }
