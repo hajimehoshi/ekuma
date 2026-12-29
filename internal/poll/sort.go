@@ -40,7 +40,7 @@ func SortRuns[E any](poller Poller, s []E, run int, sortRun func(s []E), compare
 		sortRun(s[i:end])
 		i = end
 	}
-	src, dst := s, make([]E, n)
+	src, dst := s, MakeSlice[E](poller, n)
 	var inBuf bool
 	for w := run; w < n; {
 		for i := 0; i < n; {

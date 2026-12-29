@@ -148,3 +148,35 @@ func TestMergeChunkBoundsNoOverflow(t *testing.T) {
 		t.Errorf("MergeChunkBounds(%d, 10, %d) = (%d, %d), want (%d, %d)", n-3, n, mid, end, n, n)
 	}
 }
+
+type allocTrackingPoller struct {
+	polls        int
+	chargedBytes int
+}
+
+func (p *allocTrackingPoller) Poll() {
+	p.polls++
+}
+
+func (p *allocTrackingPoller) ChargeAlloc(bytes int) {
+	p.chargedBytes += bytes
+}
+
+func TestSortRunsAllocAccounting(t *testing.T) {
+	const (
+		n   = 32
+		run = 8
+	)
+	in := make([]uint64, n)
+	for i := range in {
+		in[i] = uint64(n - i)
+	}
+
+	p := &allocTrackingPoller{}
+	poll.SortRuns(p, in, run, slices.Sort[[]uint64, uint64], cmp.Compare[uint64])
+
+	wantMinBytes := n * 8
+	if p.chargedBytes < wantMinBytes {
+		t.Errorf("chargedBytes = %d, want >= %d", p.chargedBytes, wantMinBytes)
+	}
+}
