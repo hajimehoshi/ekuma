@@ -1052,3 +1052,323 @@ func TestFillClosureUpvalsReusesExistingWithoutReallocatingOpenSlice(t *testing.
 		if (out !== 541) throw new Error("unexpected result: " + out);
 	`)
 }
+
+func TestIterReturnReleasesNextMethodWhileSuspended(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "iter-return-next.js", `
+		var resolveReturn;
+		function makeAsyncIterable() {
+			let heavy = track({ marker: "next-closure" });
+			let nextFn = function() {
+				return Promise.resolve({ value: heavy.marker.length, done: false });
+			};
+			let returnFn = function() {
+				return new Promise(r => { resolveReturn = r; });
+			};
+			return {
+				[Symbol.asyncIterator]() {
+					return { next: nextFn, return: returnFn };
+				}
+			};
+		}
+		async function run() {
+			if (false) eval("");
+			let got = 0;
+			for await (const n of makeAsyncIterable()) {
+				got = n;
+				break;
+			}
+			return got;
+		}
+		var out = run();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+
+	waitForAllWeakNil(t, tracked, "next method closure while awaiting it.return()")
+
+	evalHelperTestScript(t, cx, "iter-return-next2.js", `
+		var result = 0;
+		out.then(v => { result = v; });
+		resolveReturn({ value: undefined, done: true });
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "iter-return-next3.js", `
+		if (result !== 12) throw new Error("unexpected result: " + result);
+	`)
+}
+
+func TestInitialYieldClearsDiscardSlot(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	evalHelperTestScript(t, cx, "initial-yield-discard.js", `
+		var holder = {
+			set prop(v) {
+				return track({ discardedSetterReturn: v });
+			}
+		};
+		function* gen(x = (holder.prop = 7)) {
+			yield x;
+		}
+		var g = gen();
+	`)
+
+	waitForAllWeakNil(t, tracked, "discarded setter return value in suspendedStart")
+
+	evalHelperTestScript(t, cx, "initial-yield-discard2.js", `
+		var r = g.next();
+		if (r.value !== 7 || r.done) throw new Error("unexpected yield: " + r.value);
+		if (!g.next().done) throw new Error("expected generator completion");
+	`)
+}
+
+func TestYieldAwaitAndYieldStarExcludeFreshOutputTemp(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	// 1. yield in a dynamic-scope generator where a prior discarded call writes into dst.
+	evalHelperTestScript(t, cx, "f12-yield.js", `
+		function* genYield() {
+			if (false) eval("");
+			track({ discarded: "yield" });
+			yield 11;
+			return 22;
+		}
+		var gy = genYield();
+		var ry = gy.next();
+		if (ry.value !== 11 || ry.done) throw new Error("unexpected yield: " + ry.value);
+	`)
+	waitForAllWeakNil(t, tracked, "discarded value in reused yield dst temp")
+	evalHelperTestScript(t, cx, "f12-yield2.js", `
+		if (gy.next().value !== 22) throw new Error("unexpected generator return");
+	`)
+
+	// 2. await in a dynamic-scope async function where a prior discarded call writes into dst.
+	tracked = nil
+	evalHelperTestScript(t, cx, "f12-await.js", `
+		var resolveA;
+		var pendingA = new Promise(r => { resolveA = r; });
+		async function runAwait() {
+			if (false) eval("");
+			track({ discarded: "await" });
+			await pendingA;
+			return 33;
+		}
+		var pa = runAwait();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	waitForAllWeakNil(t, tracked, "discarded value in reused await dst temp")
+	evalHelperTestScript(t, cx, "f12-await2.js", `
+		var resA = 0;
+		pa.then(v => { resA = v; });
+		resolveA(1);
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "f12-await3.js", `
+		if (resA !== 33) throw new Error("unexpected await result: " + resA);
+	`)
+
+	// 3. yield* in a dynamic-scope generator where a prior discarded call writes into dst.
+	tracked = nil
+	evalHelperTestScript(t, cx, "f12-yield-star.js", `
+		function* inner() {
+			yield 44;
+			return 55;
+		}
+		function* genStar() {
+			if (false) eval("");
+			track({ discarded: "yield-star" });
+			yield* inner();
+			return 66;
+		}
+		var gs = genStar();
+		var rs = gs.next();
+		if (rs.value !== 44 || rs.done) throw new Error("unexpected yield*: " + rs.value);
+	`)
+	waitForAllWeakNil(t, tracked, "discarded value in reused yield* dst temp")
+	evalHelperTestScript(t, cx, "f12-yield-star2.js", `
+		if (gs.next().value !== 66) throw new Error("unexpected yield* return");
+	`)
+
+	// 4. Non-fresh local assignment target must preserve its prior value if await rejects.
+	evalHelperTestScript(t, cx, "f12-nonfresh.js", `
+		var kept = "";
+		async function runNonFresh() {
+			if (false) eval("");
+			let x = "preserved";
+			try {
+				x = await Promise.reject(new Error("boom"));
+			} catch (e) {
+				return x;
+			}
+		}
+		runNonFresh().then(v => { kept = v; });
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "f12-nonfresh2.js", `
+		if (kept !== "preserved") throw new Error("expected preserved local, got: " + kept);
+	`)
+}
+
+func TestForAwaitReleasesIterOnNormalExitAndValueOnAbruptExit(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	defineTrackAll(cx, &tracked)
+
+	// (a) Normal completion releases iterator registers before a subsequent await.
+	evalHelperTestScript(t, cx, "f13-normal.js", `
+		var resolveAfter;
+		var pendingAfter = new Promise(r => { resolveAfter = r; });
+		function makeOneShot() {
+			let done = false;
+			let heavy = track({ marker: "iter-state" });
+			let iter = track({
+				next() {
+					if (!done) {
+						done = true;
+						return Promise.resolve({ value: heavy.marker.length, done: false });
+					}
+					return Promise.resolve({ value: undefined, done: true });
+				}
+			});
+			return { [Symbol.asyncIterator]() { return iter; } };
+		}
+		async function runNormal() {
+			if (false) eval("");
+			let sum = 0;
+			for await (const n of makeOneShot()) {
+				sum += n;
+			}
+			// Nested try blocks allocate catch registers over the former iterator slots
+			// without writing them, keeping those slots below the subsequent await's watermark.
+			try {
+				try {
+					sum += await pendingAfter;
+				} catch (e2) {}
+			} catch (e1) {}
+			return sum;
+		}
+		var pNormal = runNormal();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	waitForAllWeakNil(t, tracked, "for-await iterator registers after normal loop completion")
+	evalHelperTestScript(t, cx, "f13-normal2.js", `
+		var resNormal = 0;
+		pNormal.then(v => { resNormal = v; });
+		resolveAfter(4);
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "f13-normal3.js", `
+		if (resNormal !== 14) throw new Error("unexpected normal result: " + resNormal);
+	`)
+
+	// (b) break exit clears c.valueReg before awaiting return().
+	tracked = nil
+	evalHelperTestScript(t, cx, "f13-break.js", `
+		var resolveBreakReturn;
+		function makeBreakIterable() {
+			return {
+				[Symbol.asyncIterator]() {
+					return {
+						next() {
+							return Promise.resolve({ value: track({ v: 15 }), done: false });
+						},
+						return() {
+							return new Promise(r => { resolveBreakReturn = r; });
+						}
+					};
+				}
+			};
+		}
+		async function runBreak() {
+			if (false) eval("");
+			let got = 0;
+			for await (const { v } of makeBreakIterable()) {
+				got = v;
+				break;
+			}
+			return got;
+		}
+		var pBreak = runBreak();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	waitForAllWeakNil(t, tracked, "for-await c.valueReg while awaiting return() on break")
+	evalHelperTestScript(t, cx, "f13-break2.js", `
+		var resBreak = 0;
+		pBreak.then(v => { resBreak = v; });
+		resolveBreakReturn({ value: undefined, done: true });
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "f13-break3.js", `
+		if (resBreak !== 15) throw new Error("unexpected break result: " + resBreak);
+	`)
+
+	// (c) throw exit clears c.valueReg before awaiting return().
+	tracked = nil
+	evalHelperTestScript(t, cx, "f13-throw.js", `
+		var resolveThrowReturn;
+		function makeThrowIterable() {
+			return {
+				[Symbol.asyncIterator]() {
+					return {
+						next() {
+							return Promise.resolve({ value: track({ v: 25 }), done: false });
+						},
+						return() {
+							return new Promise(r => { resolveThrowReturn = r; });
+						}
+					};
+				}
+			};
+		}
+		async function runThrow() {
+			if (false) eval("");
+			try {
+				for await (const { v } of makeThrowIterable()) {
+					throw new Error("stop:" + v);
+				}
+			} catch (e) {
+				return e.message;
+			}
+		}
+		var pThrow = runThrow();
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	waitForAllWeakNil(t, tracked, "for-await c.valueReg while awaiting return() on throw")
+	evalHelperTestScript(t, cx, "f13-throw2.js", `
+		var resThrow = "";
+		pThrow.then(v => { resThrow = v; });
+		resolveThrowReturn({ value: undefined, done: true });
+	`)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	evalHelperTestScript(t, cx, "f13-throw3.js", `
+		if (resThrow !== "stop:25") throw new Error("unexpected throw result: " + resThrow);
+	`)
+}

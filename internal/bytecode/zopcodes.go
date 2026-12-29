@@ -239,7 +239,7 @@ const (
 	OpDecorateFinish                    // run the static elements and the initializers of the class b of the state a
 	OpIterRest                          // a = a new array of the remaining values of the iterator b, b+1, which is then done
 	OpIterCall                          // a, a+1 = the result of calling the method Keys[c] of the iterator b with the argument a and true, or undefined and false when there is no such method
-	OpIterReturn                        // a, a+1 = the result of calling the return method of the iterator b without arguments and true, or undefined and false when there is none; b becomes undefined
+	OpIterReturn                        // a, a+1 = the result of calling the return method of the iterator b without arguments and true, or undefined and false when there is none; b, b+1 become undefined
 	OpIterCheckResult                   // throw a TypeError when the iterator result a is not an object
 	OpIterResultValue                   // a = the value of the iterator result b; jump to c when it is done
 	OpIterNextPair                      // step b, b+1 when it yields a pair, writing its elements to a, x.a and jumping to c when destructuring is plain; otherwise write the pair as the value of the following OpIterNext, a write that [operands.Writes] leaves out, and skip it, or leave it to step the iterator; b becomes undefined when the iterator is done
@@ -2127,7 +2127,7 @@ var opcodes = [NumOpcodes]struct {
 			A:      operandReg,
 			B:      operandReg,
 			Reads:  regB,
-			Writes: []Regs{{At: FieldA, Len: 2}, {At: FieldB, Len: 1}},
+			Writes: []Regs{{At: FieldA, Len: 2}, {At: FieldB, Len: 2}},
 		},
 		flow: flowNext,
 		meta: metaUnconditionalDefA | metaUnconditionalWritesAll,

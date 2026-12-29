@@ -1789,8 +1789,8 @@ var Specs = []Spec{
 	},
 	{
 		Name:                   "OpIterReturn",
-		Doc:                    "a, a+1 = the result of calling the return method of the iterator b without arguments and true, or undefined and false when there is none; b becomes undefined",
-		Operands:               "operands{\n\tA:\toperandReg,\n\tB:\toperandReg,\n\tReads:\tregB,\n\tWrites:\t[]Regs{{At: FieldA, Len: 2}, {At: FieldB, Len: 1}},\n}",
+		Doc:                    "a, a+1 = the result of calling the return method of the iterator b without arguments and true, or undefined and false when there is none; b, b+1 become undefined",
+		Operands:               "operands{\n\tA:\toperandReg,\n\tB:\toperandReg,\n\tReads:\tregB,\n\tWrites:\t[]Regs{{At: FieldA, Len: 2}, {At: FieldB, Len: 2}},\n}",
 		Flow:                   "flowNext",
 		UnconditionalDefA:      true,
 		UnconditionalWritesAll: true,

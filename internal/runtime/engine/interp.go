@@ -1776,6 +1776,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if i.Flags&bytecode.FlagClearExtra != 0 {
 				g.extra = nil
 			}
+			if nregs := fp.Nregs(); nregs < len(g.regs) {
+				g.regs[nregs] = heap.Undefined
+			}
 			g.pc = pc
 			g.scopes = curFr.scopes
 			g.state = genSuspendedStart
@@ -2251,6 +2254,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			{
 				it := regs[i.B]
 				regs[i.B] = heap.Undefined
+				regs[i.B+1] = heap.Undefined
 				r, ok := ag.active.iterReturn(it)
 				regs = ag.reload(regs, curFr.base, fp)
 				regs[i.A] = r

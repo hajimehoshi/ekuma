@@ -667,9 +667,9 @@ func TestClearUnconditionalWrites(t *testing.T) {
 			want: ^uint64((1<<1)|(1<<2)) & 0xff,
 		},
 		{
-			name: "OpIterReturn clears A, A+1, and B",
+			name: "OpIterReturn clears A, A+1, B, and B+1",
 			code: []bytecode.Instr{{Op: bytecode.OpIterReturn, A: 1, B: 5}},
-			want: ^uint64((1<<1)|(1<<2)|(1<<5)) & 0xff,
+			want: ^uint64((1<<1)|(1<<2)|(1<<5)|(1<<6)) & 0xff,
 		},
 		{
 			name: "OpGenFinally clears only A",

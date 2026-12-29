@@ -301,7 +301,7 @@ func (f *fn) cond(n *ast.CondExpr, dst int32, fresh bool) {
 			}
 		}
 		no := f.jumpIfFalse(n.Test)
-		f.expr(n.Consequent, dst)
+		f.exprInto(n.Consequent, dst, fresh)
 		ends = append(ends, f.jump())
 		f.patchJumps(no)
 		next, ok := n.Alternate.(*ast.CondExpr)
@@ -337,11 +337,11 @@ func (f *fn) effect(e ast.Expr) {
 		}
 	case *ast.Identifier:
 		if f.localReg(e.Name) < 0 {
-			f.expr(e, f.newReg())
+			f.exprNew(e)
 		}
 	case *ast.NumberLit, *ast.StringLit, *ast.BoolLit, *ast.NullLit, *ast.Function:
 	default:
-		f.expr(e, f.newReg())
+		f.exprNew(e)
 	}
 	f.free(mark)
 }
@@ -445,15 +445,19 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 			if i < len(e.Exprs)-1 {
 				f.effect(x)
 			} else {
-				f.expr(x, dst)
+				f.exprInto(x, dst, fresh)
 			}
 		}
 	case *ast.YieldExpr:
-		f.yield(e, dst)
+		f.yield(e, dst, fresh)
 	case *ast.AwaitExpr:
 		mark := f.top
+		live := mark
+		if fresh && dst == mark-1 {
+			live = dst
+		}
 		v := f.immediateOperand(e.Arg)
-		f.emit(bytecode.OpAwait, dst, v, mark)
+		f.emit(bytecode.OpAwait, dst, v, live)
 		f.free(mark)
 	case *ast.SuperExpr:
 		f.c.fail(e, "'super' keyword unexpected here")
@@ -2068,7 +2072,7 @@ func (f *fn) callSingle(n *ast.CallExpr, dst int32) {
 			if !c.Optional && !n.Optional && !chained && p.Name != "call" && p.Name != "apply" && f.localReceiver(c.Object) >= 0 && f.earlyArgs(n) {
 				// The call can follow the method read right away.
 				for _, a := range n.Args {
-					f.expr(a, f.newReg())
+					f.exprNew(a)
 				}
 				argsFirst = true
 			}
@@ -2478,7 +2482,7 @@ func (f *fn) finishTaggedTemplate(n *ast.TaggedTemplate, dst, base int32, op, ta
 	f.emit(bytecode.OpTemplate, f.newReg(), int32(len(f.f.Templates)-1), 0)
 	for _, e := range n.Quasi.Exprs {
 		f.c.step()
-		f.expr(e, f.newReg())
+		f.exprNew(e)
 	}
 	if f.isTail(n) {
 		op = tailOp
@@ -3269,27 +3273,34 @@ func (c *compiler) mentions(n ast.Node, name string) bool {
 	return found
 }
 
-func (f *fn) yield(n *ast.YieldExpr, dst int32) {
+func (f *fn) yield(n *ast.YieldExpr, dst int32, fresh bool) {
 	mark := f.top
 	defer f.free(mark)
 	if n.Delegate {
-		f.yieldDelegate(n, dst)
+		f.yieldDelegate(n, dst, fresh)
 		return
+	}
+	live := mark
+	if fresh && dst == mark-1 {
+		live = dst
 	}
 	v := f.newReg()
 	if n.Arg != nil {
-		f.expr(n.Arg, v)
+		f.exprInto(n.Arg, v, true)
 	} else {
 		f.emit(bytecode.OpLoadUndef, v, 0, 0)
 	}
 	if f.f.IsAsync {
-		f.emit(bytecode.OpAwait, v, v, mark)
+		f.emit(bytecode.OpAwait, v, v, live)
 	}
-	f.emit(bytecode.OpYield, dst, v, mark)
+	f.emit(bytecode.OpYield, dst, v, live)
 }
 
 // yieldDelegate compiles yield*.
-func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32) {
+func (f *fn) yieldDelegate(n *ast.YieldExpr, dst int32, fresh bool) {
+	if fresh {
+		f.emit(bytecode.OpLoadUndef, dst, 0, 0)
+	}
 	// it and it+1 hold the iterator and its next method.
 	it := f.newRegs(2)
 	srcMark := f.top

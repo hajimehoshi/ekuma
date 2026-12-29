@@ -345,6 +345,9 @@ func (f *fn) endForOf(c *ctl, done int) {
 		f.c.step()
 		f.patchAll(exit.jumps)
 		f.setPos(f.f.SourceOffset(exit.jumps[0]))
+		if c.asyncIter && exit.kind != exitReturn {
+			f.emit(bytecode.OpLoadUndef, c.valueReg, 0, 0)
+		}
 		f.iterClose(c)
 		if exit.target == c {
 			c.breaks = append(c.breaks, f.jump())
@@ -353,8 +356,15 @@ func (f *fn) endForOf(c *ctl, done int) {
 		}
 	}
 	f.setPos(pos)
-	f.patchAll(c.breaks)
-	f.patchC(done)
+	if c.asyncIter {
+		f.patchC(done)
+		f.emit(bytecode.OpLoadUndef, c.reg, 0, 0)
+		f.emit(bytecode.OpLoadUndef, c.reg+1, 0, 0)
+		f.patchAll(c.breaks)
+	} else {
+		f.patchAll(c.breaks)
+		f.patchC(done)
+	}
 }
 
 // asyncIterClose closes the async iterator it, it+1 for a normal completion, as
@@ -1263,6 +1273,7 @@ func (f *fn) forAwaitOf(s *ast.ForOfStmt, labels []string, it int32) {
 	exc := f.newReg()
 	f.addHandler(start, end, f.pc(), exc, true)
 	f.emit(bytecode.OpCloseUpvals, base, 0, 0)
+	f.emit(bytecode.OpLoadUndef, c.valueReg, 0, 0)
 	closeExc := f.newReg()
 	closeStart := f.pc()
 	f.asyncIterClose(it)
