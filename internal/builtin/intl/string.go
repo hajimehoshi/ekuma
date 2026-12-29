@@ -171,10 +171,14 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 			}
 		}
 		if lang == "" || !upper && (lang == "el" || lang == "hy") {
-			if mapped, ok := cx.MapASCII(value, upper); ok {
-				return mapped
+			res, ok := cx.MapASCII(value, upper)
+			if !ok {
+				res = cx.Call(baseCaseMethod(cx), value)
 			}
-			return cx.Call(baseCaseMethod(cx), value)
+			if res.StringByteLength() > limits.StringLength() {
+				cx.ThrowRangeError("invalid string length")
+			}
+			return res
 		}
 		mapped, ok := wtf8.MapWellFormedLimited(cx, value.String(), limits.StringLength(), func(_ poll.Poller, s string, rem int) (wtf8.BackedString, bool) {
 			m := caseMapper{

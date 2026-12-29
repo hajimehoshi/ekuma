@@ -185,6 +185,35 @@ func TestMaxStringLengthEnforcement(t *testing.T) {
 		evalRangeError(t, cx, `"iﬃ".toLocaleUpperCase("tr")`)
 	})
 
+	t.Run("empty-locale case enforces limit consistently", func(t *testing.T) {
+		setup, err := cx.ParseScript(nil, "setup_case.js", `
+			var upperShort = "AAAAA";
+			var lowerShort = "aaaaa";
+			var upperLong = "A".repeat(16);
+			var lowerLong = "a".repeat(16);
+		`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := setup.ScriptEvaluation(); err != nil {
+			t.Fatal(err)
+		}
+		defer intl.SetMaxStringLengthForTest(4)()
+		for _, src := range []string{
+			`upperShort.toLocaleUpperCase("en")`,
+			`lowerShort.toLocaleLowerCase("en")`,
+			`upperShort.toLocaleUpperCase("tr")`,
+			`lowerShort.toLocaleLowerCase("el")`,
+			`lowerShort.toLocaleLowerCase("hy")`,
+			`upperLong.toLocaleUpperCase("en")`,
+			`lowerLong.toLocaleLowerCase("en")`,
+			`upperLong.toLocaleLowerCase("en")`,
+			`lowerLong.toLocaleUpperCase("en")`,
+		} {
+			evalRangeError(t, cx, src)
+		}
+	})
+
 	t.Run("Intl.Locale options exceed limit", func(t *testing.T) {
 		defer intl.SetMaxStringLengthForTest(24)()
 		evalRangeError(t, cx, `new Intl.Locale("en", { calendar: "gregory", collation: "unicode", numberingSystem: "latn" })`)
