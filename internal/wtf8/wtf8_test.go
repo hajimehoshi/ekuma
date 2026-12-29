@@ -1212,7 +1212,7 @@ func TestStringBuilderGrowthPollCharge(t *testing.T) {
 
 	t.Run("BufferString", func(t *testing.T) {
 		var buf wtf8.Buffer
-		buf.WriteString(poll.Bounded, wtf8.String(strings.Repeat("x", poll.Chunk+1024)))
+		buf.WriteString(nil, wtf8.String(strings.Repeat("x", poll.Chunk+1024)))
 		var rp recordingPoller
 		got := buf.String(&rp)
 		if len(got) != poll.Chunk+1024 {

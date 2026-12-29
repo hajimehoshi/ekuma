@@ -187,3 +187,31 @@ func TestRealmNumberToString(t *testing.T) {
 		}
 	}
 }
+
+func TestStringLengthPrecomputedAtInterval(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	cases := []struct {
+		name string
+		raw  wtf8.String
+		want int
+	}{
+		{
+			name: "ascii_exact_interval",
+			raw:  wtf8.String(strings.Repeat("a", poll.Interval)),
+			want: poll.Interval,
+		},
+		{
+			name: "non_ascii_exact_interval",
+			raw:  wtf8.String(strings.Repeat("a", poll.Interval-3) + "あ"),
+			want: poll.Interval - 2,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			v := r.NewString(tc.raw)
+			if got := v.StringLength(); got != tc.want {
+				t.Errorf("StringLength() = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}

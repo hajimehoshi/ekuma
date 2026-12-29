@@ -428,12 +428,11 @@ func (d Decimal) scale(n int) Decimal {
 
 // String returns d as a decimal string without an exponent, for d that is finite.
 func (d Decimal) String() string {
-	var b poll.StringBuilder
 	if d.neg {
-		b.AppendByte(poll.Bounded, '-')
+		//ekuma:bounded-alloc Go fmt.Stringer helper used only for small decimals and tests
+		return "-" + d.plain()
 	}
-	b.WriteString(poll.Bounded, d.plain())
-	return b.String()
+	return d.plain()
 }
 
 // plain returns the absolute value of the finite d as a decimal string without an exponent.

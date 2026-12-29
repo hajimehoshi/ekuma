@@ -73,7 +73,8 @@ var (
 )
 
 func (b *StringBuf) WriteByte(c byte) error {
-	return b.writeByte(nil, c)
+	var p Poller
+	return b.writeByte(&p, c)
 }
 
 func (b *StringBuf) MarkShared(n int) {

@@ -16,12 +16,13 @@ import (
 
 func TestStringBufDoublingGrowth(t *testing.T) {
 	t.Run("WriteString", func(t *testing.T) {
+		var p heap.Poller
 		var sb heap.StringBuf
-		sb.Grow(nil, 64)
+		sb.Grow(&p, 64)
 		prevCap := sb.Room()
 		var growths int
 		for range 20000 {
-			sb.WriteString(nil, "abcdef")
+			sb.WriteString(&p, "abcdef")
 			if c := sb.Room(); c != prevCap {
 				if c < prevCap*2 {
 					t.Errorf("growth %d: cap = %d, want at least %d (2x %d)", growths+1, c, prevCap*2, prevCap)
@@ -53,9 +54,10 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 	})
 
 	t.Run("WriteByte", func(t *testing.T) {
+		var p heap.Poller
 		var sb heap.StringBuf
-		sb.Grow(nil, 512)
-		sb.WriteString(nil, strings.Repeat("a", 512))
+		sb.Grow(&p, 512)
+		sb.WriteString(&p, strings.Repeat("a", 512))
 		prevCap := sb.Room()
 		if err := sb.WriteByte('z'); err != nil {
 			t.Fatalf("WriteByte: %v", err)
@@ -73,23 +75,23 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 		fill := bytes.Repeat([]byte{'a'}, limit)
 		cases := []struct {
 			name  string
-			write func(*heap.StringBuf)
+			write func(*heap.Poller, *heap.StringBuf)
 		}{
 			{
 				name: "WriteString",
-				write: func(sb *heap.StringBuf) {
-					sb.WriteString(nil, "bc")
+				write: func(p *heap.Poller, sb *heap.StringBuf) {
+					sb.WriteString(p, "bc")
 				},
 			},
 			{
 				name: "Write",
-				write: func(sb *heap.StringBuf) {
-					sb.Write(nil, []byte("bc"))
+				write: func(p *heap.Poller, sb *heap.StringBuf) {
+					sb.Write(p, []byte("bc"))
 				},
 			},
 			{
 				name: "WriteByte",
-				write: func(sb *heap.StringBuf) {
+				write: func(_ *heap.Poller, sb *heap.StringBuf) {
 					if err := sb.WriteByte('z'); err != nil {
 						t.Errorf("WriteByte: %v", err)
 					}
@@ -98,17 +100,18 @@ func TestStringBufDoublingGrowth(t *testing.T) {
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
+				var p heap.Poller
 				var sb heap.StringBuf
-				sb.Grow(nil, limit)
-				sb.Write(nil, fill)
+				sb.Grow(&p, limit)
+				sb.Write(&p, fill)
 				prevCap := sb.Room()
 				if prevCap < limit {
 					t.Fatalf("Room() = %d, want >= %d", prevCap, limit)
 				}
 				if slack := prevCap - sb.Len(); slack > 0 {
-					sb.Write(nil, make([]byte, slack))
+					sb.Write(&p, make([]byte, slack))
 				}
-				tc.write(&sb)
+				tc.write(&p, &sb)
 				if got := sb.Room(); got <= prevCap || got >= prevCap*2 {
 					t.Errorf("cap after growth from %d = %d, want in (%d, %d)", prevCap, got, prevCap, prevCap*2)
 				}
@@ -221,11 +224,11 @@ func TestStringBufWriteJoinedPairPolls(t *testing.T) {
 	lo := wtf8.FromUTF16([]uint16{0xDE00})
 	tail := wtf8.String(strings.Repeat("a", 3*poll.Interval))
 
-	var sb heap.StringBuf
-	sb.Grow(nil, len(hi)+len(lo)+len(tail))
-	sb.WriteString(nil, string(hi))
-
 	var p heap.Poller
+	var sb heap.StringBuf
+	sb.Grow(&p, len(hi)+len(lo)+len(tail))
+	sb.WriteString(&p, string(hi))
+
 	heap.PollerStartPollWatchdog(&p, 0, nil)
 	defer heap.PollerStopPollWatchdog(&p)
 	sb.WriteJoinedPair(&p, lo+tail)

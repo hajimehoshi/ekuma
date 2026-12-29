@@ -464,7 +464,7 @@ func RealmNewTailString(r *RealmPart, sb *StringBuf, ascii bool) Value {
 }
 
 func (r *RealmPart) newTailString(s wtf8.String, flags uint8, sb *StringBuf) Value {
-	if flags&objASCII == 0 && len(s) > poll.Chunk {
+	if flags&objASCII == 0 && len(s) >= precomputedStringBytes {
 		return r.newBufferedString(s, flags, unsafe.Pointer(sb), nil)
 	}
 	return plainTailString(s, flags, sb)
@@ -767,7 +767,7 @@ func plainBufferedString(s wtf8.String, flags uint8, b unsafe.Pointer) Value {
 }
 
 func (r *RealmPart) newBufferedString(s wtf8.String, flags uint8, b unsafe.Pointer, meta *stringMeta) Value {
-	if len(s) > poll.Chunk && flags&objASCII == 0 && (meta == nil || meta.length == 0) {
+	if len(s) >= precomputedStringBytes && flags&objASCII == 0 && (meta == nil || meta.length == 0) {
 		if meta == nil {
 			meta = &stringMeta{}
 		}

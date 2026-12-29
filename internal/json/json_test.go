@@ -1221,8 +1221,8 @@ func TestRawJSONMultiRunNumberPolls(t *testing.T) {
 		run := strings.Repeat("0", poll.Interval-16)
 		text := wtf8.String("1" + run + ".1" + run + "e1" + run)
 		cx, host := engine.NewExecutionContext(nil)
-		host.Interrupt(sentinel)
 		s := cx.NewString(text)
+		host.Interrupt(sentinel)
 		if !runInterrupted(func() { json.RawJSON(cx, s) }) {
 			t.Errorf("RawJSON on multi-run number did not poll")
 		}
@@ -1231,8 +1231,8 @@ func TestRawJSONMultiRunNumberPolls(t *testing.T) {
 	t.Run("RepeatedSubChunkNumbersFlushWork", func(t *testing.T) {
 		text := wtf8.String("1" + strings.Repeat("0", poll.Interval/4))
 		cx, host := engine.NewExecutionContext(nil)
-		host.Interrupt(sentinel)
 		s := cx.NewString(text)
+		host.Interrupt(sentinel)
 		interrupted := false
 		for range 8 {
 			if runInterrupted(func() { json.RawJSON(cx, s) }) {

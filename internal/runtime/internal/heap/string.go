@@ -53,13 +53,18 @@ func ObjectIsASCII(o *Object) bool {
 	return o.flags&objASCII != 0
 }
 
+// precomputedStringBytes is the minimum byte length at which a string precomputes its ASCII
+// flag and UTF-16 length at creation under the active poller, keeping lazy [ObjectStringLength]
+// and [ObjectIsASCII] scans strictly below a single [poll.Interval].
+const precomputedStringBytes = poll.Interval
+
 //go:noinline
 func (o *Object) cacheASCIILazy() {
 	if ValidateExec {
 		if o.kind != KindString || o.isShortPlaceholder() {
 			panic("storage: cacheASCIILazy on non-string or short-string placeholder")
 		}
-		if len(ObjectRawString(o)) > poll.Chunk {
+		if len(ObjectRawString(o)) >= precomputedStringBytes {
 			panic("storage: missing large string ASCII flag")
 		}
 		if o.shape != sharedStringShape {
@@ -126,7 +131,7 @@ func (o *Object) cacheStringLength(n int) {
 }
 
 func (o *Object) cacheLargeString(p poll.Poller) {
-	if len(ObjectRawString(o)) <= poll.Chunk || o.flags&objASCII != 0 {
+	if len(ObjectRawString(o)) < precomputedStringBytes || o.flags&objASCII != 0 {
 		return
 	}
 	if m := o.stringMeta(); m == nil || m.length == 0 {
@@ -148,7 +153,7 @@ func (o *Object) stringLength(poller poll.Poller) int {
 			panic("storage: string object does not use sharedStringShape")
 		}
 	}
-	if len(ObjectRawString(o)) > poll.Chunk {
+	if len(ObjectRawString(o)) >= precomputedStringBytes {
 		if o.flags&objASCII != 0 {
 			return len(ObjectRawString(o))
 		}

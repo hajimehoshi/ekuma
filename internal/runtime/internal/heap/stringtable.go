@@ -666,7 +666,7 @@ func realmIntern[P poll.Mode](r *RealmPart, p P, s wtf8.String) *Object {
 			}
 		}
 		var units int
-		if len(s) > poll.Chunk {
+		if len(s) >= precomputedStringBytes {
 			units = wtf8.LenMode(p, s)
 		}
 		return stringTableAddLargeHash(&r.strings, p, h, wtf8.CloneMode(p, s), units)

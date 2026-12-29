@@ -72,7 +72,7 @@ func (r *RealmPart) NewStringUnpolled(s wtf8.String) Value {
 }
 
 func realmNewString[P poll.Mode](r *RealmPart, p P, s wtf8.String) Value {
-	if len(s) > poll.Chunk {
+	if len(s) >= precomputedStringBytes {
 		return r.stringWithLength(s, wtf8.LenMode(p, s), len(s))
 	}
 	return r.smallString(s)
@@ -521,7 +521,7 @@ func (r *RealmPart) newSlicedASCIIString(s wtf8.String, backingLen int) Value {
 
 // RealmNewString returns s as a value, checking poller during long scans.
 func RealmNewString(r *RealmPart, p poll.Poller, s wtf8.String) Value {
-	if len(s) <= poll.Chunk {
+	if len(s) < precomputedStringBytes {
 		return r.smallString(s)
 	}
 	return r.stringWithLength(s, wtf8.Len(p, s), len(s))
@@ -563,14 +563,14 @@ func (r *RealmPart) newSmallSlicedString(s wtf8.String, backingLen int) Value {
 }
 
 func (r *RealmPart) newSlicedStringUnpolled(s wtf8.String, backingLen int) Value {
-	if len(s) > poll.Chunk {
+	if len(s) >= precomputedStringBytes {
 		return r.stringWithLength(s, wtf8.LenUnpolled(s), backingLen)
 	}
 	return r.newSmallSlicedString(s, backingLen)
 }
 
 func (r *RealmPart) newSlicedString(s wtf8.String, backingLen int) Value {
-	if len(s) > poll.Chunk {
+	if len(s) >= precomputedStringBytes {
 		return r.largeString(s, backingLen)
 	}
 	return r.newSmallSlicedString(s, backingLen)

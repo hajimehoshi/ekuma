@@ -95,11 +95,12 @@ func TestConcatShortSuffixLengthLimit(t *testing.T) {
 	// The memory of the tail goes back before the tests that follow.
 	t.Cleanup(runtime.GC)
 	cx := newTestContext(t)
+	var p heap.Poller
 	sb := new(heap.StringBuf)
-	sb.Grow(nil, limits.MaxStringLength)
+	sb.Grow(&p, limits.MaxStringLength)
 	chunk := strings.Repeat("a", 1<<20)
 	for n := limits.MaxStringLength - 4; sb.Len() < n; {
-		sb.WriteString(nil, chunk[:min(len(chunk), n-sb.Len())])
+		sb.WriteString(&p, chunk[:min(len(chunk), n-sb.Len())])
 	}
 	tail := heap.RealmNewTailString(engine.RealmPartOf(cx), sb, true)
 	appendTo := cx.NewFunction("appendTo", func(cx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
