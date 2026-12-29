@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: 0BSD
+// SPDX-FileCopyrightText: 2026 Hajime Hoshi
+
+package cache_test
+
+import (
+	"runtime"
+	"sync/atomic"
+	"testing"
+	"weak"
+
+	"github.com/hajimehoshi/ekuma/internal/cache"
+)
+
+type weakTestItem struct {
+	id  int
+	idx int
+	_   [24]byte
+}
+
+func TestWeakListAddRemoveAndReuse(t *testing.T) {
+	var l cache.WeakList[weakTestItem]
+
+	// Sustained 2-item FIFO churn without GC must reuse slots in O(1) capacity.
+	prev := &weakTestItem{
+		id: 0,
+	}
+	prev.idx = l.Add(nil, prev)
+	for i := 1; i <= 500; i++ {
+		next := &weakTestItem{
+			id: i,
+		}
+		next.idx = l.Add(nil, next)
+		l.Remove(prev.idx)
+		prev = next
+	}
+
+	active, length, capacity := l.Storage()
+	if active != 1 {
+		t.Errorf("Active() after FIFO churn = %d, want 1", active)
+	}
+	if length > 2 || capacity > 8 {
+		t.Errorf("Storage() after FIFO churn = (len=%d, cap=%d), want len<=2, cap<=8", length, capacity)
+	}
+
+	// Removing the last entry releases the backing slice immediately.
+	l.Remove(prev.idx)
+	if active, length, capacity := l.Storage(); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("Storage() after removing last item = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+}
+
+func TestWeakListForEachRetainAndShrink(t *testing.T) {
+	var l cache.WeakList[weakTestItem]
+
+	items := make([]*weakTestItem, 160)
+	for i := range items {
+		items[i] = &weakTestItem{
+			id: i,
+		}
+		items[i].idx = l.Add(nil, items[i])
+	}
+
+	var visited int
+	l.ForEach(nil, func(v *weakTestItem) {
+		visited++
+	})
+	if visited != len(items) {
+		t.Errorf("ForEach visited %d items, want %d", visited, len(items))
+	}
+
+	// Retain only items with id < 4; backing slice should shrink well below 160.
+	l.Retain(nil, func(v *weakTestItem) bool {
+		return v.id < 4
+	})
+	active, length, capacity := l.Storage()
+	if active != 4 || length != 4 {
+		t.Errorf("Storage() after Retain = (active=%d, len=%d, cap=%d), want active=4, len=4", active, length, capacity)
+	}
+	if capacity >= 160 {
+		t.Errorf("backing capacity after Retain = %d, expected shrink below 160", capacity)
+	}
+
+	l.Clear()
+	if active, length, capacity := l.Storage(); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("Storage() after Clear = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+	runtime.KeepAlive(items)
+}
+
+func TestWeakListGCReclaimAndCleanup(t *testing.T) {
+	var l cache.WeakList[weakTestItem]
+	var cleaned atomic.Int32
+	var weakRefs []weak.Pointer[weakTestItem]
+
+	for i := range 128 {
+		it := &weakTestItem{
+			id: i,
+		}
+		runtime.AddCleanup(it, func(c *atomic.Int32) {
+			c.Add(1)
+		}, &cleaned)
+		weakRefs = append(weakRefs, weak.Make(it))
+		l.Add(nil, it)
+	}
+
+	// Trigger multiple GC cycles so dropped items are reclaimed and epoch advances by >= 2.
+	for range 4 {
+		runtime.GC()
+	}
+
+	if l.HasLive(nil, nil) {
+		t.Error("HasLive() = true after all items were dropped and GC'd, want false")
+	}
+	if active, length, capacity := l.Storage(); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("Storage() after GC sweep = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+	for i, wp := range weakRefs {
+		if wp.Value() != nil {
+			t.Errorf("weakRef[%d] still live after GC", i)
+		}
+	}
+	if cleaned.Load() == 0 {
+		t.Error("expected cleanup callbacks to run for reclaimed items")
+	}
+}

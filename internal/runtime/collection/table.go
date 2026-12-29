@@ -15,6 +15,7 @@ import (
 	"sort"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -285,11 +286,6 @@ func (t *Table) resizeStorage(poller poll.Poller, n int) {
 	t.updateFastLimit()
 }
 
-type weakCursorSlot struct {
-	ptr  weak.Pointer[Cursor]
-	next int32
-}
-
 // generation is a period of the life of a table between two compactions.
 // A cursor that was positioned in a generation that ended translates its position
 // through the following generations.
@@ -311,127 +307,36 @@ type generation struct {
 	cursors int32
 
 	// weakCursors tracks JS iterator cursors pointing to this generation without retaining them.
-	// Detached slots are chained on weakFree without calling Value.
-	weakCursors []weakCursorSlot
-
-	// weakActive is the number of non-zero entries in weakCursors.
-	weakActive int
-
-	// weakFree is the 1-based head index of detached slots in weakCursors, or 0 if none.
-	weakFree int32
-
-	// weakSweepEpoch is the GC epoch of the last weakCursors sweep.
-	weakSweepEpoch uint32
+	weakCursors cache.WeakList[Cursor]
 }
 
 func (g *generation) clearWeakCursors() {
-	g.weakCursors = nil
-	g.weakActive = 0
-	g.weakFree = 0
+	g.weakCursors.Clear()
+}
+
+func (g *generation) keepWeakCursor(c *Cursor, idx int) bool {
+	if c.gen != g {
+		return false
+	}
+	c.weakIdx = idx
+	return true
 }
 
 func (g *generation) hasLiveCursors(poller poll.Poller) bool {
 	if g.cursors > 0 {
 		return true
 	}
-	if g.weakActive == 0 {
-		return false
-	}
-	if ep := heap.CurrentGCEpoch(); ep-g.weakSweepEpoch >= 2 {
-		g.sweepWeakCursors(poller, ep)
-	}
-	return g.weakActive > 0
-}
-
-func (g *generation) sweepWeakCursors(poller poll.Poller, epoch uint32) {
-	n := 0
-	var pacer poll.Pacer
-	for _, s := range g.weakCursors {
-		pacer.Step(poller)
-		if s.ptr == (weak.Pointer[Cursor]{}) {
-			continue
-		}
-		if c := s.ptr.Value(); c != nil && c.gen == g {
-			c.weakIdx = n
-			g.weakCursors[n] = weakCursorSlot{
-				ptr: s.ptr,
-			}
-			n++
-		}
-	}
-	pacer.Flush(poller)
-	if n < len(g.weakCursors) {
-		poll.Clear(poller, g.weakCursors[n:])
-		g.weakCursors = g.weakCursors[:n]
-	}
-	g.weakActive = n
-	g.weakFree = 0
-	g.weakSweepEpoch = epoch
-	g.weakCursors = poll.ShrinkSlice(poller, g.weakCursors, minShrinkEntries)
+	return g.weakCursors.HasLive(poller, g.keepWeakCursor)
 }
 
 func (g *generation) addWeakCursor(poller poll.Poller, c *Cursor) {
-	if len(g.weakCursors) == 0 && g.weakSweepEpoch == 0 {
-		g.weakSweepEpoch = heap.CurrentGCEpoch()
-	}
-	if cap(g.weakCursors) > minShrinkEntries && g.weakActive <= cap(g.weakCursors)/4 {
-		if ep := heap.CurrentGCEpoch(); ep-g.weakSweepEpoch >= 2 {
-			g.sweepWeakCursors(poller, ep)
-		}
-	}
-	if g.weakFree != 0 {
-		idx := int(g.weakFree - 1)
-		g.weakFree = g.weakCursors[idx].next
-		c.weakIdx = idx
-		g.weakCursors[idx] = weakCursorSlot{
-			ptr: weak.Make(c),
-		}
-		g.weakActive++
-		return
-	}
-	if len(g.weakCursors) == cap(g.weakCursors) {
-		if cap(g.weakCursors) > 0 {
-			if ep := heap.CurrentGCEpoch(); ep-g.weakSweepEpoch >= 2 {
-				g.sweepWeakCursors(poller, ep)
-			}
-		}
-		if len(g.weakCursors) > cap(g.weakCursors)/2 || len(g.weakCursors) == cap(g.weakCursors) {
-			nextCap := max(4, cap(g.weakCursors)*2)
-			next := poll.MakeSliceCap[weakCursorSlot](poller, len(g.weakCursors), nextCap)
-			poll.Copy(poller, next, g.weakCursors)
-			g.weakCursors = next
-		}
-	}
-	c.weakIdx = len(g.weakCursors)
-	g.weakCursors = append(g.weakCursors, weakCursorSlot{
-		ptr: weak.Make(c),
-	})
-	g.weakActive++
+	c.weakIdx = g.weakCursors.AddWith(poller, c, g.keepWeakCursor)
 }
 
 func (g *generation) detachWeakCursor(c *Cursor) {
 	idx := c.weakIdx
 	c.weakIdx = -1
-	if idx < 0 || idx >= len(g.weakCursors) {
-		return
-	}
-	if g.weakCursors[idx].ptr == (weak.Pointer[Cursor]{}) {
-		return
-	}
-	g.weakActive--
-	if g.weakActive == 0 {
-		g.clearWeakCursors()
-		return
-	}
-	if idx == len(g.weakCursors)-1 {
-		g.weakCursors[idx] = weakCursorSlot{}
-		g.weakCursors = g.weakCursors[:idx]
-		return
-	}
-	g.weakCursors[idx] = weakCursorSlot{
-		next: g.weakFree,
-	}
-	g.weakFree = int32(idx + 1)
+	g.weakCursors.Remove(idx)
 }
 
 // Cursor is a position in a table that stays valid across insertions, deletions,
@@ -1999,7 +1904,7 @@ func (t *Table) advanceGenerationCleared() {
 	if t.gen == nil {
 		return
 	}
-	if t.gen.cursors == 0 && t.gen.weakActive == 0 {
+	if t.gen.cursors == 0 && t.gen.weakCursors.Active() == 0 {
 		if t.prevGen != (weak.Pointer[generation]{}) {
 			if ep := heap.CurrentGCEpoch(); ep-t.prevGenEpoch >= 2 {
 				if prev := t.prevGen.Value(); prev != nil {

@@ -69,37 +69,12 @@ func CheckInvariants(t *Table) error {
 		if t.gen.next != nil || t.gen.removed != nil || t.gen.cleared {
 			return fmt.Errorf("the current generation has ended")
 		}
-		var active int
-		for _, s := range t.gen.weakCursors {
-			if s.ptr != (weak.Pointer[Cursor]{}) {
-				active++
-			}
+		active, length, capacity := t.gen.weakCursors.Storage()
+		if active == 0 && (length != 0 || capacity != 0) {
+			return fmt.Errorf("weakActive = 0 with weakCursors=(len=%d, cap=%d)", length, capacity)
 		}
-		if active != t.gen.weakActive {
-			return fmt.Errorf("weakActive = %d, non-zero weakCursors = %d", t.gen.weakActive, active)
-		}
-		if t.gen.weakActive == 0 && (t.gen.weakCursors != nil || t.gen.weakFree != 0) {
-			return fmt.Errorf("weakActive = 0 with weakCursors=(len=%d, cap=%d), weakFree=%d", len(t.gen.weakCursors), cap(t.gen.weakCursors), t.gen.weakFree)
-		}
-		var freeCount int
-		seen := make([]bool, len(t.gen.weakCursors))
-		for idx := t.gen.weakFree; idx != 0; {
-			i := int(idx - 1)
-			if i < 0 || i >= len(t.gen.weakCursors) {
-				return fmt.Errorf("weakFree index %d out of range [0, %d)", i, len(t.gen.weakCursors))
-			}
-			if seen[i] {
-				return fmt.Errorf("weakFree cycle at index %d", i)
-			}
-			if t.gen.weakCursors[i].ptr != (weak.Pointer[Cursor]{}) {
-				return fmt.Errorf("weakFree slot %d holds a non-zero cursor pointer", i)
-			}
-			seen[i] = true
-			freeCount++
-			idx = t.gen.weakCursors[i].next
-		}
-		if active+freeCount != len(t.gen.weakCursors) {
-			return fmt.Errorf("weakActive (%d) + weakFree (%d) != len(weakCursors) (%d)", active, freeCount, len(t.gen.weakCursors))
+		if active > length || length > capacity {
+			return fmt.Errorf("invalid weakCursors storage (%d, %d, %d)", active, length, capacity)
 		}
 	}
 	return nil
@@ -260,7 +235,7 @@ func WeakCursorStorage(t *Table) (active, length, capacity int) {
 	if t.gen == nil {
 		return 0, 0, 0
 	}
-	return t.gen.weakActive, len(t.gen.weakCursors), cap(t.gen.weakCursors)
+	return t.gen.weakCursors.Storage()
 }
 
 // PrevGenWeakCursorStorage returns the active count, length, and capacity of t.prevGen.weakCursors.
@@ -269,7 +244,7 @@ func PrevGenWeakCursorStorage(t *Table) (active, length, capacity int) {
 	if prev == nil {
 		return 0, 0, 0
 	}
-	return prev.weakActive, len(prev.weakCursors), cap(prev.weakCursors)
+	return prev.weakCursors.Storage()
 }
 
 // HasGeneration reports whether t currently retains a generation or previous generation reference.

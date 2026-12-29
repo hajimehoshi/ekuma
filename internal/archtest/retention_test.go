@@ -48,15 +48,17 @@ var safeRetentionContainers = map[retentionTypeKey]bool{
 	{pkgPath: "weak", name: "Pointer"}:                           true,
 	{pkgPath: modulePath + "/internal/poll", name: "PeakMap"}:    true,
 	{pkgPath: modulePath + "/internal/poll", name: "ShiftQueue"}: true,
+	{pkgPath: modulePath + "/internal/cache", name: "WeakList"}:  true,
 	{pkgPath: modulePath + "/internal/cache", name: "WeakMRU"}:   true,
 	{pkgPath: enginePath, name: "weakWatcherList"}:               true,
 	{pkgPath: enginePath, name: "cleanupChannel"}:                true,
 }
 
 var weakRetentionContainers = map[retentionTypeKey]bool{
-	{pkgPath: "weak", name: "Pointer"}:                         true,
-	{pkgPath: modulePath + "/internal/cache", name: "WeakMRU"}: true,
-	{pkgPath: enginePath, name: "weakWatcherList"}:             true,
+	{pkgPath: "weak", name: "Pointer"}:                          true,
+	{pkgPath: modulePath + "/internal/cache", name: "WeakList"}: true,
+	{pkgPath: modulePath + "/internal/cache", name: "WeakMRU"}:  true,
+	{pkgPath: enginePath, name: "weakWatcherList"}:              true,
 }
 
 type retentionDirective struct {
