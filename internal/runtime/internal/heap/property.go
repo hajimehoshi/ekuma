@@ -1445,7 +1445,8 @@ func ResolveSimpleCtor(sc *simpleCtor, root *Shape, proto *Object, epoch uint64)
 			return nil
 		}
 	}
-	sc.cache(r, root, s, proto, epoch)
+	// RealmLookup above may materialize a lazy function on proto and advance r.protoEpoch.
+	sc.cache(r, root, s, proto, r.protoEpoch)
 	return s
 }
 
@@ -1549,17 +1550,19 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 		}
 		return nil, nil
 	}
-	if m.fn.code.crossRealmEpoch != r.Space.crossRealmProtoEpoch {
-		m.fn.code.PruneInlineCaches()
-	}
+	curEpoch := r.protoEpoch
 	var finalShape *Shape
 	if sc := m.fn.code.simpleCtor; sc != nil {
 		finalShape = sc.cachedOut
-		if sc.cachedRoot != root || sc.cachedEpoch != epoch {
-			finalShape = ResolveSimpleCtor(sc, root, proto, epoch)
+		if sc.cachedRoot != root || sc.cachedEpoch != curEpoch {
+			finalShape = ResolveSimpleCtor(sc, root, proto, curEpoch)
 		}
 	}
-	fc.cache(r, slot, root, finalShape, proto, m, applyFn, methodRef, applyRef, epoch)
+	// resolveTarget and ResolveSimpleCtor may materialize a lazy function and advance epochs.
+	if m.fn.code.crossRealmEpoch != r.Space.crossRealmProtoEpoch {
+		m.fn.code.PruneInlineCaches()
+	}
+	fc.cache(r, slot, root, finalShape, proto, m, applyFn, methodRef, applyRef, r.protoEpoch)
 	return m, finalShape
 }
 

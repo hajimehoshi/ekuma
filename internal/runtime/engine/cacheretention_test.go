@@ -579,3 +579,316 @@ func TestSlotReallocICDoesNotPinOldBacking(t *testing.T) {
 		waitForWeakValueNil(t, lexBacking, "SimpleNewWrapper discarded globalLex slot backing")
 	})
 }
+
+func TestConstructorFastPathsLazyMaterializeEpochSync(t *testing.T) {
+	t.Run("SimpleCtor", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "simple_lazy.js", `
+			function Simple(x) { this.prototype = x; }
+			Simple.prototype = () => {};
+			const o1 = new Simple(10);
+			const o2 = new Simple(20);
+			if (o1.prototype !== 10 || o2.prototype !== 20) throw new Error("SimpleCtor mismatch");
+		`)
+		fnCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("Simple")).Object()).Code()
+		if got, want := fnCode.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space); got != want {
+			t.Errorf("Simple CrossRealmEpoch = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("ForwardCtorSimpleTarget", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "fwd_simple_lazy.js", `
+			function FwdSimple() { this.init.apply(this, arguments); }
+			function initSimple(x) { this.prototype = x; }
+			const lazy = () => {};
+			FwdSimple.prototype = Object.create(lazy);
+			FwdSimple.prototype.init = initSimple;
+			const o1 = new FwdSimple(30);
+			const o2 = new FwdSimple(40);
+			if (o1.prototype !== 30 || o2.prototype !== 40) throw new Error("ForwardCtor simple mismatch");
+		`)
+		fnCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("FwdSimple")).Object()).Code()
+		tCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("initSimple")).Object()).Code()
+		want := heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space)
+		if got := fnCode.CrossRealmEpoch(); got != want {
+			t.Errorf("FwdSimple CrossRealmEpoch = %d, want %d", got, want)
+		}
+		if got := tCode.CrossRealmEpoch(); got != want {
+			t.Errorf("initSimple CrossRealmEpoch = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("ForwardCtorInlineFrames", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "fwd_frames_lazy.js", `
+			function FwdFrames() { this.prototype.apply(this, arguments); }
+			function initFrames(x) { if (x) this.v = x + 1; }
+			const lazy = () => {};
+			Object.setPrototypeOf(lazy, { prototype: initFrames });
+			FwdFrames.prototype = lazy;
+			const o1 = new FwdFrames(41);
+			const o2 = new FwdFrames(99);
+			if (o1.v !== 42 || o2.v !== 100) throw new Error("ForwardCtor frames mismatch");
+		`)
+		fnCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("FwdFrames")).Object()).Code()
+		tCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("initFrames")).Object()).Code()
+		want := heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space)
+		if got := fnCode.CrossRealmEpoch(); got != want {
+			t.Errorf("FwdFrames CrossRealmEpoch = %d, want %d", got, want)
+		}
+		if got := tCode.CrossRealmEpoch(); got != want {
+			t.Errorf("initFrames CrossRealmEpoch = %d, want %d", got, want)
+		}
+	})
+
+	t.Run("SimpleNewWrapper", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "wrap_lazy1.js", `
+			function makeWrap(x) { return new WrapCtor(x); }
+		`)
+		evalHelperTestScript(t, cx, "wrap_lazy2.js", `
+			function WrapA(x) { this.a = x; }
+			function WrapB(x) { this.prototype = x; }
+			const lazy = () => {};
+			WrapA.prototype = lazy;
+			WrapB.prototype = lazy;
+			let WrapCtor = WrapA;
+			if (makeWrap(1).a !== 1 || makeWrap(2).a !== 2) throw new Error("WrapA warm failed");
+			WrapCtor = WrapB;
+			if (makeWrap(5).prototype !== 5 || makeWrap(6).prototype !== 6) throw new Error("WrapB call failed");
+		`)
+		wrapCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("makeWrap")).Object()).Code()
+		bCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("WrapB")).Object()).Code()
+		want := heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space)
+		if got := wrapCode.CrossRealmEpoch(); got != want {
+			t.Errorf("makeWrap CrossRealmEpoch = %d, want %d", got, want)
+		}
+		if got := bCode.CrossRealmEpoch(); got != want {
+			t.Errorf("WrapB CrossRealmEpoch = %d, want %d", got, want)
+		}
+	})
+}
+
+func TestClassElementCacheCrossRealmRetention(t *testing.T) {
+	attachForeign := func(cx *engine.ExecutionContext) weak.Pointer[heap.Object] {
+		other := cx.CreateRealm(func(*engine.ExecutionContext) {})
+		foreignObj := other.NewOrdinaryObject()
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("__foreign"), heap.RawObjectValue(foreignObj), heap.FlagsData)
+		return weak.Make(foreignObj)
+	}
+
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "EarlyReturnBeforeSuper",
+			src: `
+				class Base {
+					constructor(x) { return x; }
+				}
+				class Sub extends Base {
+					constructor(x, early) {
+						if (early) return {};
+						super(x);
+					}
+					f = 1;
+				}
+				(function() {
+					const p = {};
+					const o = new Sub(Object.create(p), false);
+					if (o.f !== 1) throw new Error("prime failed");
+					Object.setPrototypeOf(p, globalThis.__foreign);
+					delete globalThis.__foreign;
+				})();
+				new Sub(null, true);
+			`,
+		},
+		{
+			name: "BaseCtorThrows",
+			src: `
+				class Base {
+					constructor(x, fail) {
+						if (fail) throw new Error("base boom");
+						return x;
+					}
+				}
+				class Sub extends Base {
+					f = 1;
+				}
+				(function() {
+					const p = {};
+					const o = new Sub(Object.create(p), false);
+					if (o.f !== 1) throw new Error("prime failed");
+					Object.setPrototypeOf(p, globalThis.__foreign);
+					delete globalThis.__foreign;
+				})();
+				try { new Sub(null, true); } catch {}
+			`,
+		},
+		{
+			name: "EarlierFieldThrows",
+			src: `
+				let shouldThrow = false;
+				class Base {
+					constructor(x) { return x; }
+				}
+				class Sub extends Base {
+					a = (() => { if (shouldThrow) throw new Error("field boom"); return 1; })();
+					b = 2;
+				}
+				(function() {
+					const p = {};
+					const o = new Sub(Object.create(p));
+					if (o.b !== 2) throw new Error("prime failed");
+					Object.setPrototypeOf(p, globalThis.__foreign);
+					delete globalThis.__foreign;
+				})();
+				shouldThrow = true;
+				try { new Sub({}); } catch {}
+			`,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			foreignWeak := attachForeign(cx)
+			evalHelperTestScript(t, cx, tc.name+".js", tc.src)
+			waitForWeakNil(t, foreignWeak, tc.name+" ClassElement.Cache foreign prototype")
+		})
+	}
+}
+
+func TestCrossRealmICExclusionForShadowRealmWrappedAndBoundProxy(t *testing.T) {
+	t.Run("ShadowRealmInstance", func(t *testing.T) {
+		cx := newTestContext(t)
+		var srWeak weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				srWeak = weak.Make(args[0].Object())
+			}
+			return args[0]
+		}), heap.FlagsData)
+		evalHelperTestScript(t, cx, "sr_ic.js", `
+			function readX(o) { return o.x; }
+			(function() {
+				const sr = track(new ShadowRealm());
+				const o = Object.create(sr);
+				o.x = 7;
+				if (readX(o) !== 7) throw new Error("prime failed");
+			})();
+		`)
+		waitForWeakNil(t, srWeak, "ShadowRealm instance cached in inline cache")
+	})
+
+	t.Run("WrappedFunction", func(t *testing.T) {
+		cx := newTestContext(t)
+		var wfWeak weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				wfWeak = weak.Make(args[0].Object())
+			}
+			return args[0]
+		}), heap.FlagsData)
+		evalHelperTestScript(t, cx, "wrapped_ic.js", `
+			function readV(o) { return o.v; }
+			function readX(o) { return o.x; }
+			(function() {
+				const sr = new ShadowRealm();
+				const wf = track(sr.evaluate("() => 42"));
+				const proto = {};
+				Object.defineProperty(proto, "v", { get: wf, configurable: true });
+				try { readV(Object.create(proto)); } catch {}
+				const o = Object.create(wf);
+				o.x = 9;
+				if (readX(o) !== 9) throw new Error("proto prime failed");
+			})();
+		`)
+		waitForWeakNil(t, wfWeak, "ShadowRealm wrapped function cached in inline cache")
+	})
+
+	t.Run("BoundProxyForeignFunction", func(t *testing.T) {
+		cx := newTestContext(t)
+		var foreignWeak weak.Pointer[heap.Object]
+		func() {
+			other := cx.CreateRealm(func(*engine.ExecutionContext) {})
+			foreignFn := other.NewFunction("foreign", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+				return heap.Number(123)
+			})
+			foreignWeak = weak.Make(foreignFn.Object())
+			cx.Define(cx.GlobalObject().Object(), cx.Intern("__foreignFn"), foreignFn, heap.FlagsData)
+		}()
+		evalHelperTestScript(t, cx, "bound_proxy_ic.js", `
+			function readV(o) { return o.v; }
+			function readX(o) { return o.x; }
+			(function() {
+				const proxy = new Proxy(globalThis.__foreignFn, {
+					getPrototypeOf() { return Function.prototype; },
+				});
+				delete globalThis.__foreignFn;
+				const bound = Function.prototype.bind.call(proxy, null);
+				const proto = {};
+				Object.defineProperty(proto, "v", { get: bound, configurable: true });
+				if (readV(Object.create(proto)) !== 123) throw new Error("getter prime failed");
+				const o = Object.create(bound);
+				o.x = 11;
+				if (readX(o) !== 11) throw new Error("proto prime failed");
+			})();
+		`)
+		waitForWeakNil(t, foreignWeak, "bound Proxy(foreignFn) cached in inline cache")
+	})
+}
+
+func TestExecQuietDeleteSyncsEpochAndRecoversFastPath(t *testing.T) {
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "quiet_delete_setup.js", `
+		const proto = {};
+		for (let i = 0; i < 100; i++) proto["k" + i] = i;
+		proto.hit = 55;
+		const child = Object.create(proto);
+		function helper(x) { return x + 1; }
+		function run(o, p, doDelete) {
+			let v = o.hit;
+			if (doDelete) {
+				for (let i = 0; i < 100; i++) {
+					delete p["k" + i];
+				}
+			}
+			return helper(v);
+		}
+		for (let i = 0; i < 5; i++) {
+			if (run(child, proto, false) !== 56) throw new Error("warm failed");
+		}
+		globalThis.__protoObj = proto;
+		globalThis.__child = child;
+	`)
+	protoObj := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__protoObj")).Object()
+	oldBacking := weak.Make(heap.ObjectRaw(protoObj).SlotRef(0))
+	protoObj = nil
+
+	evalHelperTestScript(t, cx, "quiet_delete_run.js", `
+		if (run(globalThis.__child, globalThis.__protoObj, true) !== 56) throw new Error("delete run failed");
+	`)
+
+	runCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("run")).Object()).Code()
+	if got, want := runCode.CrossRealmEpoch(), heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space); got != want {
+		t.Errorf("run CrossRealmEpoch = %d, want %d", got, want)
+	}
+	waitForWeakValueNil(t, oldBacking, "execQuiet delete discarded prototype slot backing")
+
+	if engine.ValidateExec {
+		runFn := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("run"))
+		var counts engine.TierStepCounts
+		engine.TraceTierSteps(runFn, &counts)
+		evalHelperTestScript(t, cx, "quiet_delete_fast.js", `
+			for (let i = 0; i < 5; i++) {
+				if (run(globalThis.__child, globalThis.__protoObj, false) !== 56) throw new Error("fast run failed");
+			}
+		`)
+		if counts.Fast == 0 || counts.Slow != 0 {
+			t.Errorf("run tier steps after execQuiet delete = %+v, want Fast > 0 and Slow == 0", counts)
+		}
+	}
+}

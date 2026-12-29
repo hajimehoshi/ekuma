@@ -85,13 +85,16 @@ func (f *Function) SetHome(home *Object)        { f.home = home }
 func (f *Function) SetConstructor(v bool)       { f.constructor = v }
 func (f *Function) Scopes() *[]*Object          { return f.scopes }
 func (f *Function) SetScopes(scopes *[]*Object) { f.scopes = scopes }
-func (f *Function) SetFields(fields []ClassElement) {
+func (f *Function) SetFields(poller poll.Poller, fields []ClassElement) {
 	if fields == nil {
 		f.fields = nil
 		return
 	}
 	f.fields = &classFields{
 		elems: fields,
+	}
+	if f.code != nil {
+		f.code.registerClassFields(poller, f.fields)
 	}
 }
 func (f *Function) SetScript(script any) { f.script = script }
@@ -100,6 +103,9 @@ func (f *Function) SetScript(script any) { f.script = script }
 func (f *Function) EnsureAccessorIndex(poller poll.Poller) map[*Object]int {
 	if f.fields == nil {
 		f.fields = &classFields{}
+		if f.code != nil {
+			f.code.registerClassFields(poller, f.fields)
+		}
 	}
 	if f.fields.accessors == nil {
 		m := poll.MakeMap[*Object, int](poller, 0)
@@ -121,6 +127,9 @@ func (f *Function) AddField(poller poll.Poller, e ClassElement) {
 	if f.fields == nil {
 		f.fields = &classFields{
 			elems: []ClassElement{e},
+		}
+		if f.code != nil {
+			f.code.registerClassFields(poller, f.fields)
 		}
 		return
 	}

@@ -54,6 +54,10 @@ type nativeInfo struct {
 	// frameless says that calls of the function show no frame, as agent.SetFrameless describes.
 	frameless bool
 
+	// crossRealm marks a native function (such as a ShadowRealm wrapped function) whose internal
+	// state references another realm and must not be cached in same-realm inline caches.
+	crossRealm bool
+
 	// prototype is the intrinsic of realm that the property prototype of the function holds,
 	// when fixedPrototype is set. The property can then be neither changed nor deleted.
 	prototype      Intrinsic
@@ -87,6 +91,11 @@ func (f *Function) SetExtremum(e Extremum) {
 // SetFrameless marks f as a native function that omits its call frame.
 func (f *Function) SetFrameless() {
 	f.changeableInfo().frameless = true
+}
+
+// SetCrossRealm marks f as a native function whose internal state references another realm.
+func (f *Function) SetCrossRealm() {
+	f.changeableInfo().crossRealm = true
 }
 
 // SetFixedPrototype identifies the immutable prototype property of f.

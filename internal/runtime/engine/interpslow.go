@@ -53,6 +53,12 @@ func (ag *agent) trySimpleNewWrapper(cx *ExecutionContext, fp, c *heap.FuncProto
 	finalShape := sc.CachedOut()
 	if sc.CachedRoot() != shape || sc.CachedEpoch() != heap.SpaceProtoEpoch(&ag.space) {
 		finalShape = heap.ResolveSimpleCtor(sc, shape, heap.ValueRawObject(proto), heap.SpaceProtoEpoch(&ag.space))
+		ag.syncFuncEpoch(fnCode)
+		ag.syncFuncEpoch(c)
+		ag.syncFuncEpoch(fp)
+		if nw.Global().Holder() == nil || nw.Site().NewSiteAt(heap.ObjectShape(ctor), heap.SpaceProtoEpoch(&ag.space)) == nil {
+			return heap.Value{}, false
+		}
 	}
 	if finalShape == nil {
 		return heap.Value{}, false

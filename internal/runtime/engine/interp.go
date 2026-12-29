@@ -64,6 +64,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			if ag.execTier != execTierSlow {
 				var action tierAction
 				pc, action = ag.execQuiet(ag.active, fp, pc, regs)
+				ag.syncFuncEpoch(fp)
 				if action == tierEnterFast {
 					fp, pc, regs = ag.execFast(stop, fp, pc, regs)
 				} else if validateExec {
@@ -78,6 +79,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				fp, pc, regs = ag.execFast(stop, fp, pc, regs)
 			case execTierQuiet:
 				pc, _ = ag.execQuiet(ag.active, fp, pc, regs)
+				ag.syncFuncEpoch(fp)
 				if validateExec {
 					ag.checkStep(fp, pc, slices.Clip(regs))
 				}
@@ -1561,6 +1563,8 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 					finalShape := sc.CachedOut()
 					if sc.CachedRoot() != shape || sc.CachedEpoch() != heap.SpaceProtoEpoch(&ag.space) {
 						finalShape = heap.ResolveSimpleCtor(sc, shape, heap.ValueRawObject(proto), heap.SpaceProtoEpoch(&ag.space))
+						ag.syncFuncEpoch(fnCode)
+						ag.syncFuncEpoch(fp)
 					}
 					if finalShape != nil {
 						if e := c.NewSiteAt(heap.ObjectShape(f), heap.SpaceProtoEpoch(&ag.space)); e != nil && heap.ValueRawObject(proto) == e.InstanceProto() {
@@ -1576,7 +1580,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				}
 				if fc := fnCode.ForwardCtor(); fc != nil && fnCode.Realm() == fp.Realm() && heap.RealmIntrinsic(fp.Realm(), heap.IntrinsicFunctionPrototypeApply) != nil && !heap.PollerInterrupted(&ag.space.Poller) && ag.frames.len()+1 < maxFrames {
 					applyFn := heap.RealmIntrinsic(fp.Realm(), heap.IntrinsicFunctionPrototypeApply)
-					if target, finalShape := fc.Resolve(shape, heap.ValueRawObject(proto), applyFn, heap.SpaceProtoEpoch(&ag.space)); target != nil {
+					target, finalShape := fc.Resolve(shape, heap.ValueRawObject(proto), applyFn, heap.SpaceProtoEpoch(&ag.space))
+					ag.syncFuncEpoch(fnCode)
+					ag.syncFuncEpoch(fp)
+					if target != nil {
 						tCode := heap.ObjectFn(target).Code()
 						ag.syncFuncEpoch(tCode)
 						if finalShape != nil {

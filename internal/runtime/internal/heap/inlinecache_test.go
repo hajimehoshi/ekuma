@@ -1088,3 +1088,45 @@ func TestSlotReallocBackingCollected(t *testing.T) {
 	runtime.KeepAlive(global)
 	runtime.KeepAlive(globalLex)
 }
+
+func TestPruneInlineCachesPreservesLiveSameRealmGlobalCache(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	sp := r.Space
+
+	global := heap.NewGlobalObject(heap.RealmObjectShape(r), 0)
+	heap.RealmSetGlobal(r, global)
+	gKey := r.Intern("gLive")
+	heap.SpaceAdd(sp, global, gKey, heap.Number(11), heap.FlagsData)
+
+	globalLex := heap.NewGlobalObject(heap.RealmObjectShape(r), 0)
+	lexKey := r.Intern("lexLive")
+	heap.SpaceAdd(sp, globalLex, lexKey, heap.Number(22), heap.FlagsData)
+
+	bf := &bytecode.Func{
+		NumGlobalCaches: 2,
+	}
+	fp := heap.NewFuncProto(poll.Noop{}, bf, r)
+	fp.Prepare()
+
+	gl := heap.RealmLookup(r, global, gKey)
+	heap.RealmCacheGlobalSlot(r, &fp.Globals()[0], global, gl.Holder(), gl.Prop())
+	ll := heap.RealmLookup(r, globalLex, lexKey)
+	heap.RealmCacheGlobalSlot(r, &fp.Globals()[1], global, ll.Holder(), ll.Prop())
+
+	// Advance crossRealmProtoEpoch via an unrelated prototype mutation.
+	other := heap.NewTestArrayRealm()
+	p := heap.NewInstance(heap.RealmObjectShape(r))
+	_ = heap.RealmShapeFor(r, p)
+	heap.SpaceSetProto(sp, p, heap.NewInstance(heap.RealmObjectShape(other)))
+
+	fp.PruneInlineCaches()
+
+	for i, name := range []string{"global", "globalLex"} {
+		gc := &fp.Globals()[i]
+		if gc.Holder() != global || gc.Shape() != heap.ObjectShape(global) || gc.Ref() == nil {
+			t.Errorf("%s GlobalCache was unexpectedly cleared by PruneInlineCaches: holder=%p shape=%p ref=%p", name, gc.Holder(), gc.Shape(), gc.Ref())
+		}
+	}
+	runtime.KeepAlive(global)
+	runtime.KeepAlive(globalLex)
+}

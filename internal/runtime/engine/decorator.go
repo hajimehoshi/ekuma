@@ -300,7 +300,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 	}
 	cx.FinishPollAt(int64(len(st.elements)))
 	if fields != nil {
-		heap.ObjectOwnFunction(f).SetFields(fields)
+		heap.ObjectOwnFunction(f).SetFields(cx, fields)
 	}
 
 	// Step 33: InitializePrivateMethods(F, staticPrivateMethods) runs on the original

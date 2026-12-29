@@ -51,6 +51,7 @@ func (cx *ExecutionContext) quietDelete(v, key heap.Value, strict bool) (heap.Va
 		return heap.Value{}, false
 	}
 	o := heap.ValueRawObject(v)
+	epoch := heap.SpaceCrossRealmProtoEpoch(cx.space)
 	if key.IsNumber() {
 		idx := uint32(key.Number())
 		if float64(idx) != key.Number() || idx > heap.MaxArrayIndex || !heap.ObjectIsPlainIndexedDeleteTarget(o) {
@@ -58,6 +59,9 @@ func (cx *ExecutionContext) quietDelete(v, key heap.Value, strict bool) (heap.Va
 		}
 		if heap.ObjectHasElementAt(o, idx) && !heap.RealmDeleteElement(cx.realmPart, o, idx) {
 			return heap.Value{}, false
+		}
+		if heap.SpaceCrossRealmProtoEpoch(cx.space) != epoch {
+			cx.agent.syncFuncEpoch(cx.agent.frames.top().fp)
 		}
 		return heap.True, true
 	}
@@ -68,6 +72,9 @@ func (cx *ExecutionContext) quietDelete(v, key heap.Value, strict bool) (heap.Va
 		return heap.Value{}, false
 	}
 	deleted, handled := heap.SpaceDeletePlainNamed(cx.space, o, heap.ValueRawObject(key))
+	if heap.SpaceCrossRealmProtoEpoch(cx.space) != epoch {
+		cx.agent.syncFuncEpoch(cx.agent.frames.top().fp)
+	}
 	if !handled || !deleted && strict {
 		return heap.Value{}, false
 	}

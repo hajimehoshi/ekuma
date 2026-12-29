@@ -159,7 +159,7 @@ func wrappedFunctionCreate(dst, src engine.RealmRef, target *value.Object) *valu
 	})
 	var f *value.Object
 	dst.Enter(func(dcx *engine.ExecutionContext) {
-		f = dcx.NewNativeWithState("", 0, nativeWrappedFunction, target)
+		f = dcx.NewWrappedFunction(nativeWrappedFunction, target)
 		if !name.IsString() {
 			name = dcx.NewString("")
 		}

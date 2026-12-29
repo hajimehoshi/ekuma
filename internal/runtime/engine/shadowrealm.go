@@ -22,6 +22,14 @@ func (cx *ExecutionContext) NewShadowRealmObject(proto *heap.Object, target Real
 	return heap.NewObjectWithState(heap.RealmShapeFor(cx.realmPart, proto), heap.ClassShadowRealm, target.cx.realm)
 }
 
+// NewWrappedFunction returns a ShadowRealm wrapped function in cx's realm that calls f with
+// target as its internal state.
+func (cx *ExecutionContext) NewWrappedFunction(f heap.Native, target *heap.Object) *heap.Object {
+	fn := heap.RealmNewNativeWithState(cx.realmPart, "", 0, f, target)
+	heap.ObjectFn(fn).SetCrossRealm()
+	return fn
+}
+
 // ValidateShadowRealmObject implements ValidateShadowRealmObject, and returns a [RealmRef]
 // for its shadow realm.
 func (cx *ExecutionContext) ValidateShadowRealmObject(o heap.Value) RealmRef {

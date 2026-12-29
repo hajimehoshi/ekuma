@@ -174,6 +174,26 @@ func ownCacheEntry(s *Shape, slot int32, epoch uint64) CacheEntry {
 	}
 }
 
+// isCacheableObject reports whether o itself (ignoring its prototype chain) may be referenced
+// from an inline cache belonging to r without transitively retaining a foreign realm.
+func (r *RealmPart) isCacheableObject(o *Object) bool {
+	if o.class == ClassProxy || o.class == ClassShadowRealm {
+		return false
+	}
+	if fn := ObjectFn(o); fn != nil {
+		if fn.bound != nil {
+			return false
+		}
+		if fn.code != nil && fn.code.realm != nil && fn.code.realm != r {
+			return false
+		}
+		if fn.info != nil && (fn.info.crossRealm || (fn.info.realm != nil && fn.info.realm != r)) {
+			return false
+		}
+	}
+	return true
+}
+
 // canCacheShape reports whether s may be stored in an inline cache belonging to r without
 // retaining a foreign realm.
 func (r *RealmPart) canCacheShape(p poll.Poller, s *Shape) bool {
@@ -190,7 +210,7 @@ func (r *RealmPart) canCacheShape(p poll.Poller, s *Shape) bool {
 		if proto == nil {
 			break
 		}
-		if proto.class == ClassProxy {
+		if !r.isCacheableObject(proto) {
 			pacer.Flush(p)
 			return false
 		}
@@ -207,7 +227,7 @@ func (r *RealmPart) canCacheObject(p poll.Poller, o *Object) bool {
 	if o == nil {
 		return true
 	}
-	if o.class == ClassProxy {
+	if !r.isCacheableObject(o) {
 		return false
 	}
 	return r.canCacheShape(p, o.shape)
@@ -496,21 +516,23 @@ func (r *RealmPart) clearGlobalCache(c *GlobalCache) {
 	*c = GlobalCache{}
 }
 
-// writeGlobal validates global and s against r and stores the global cache entry in g.
-func (r *RealmPart) writeGlobal(g *GlobalCache, global *Object, s *Shape, ref *Value) {
+// writeGlobal validates global, slotHolder, and s against r and stores the global cache entry in g.
+func (r *RealmPart) writeGlobal(g *GlobalCache, global, slotHolder *Object, s *Shape, slot int32, ref *Value) {
 	if g == nil {
 		return
 	}
-	if !r.canCacheObject(&r.Poller, global) || !r.canCacheShape(&r.Poller, s) {
-		if g.shape != nil && (!r.canCacheShape(&r.Poller, g.shape) || !r.canCacheObject(&r.Poller, g.holder)) {
+	if !r.canCacheObject(&r.Poller, global) || !r.canCacheObject(&r.Poller, slotHolder) || !r.canCacheShape(&r.Poller, s) {
+		if g.shape != nil && (!r.canCacheShape(&r.Poller, g.shape) || !r.canCacheObject(&r.Poller, g.holder) || !r.canCacheObject(&r.Poller, g.slotHolder)) {
 			*g = GlobalCache{}
 		}
 		return
 	}
 	*g = GlobalCache{
-		shape:  s,
-		ref:    ref,
-		holder: global,
+		shape:      s,
+		ref:        ref,
+		holder:     global,
+		slotHolder: slotHolder,
+		slot:       slot,
 	}
 	if ValidateExec {
 		r.CheckGlobalCache(g)
@@ -728,7 +750,7 @@ func RealmCacheRememberRead(r *RealmPart, c *PropCache, start, holder *Object, p
 
 // RealmCacheGlobal records that a global binding exists on global with shape s.
 func RealmCacheGlobal(r *RealmPart, c *GlobalCache, global *Object, s *Shape) {
-	r.writeGlobal(c, global, s, nil)
+	r.writeGlobal(c, global, nil, s, 0, nil)
 }
 
 // RealmCacheGlobalSlot records that a binding of r's global object is p of holder,
@@ -741,7 +763,7 @@ func RealmCacheGlobalSlot(r *RealmPart, c *GlobalCache, global, holder *Object, 
 		r.clearGlobalCache(c)
 		return
 	}
-	r.writeGlobal(c, global, global.shape, holder.slotAt(int(p.slot)))
+	r.writeGlobal(c, global, holder, global.shape, p.slot, holder.slotAt(int(p.slot)))
 }
 
 // PropCache holds two inline entries for a property access site and records additional
@@ -988,14 +1010,32 @@ type namedRead struct {
 // Declaring a global lexical binding or invalidating a cached global slot changes the
 // global object's shape.
 type GlobalCache struct {
-	shape  *Shape
-	ref    *Value
-	holder *Object
+	shape      *Shape
+	ref        *Value
+	holder     *Object
+	slotHolder *Object
+	slot       int32
 }
 
 func (c *GlobalCache) Shape() *Shape   { return c.shape }
 func (c *GlobalCache) Ref() *Value     { return c.ref }
 func (c *GlobalCache) Holder() *Object { return c.holder }
+
+// hasLiveRef reports whether c's cached slot pointer still points into its live holder storage
+// and remains cacheable in r.
+func (c *GlobalCache) hasLiveRef(r *RealmPart) bool {
+	if c.ref == nil {
+		return true
+	}
+	if c.slotHolder == nil || !r.canCacheObject(&r.Poller, c.slotHolder) {
+		return false
+	}
+	idx := int(c.slot)
+	if idx < 0 || idx >= ObjectSlotCount(c.slotHolder) {
+		return false
+	}
+	return c.slotHolder.slotAt(idx) == c.ref
+}
 
 // rememberRead records the location of p for subsequent reads from start's shape.
 func (r *RealmPart) rememberRead(c *PropCache, start, holder *Object, p Prop) {

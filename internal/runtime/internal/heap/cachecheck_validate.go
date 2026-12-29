@@ -522,4 +522,7 @@ func (r *RealmPart) CheckGlobalCache(c *GlobalCache) {
 	if !r.canCacheObject(poll.Bounded, c.holder) {
 		panic("storage: global cache retains foreign-realm holder")
 	}
+	if !r.canCacheObject(poll.Bounded, c.slotHolder) {
+		panic("storage: global cache retains foreign-realm slot holder")
+	}
 }
