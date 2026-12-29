@@ -5,6 +5,7 @@ package temporal_test
 
 import (
 	"encoding/binary"
+	"errors"
 	"math"
 	"math/big"
 	"strings"
@@ -906,6 +907,72 @@ func BenchmarkUnitFromString(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
 				_, _ = temporal.UnitFromString(s)
+			}
+		})
+	}
+}
+
+func TestParseInvalidErrorBounded(t *testing.T) {
+	huge := strings.Repeat("x", 1<<18)
+	const maxErrLen = 2048
+
+	cases := []struct {
+		name string
+		run  func() error
+	}{
+		{
+			name: "ParseTemporalDurationString_NoP",
+			run: func() error {
+				_, err := temporal.ParseTemporalDurationString(nil, huge)
+				return err
+			},
+		},
+		{
+			name: "ParseTemporalDurationString_InvalidAfterP",
+			run: func() error {
+				_, err := temporal.ParseTemporalDurationString(nil, "P"+huge)
+				return err
+			},
+		},
+		{
+			name: "ParseISODateTime",
+			run: func() error {
+				_, err := temporal.ParseISODateTime(nil, huge, temporal.AnyGoal...)
+				return err
+			},
+		},
+		{
+			name: "ParseTimeZoneIdentifier",
+			run: func() error {
+				_, _, _, err := temporal.ParseTimeZoneIdentifier(nil, "!"+huge)
+				return err
+			},
+		},
+		{
+			name: "ParseTemporalTimeZoneString",
+			run: func() error {
+				_, _, _, err := temporal.ParseTemporalTimeZoneString(nil, "2020-01-01["+strings.Repeat("a", 1<<18)+"=b]")
+				return err
+			},
+		},
+		{
+			name: "ParseDateTimeUTCOffset",
+			run: func() error {
+				_, err := temporal.ParseDateTimeUTCOffset(huge)
+				return err
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := tc.run()
+			te, ok := errors.AsType[*temporal.Error](err)
+			if !ok {
+				t.Fatalf("error = %v, want *temporal.Error", err)
+			}
+			if len(te.Message) > maxErrLen {
+				t.Errorf("error message length = %d, want <= %d", len(te.Message), maxErrLen)
 			}
 		})
 	}

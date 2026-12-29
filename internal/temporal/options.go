@@ -5,7 +5,8 @@ package temporal
 
 import (
 	"fmt"
-	"unicode/utf8"
+
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 // ErrorKind is the kind of ECMAScript error that an [Error] stands for.
@@ -40,23 +41,16 @@ func typeErrorf(format string, args ...any) error {
 	}
 }
 
-// maxMessageArg is the length in bytes up to which a message shows a string, such as the input
-// that failed to parse.
-const maxMessageArg = 1 << 10
-
 // clipArgs shortens the long strings of args in place and returns args.
 func clipArgs(args []any) []any {
-	//ekuma:bounded-loop iterates fixed small format args and backs up at most 3 UTF-8 continuation bytes
+	//ekuma:bounded-loop iterates fixed small format args
 	for i, a := range args {
-		s, ok := a.(string)
-		if !ok || len(s) <= maxMessageArg {
-			continue
+		switch s := a.(type) {
+		case string:
+			args[i] = wtf8.DisplayUTF8(s)
+		case wtf8.String:
+			args[i] = wtf8.DisplayUTF8(s)
 		}
-		n := maxMessageArg
-		for n > 0 && !utf8.RuneStart(s[n]) {
-			n--
-		}
-		args[i] = s[:n] + "..."
 	}
 	return args
 }
