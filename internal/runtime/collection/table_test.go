@@ -1353,20 +1353,20 @@ func TestWeakCursorDetachesOnMigrationAndExhaustion(t *testing.T) {
 		t.Fatal("expected prevGen.removed to be populated after compaction")
 	}
 
-	// Migrating c1 to the new generation detaches it from prevGen.weakCursors.
+	// Retiring the generation into prevGen clears prevGen.weakCursors immediately.
+	if active, length, capacity := collection.PrevGenWeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("prevGen weakCursors immediately after compaction = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+
+	// Migrating c1 and c2 to the new generation still yields the surviving entries in order.
 	if k, _, ok := tab.Next(nil, c1); !ok || k.Number() != float64(n-2) {
 		t.Fatalf("c1 migrated Next = (%v, %t), want (%d, true)", k, ok, n-2)
 	}
-	if active, _, _ := collection.PrevGenWeakCursorStorage(&tab); active != 1 {
-		t.Errorf("prevGen weakActive after c1 migration = %d, want 1", active)
-	}
-
-	// Migrating c2 detaches the last weak cursor from prevGen, releasing prevGen.weakCursors immediately.
 	if k, _, ok := tab.Next(nil, c2); !ok || k.Number() != float64(n-2) {
 		t.Fatalf("c2 migrated Next = (%v, %t), want (%d, true)", k, ok, n-2)
 	}
-	if active, length, capacity := collection.PrevGenWeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
-		t.Errorf("prevGen weakCursors after all migrations = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	if active, _, _ := collection.WeakCursorStorage(&tab); active != 2 {
+		t.Errorf("gen weakActive after migrations = %d, want 2", active)
 	}
 
 	// Exhaust c1 and c2 via Next without calling Release() manually.
@@ -1477,8 +1477,21 @@ func TestSweepWeakCursorsClearsAndShrinks(t *testing.T) {
 	runtime.GC()
 	runtime.GC()
 
-	// Trigger a compaction (keep key 0 live so head stays 0 and dead-head >= live)
-	// so hasLiveCursors runs sweepWeakCursors.
+	// Trigger a sweep on the current generation via StartWeak (when weakActive <= cap/4, or at capacity).
+	extra := new(collection.Cursor)
+	tab.StartWeak(nil, extra)
+	extra.Release()
+
+	// Verify weakCursors shrunk well below peakCap while preserving the kept cursors.
+	active, length, capacity := collection.WeakCursorStorage(&tab)
+	if active != keepCount || length != keepCount {
+		t.Errorf("gen weakCursors after sweep = (active=%d, len=%d), want (%d, %d)", active, length, keepCount, keepCount)
+	}
+	if capacity >= peakCap {
+		t.Errorf("gen weakCursors cap = %d, want < %d after shrinking", capacity, peakCap)
+	}
+
+	// Trigger a compaction (keep key 0 live so head stays 0 and dead-head >= live).
 	for i := range 16 {
 		tab.Add(nil, heap.Number(float64(i)))
 	}
@@ -1486,20 +1499,13 @@ func TestSweepWeakCursorsClearsAndShrinks(t *testing.T) {
 		tab.Delete(nil, heap.Number(float64(i)))
 	}
 
-	// The swept generation became prevGen; verify its weakCursors shrunk well below peakCap.
-	active, length, capacity := collection.PrevGenWeakCursorStorage(&tab)
-	if active != keepCount || length != keepCount {
-		t.Errorf("prevGen weakCursors after sweep = (active=%d, len=%d), want (%d, %d)", active, length, keepCount, keepCount)
-	}
-	if capacity >= peakCap {
-		t.Errorf("prevGen weakCursors cap = %d, want < %d after shrinking", capacity, peakCap)
+	// Retiring the generation into prevGen releases prevGen.weakCursors immediately.
+	if active, length, capacity := collection.PrevGenWeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("prevGen weakCursors after compaction = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
 	}
 
 	for _, c := range kept {
 		c.Release()
-	}
-	if active, length, capacity := collection.PrevGenWeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
-		t.Errorf("prevGen weakCursors after releasing kept = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
 	}
 	runtime.KeepAlive(kept)
 }
@@ -1711,4 +1717,101 @@ func TestConcurrentGCReclaimsWeakCursorsWithoutShading(t *testing.T) {
 		t.Error("prevGen.removed was still retained across concurrent compactions and GC")
 	}
 	runtime.KeepAlive(&tab)
+}
+
+func TestWeakCursorTwoIteratorFIFOChurnBounded(t *testing.T) {
+	var tab collection.Table
+	tab.Add(nil, heap.Number(1))
+
+	// Sustained 2-iterator FIFO churn without GC must stay O(1) in weakCursors capacity.
+	prev := new(collection.Cursor)
+	tab.StartWeak(nil, prev)
+	for range 2000 {
+		next := new(collection.Cursor)
+		tab.StartWeak(nil, next)
+		prev.Release()
+		prev = next
+	}
+	active, length, capacity := collection.WeakCursorStorage(&tab)
+	if active != 1 {
+		t.Errorf("weakActive after FIFO churn = %d, want 1", active)
+	}
+	if length > 2 || capacity > 8 {
+		t.Errorf("weakCursors after 2000 FIFO iterations = (len=%d, cap=%d), want O(1) (len<=2, cap<=8)", length, capacity)
+	}
+	if err := collection.CheckInvariants(&tab); err != nil {
+		t.Errorf("CheckInvariants after FIFO churn: %v", err)
+	}
+
+	// Releasing the last live cursor releases weakCursors immediately.
+	prev.Release()
+	if active, length, capacity := collection.WeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("weakCursors with 0 live cursors = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+	if err := collection.CheckInvariants(&tab); err != nil {
+		t.Errorf("CheckInvariants after release: %v", err)
+	}
+}
+
+func TestWeakCursorRetiredGenerationAndZeroLiveRelease(t *testing.T) {
+	// (a) Compaction with a live strong cursor still clears retired generation weakCursors.
+	var tab collection.Table
+	for i := range 32 {
+		tab.Add(nil, heap.Number(float64(i)))
+	}
+	strong := tab.Start()
+	weakCursors := make([]*collection.Cursor, 128)
+	for i := range weakCursors {
+		c := new(collection.Cursor)
+		tab.StartWeak(nil, c)
+		weakCursors[i] = c
+	}
+	for i := 1; i < 32; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	if active, length, capacity := collection.PrevGenWeakCursorStorage(&tab); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("prevGen weakCursors after compaction with strong cursor = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+	strong.Release()
+	for _, c := range weakCursors {
+		c.Release()
+	}
+
+	// (b) Clear() releases weakCursors on the retired generation.
+	var tab2 collection.Table
+	for i := range 16 {
+		tab2.Add(nil, heap.Number(float64(i)))
+	}
+	for range 64 {
+		c := new(collection.Cursor)
+		tab2.StartWeak(nil, c)
+	}
+	tab2.Clear()
+	if collection.HasGeneration(&tab2) {
+		t.Error("Clear() retained generation")
+	}
+	if active, length, capacity := collection.WeakCursorStorage(&tab2); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("weakCursors after Clear() = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+
+	// (c) Abandoning all weak cursors without Release() releases cursor storage after GC + compaction.
+	var tab3 collection.Table
+	for i := range 32 {
+		tab3.Add(nil, heap.Number(float64(i)))
+	}
+	for range 128 {
+		c := new(collection.Cursor)
+		tab3.StartWeak(nil, c)
+	}
+	runtime.GC()
+	runtime.GC()
+	for i := 1; i < 32; i++ {
+		tab3.Delete(nil, heap.Number(float64(i)))
+	}
+	if collection.HasGeneration(&tab3) {
+		t.Error("table retained generation after all weak cursors were GC'd and compacted")
+	}
+	if active, length, capacity := collection.WeakCursorStorage(&tab3); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("weakCursors with 0 live GC'd cursors = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
 }

@@ -70,16 +70,36 @@ func CheckInvariants(t *Table) error {
 			return fmt.Errorf("the current generation has ended")
 		}
 		var active int
-		for _, w := range t.gen.weakCursors {
-			if w != (weak.Pointer[Cursor]{}) {
+		for _, s := range t.gen.weakCursors {
+			if s.ptr != (weak.Pointer[Cursor]{}) {
 				active++
 			}
 		}
 		if active != t.gen.weakActive {
 			return fmt.Errorf("weakActive = %d, non-zero weakCursors = %d", t.gen.weakActive, active)
 		}
-		if t.gen.weakActive == 0 && t.gen.weakCursors != nil {
-			return fmt.Errorf("weakActive = 0 with non-nil weakCursors (len=%d, cap=%d)", len(t.gen.weakCursors), cap(t.gen.weakCursors))
+		if t.gen.weakActive == 0 && (t.gen.weakCursors != nil || t.gen.weakFree != 0) {
+			return fmt.Errorf("weakActive = 0 with weakCursors=(len=%d, cap=%d), weakFree=%d", len(t.gen.weakCursors), cap(t.gen.weakCursors), t.gen.weakFree)
+		}
+		var freeCount int
+		seen := make([]bool, len(t.gen.weakCursors))
+		for idx := t.gen.weakFree; idx != 0; {
+			i := int(idx - 1)
+			if i < 0 || i >= len(t.gen.weakCursors) {
+				return fmt.Errorf("weakFree index %d out of range [0, %d)", i, len(t.gen.weakCursors))
+			}
+			if seen[i] {
+				return fmt.Errorf("weakFree cycle at index %d", i)
+			}
+			if t.gen.weakCursors[i].ptr != (weak.Pointer[Cursor]{}) {
+				return fmt.Errorf("weakFree slot %d holds a non-zero cursor pointer", i)
+			}
+			seen[i] = true
+			freeCount++
+			idx = t.gen.weakCursors[i].next
+		}
+		if active+freeCount != len(t.gen.weakCursors) {
+			return fmt.Errorf("weakActive (%d) + weakFree (%d) != len(weakCursors) (%d)", active, freeCount, len(t.gen.weakCursors))
 		}
 	}
 	return nil
