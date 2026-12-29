@@ -23,20 +23,21 @@ func DateParseKernel(q Context, this, text heap.Value) (heap.Value, bool) {
 	if !text.IsString() || text.StringByteLength() > 256 {
 		return heap.Undefined, false
 	}
+	s := text.String()
+	// A parenthesized suffix can match a host-supplied time zone name of unbounded length,
+	// which requires a real poller instead of poll.Bounded.
+	if len(s) > 0 && s[len(s)-1] == ')' {
+		return heap.Undefined, false
+	}
 	tz, ok := q.defaultTimeZone()
 	if !ok {
-		s := text.String()
-		// A parenthesized suffix can require the host's time zone name.
-		if len(s) > 0 && s[len(s)-1] == ')' {
-			return heap.Undefined, false
-		}
 		t, parsed := datetime.ParseUTCOnly(poll.Bounded, string(s))
 		if !parsed {
 			return heap.Undefined, false
 		}
 		return heap.Number(t), true
 	}
-	return heap.Number(datetime.Parse(poll.Bounded, string(text.String()), tz)), true
+	return heap.Number(datetime.Parse(poll.Bounded, string(s), tz)), true
 }
 
 func DateToISOStringKernel(q Context, this heap.Value) (heap.Value, bool) {

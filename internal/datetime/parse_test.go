@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 func TestParseFormattedRoundTrip(t *testing.T) {
@@ -298,5 +299,40 @@ func TestParseUTCOnlyCompactOffset(t *testing.T) {
 		if !ok || got != tc.want {
 			t.Errorf("ParseUTCOnly(%q) = (%v, %v), want (%v, true)", tc.input, got, ok, tc.want)
 		}
+	}
+}
+
+func TestParseLongTimeZoneNamePoll(t *testing.T) {
+	longName := "a)b" + strings.Repeat("\x80", poll.Interval*2)
+	tz := datetime.LocationZone(time.FixedZone(longName, 0))
+	input := "Thu Jan 01 1970 00:00:00 GMT+0000 (a)b\uFFFD)"
+
+	var polls int
+	got := datetime.Parse(poll.Func(func() {
+		polls++
+	}), input, tz)
+	if got != 0 {
+		t.Errorf("Parse = %v, want 0", got)
+	}
+	if polls == 0 {
+		t.Error("Parse did not poll while converting long host time zone name")
+	}
+
+	type stopSignal struct{}
+	var cancelled bool
+	func() {
+		defer func() {
+			if r := recover(); r == (stopSignal{}) {
+				cancelled = true
+			} else if r != nil {
+				panic(r)
+			}
+		}()
+		datetime.Parse(poll.Func(func() {
+			panic(stopSignal{})
+		}), input, tz)
+	}()
+	if !cancelled {
+		t.Error("Parse did not cancel when poller panicked on long host time zone name")
 	}
 }
