@@ -3712,6 +3712,38 @@ func TestPollingCancellationGapsWatchdog(t *testing.T) {
 			`, poll.AllocLimit[value.PropKey]()+1),
 			code: `Promise.allKeyed(obj);`,
 		},
+		{
+			name: "ArraySortNativeComparator",
+			setup: `
+				var a = new Array(20000);
+				for (var i = 0; i < a.length; i++) a[i] = -(i + 1);
+			`,
+			code: `a.sort(Math.min);`,
+		},
+		{
+			name: "ArrayToSortedNativeComparator",
+			setup: `
+				var a = new Array(20000);
+				for (var i = 0; i < a.length; i++) a[i] = -(i + 1);
+			`,
+			code: `a.toSorted(Math.min);`,
+		},
+		{
+			name: "TypedArraySortNativeComparator",
+			setup: `
+				var ta = new Int32Array(20000);
+				for (var i = 0; i < ta.length; i++) ta[i] = -(i + 1);
+			`,
+			code: `ta.sort(Math.min);`,
+		},
+		{
+			name: "TypedArrayToSortedNativeComparator",
+			setup: `
+				var ta = new Int32Array(20000);
+				for (var i = 0; i < ta.length; i++) ta[i] = -(i + 1);
+			`,
+			code: `ta.toSorted(Math.min);`,
+		},
 	}
 
 	for _, tc := range cases {

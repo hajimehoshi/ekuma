@@ -2023,8 +2023,8 @@ func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a
 	// overwritten before it is taken.
 	left := buf[:engine.Copy(cx, buf, s[:mid])]
 	i, j := 0, mid
-	//ekuma:bounded-loop bounded by <= sortRunLength (65536) for Go comparators and polls via cx.Call for JS comparators
 	for len(left) > 0 && j < len(s) {
+		cx.PollAt(int64(i))
 		if compare(s[j], left[0]) < 0 {
 			s[i] = s[j]
 			j++
@@ -2034,6 +2034,7 @@ func mergeSortBuf[E any](cx *engine.ExecutionContext, s, buf []E, compare func(a
 		}
 		i++
 	}
+	cx.FinishPollAt(int64(i))
 	engine.Copy(cx, s[i:], left)
 }
 
