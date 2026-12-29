@@ -268,6 +268,14 @@ func (q Context) CopyElementRange(o *heap.Object, start, end int64) (*heap.Objec
 	return heap.RealmCopyElementRange(q.realm, o, start, end)
 }
 
+// CopyElementRangeShort is [Context.CopyElementRange] bounded to [heap.ArraySliceShortLimit].
+func (q Context) CopyElementRangeShort(o *heap.Object, start, end int64) (*heap.Object, bool) {
+	if q.bypass {
+		return nil, false
+	}
+	return heap.RealmCopyElementRangeShort(q.realm, o, start, end)
+}
+
 // CopyElementsReversed returns a new array with the elements of the array o in reverse order, as
 // Array.prototype.toReversed creates it. It reports false when it did nothing.
 func (q Context) CopyElementsReversed(o *heap.Object) (*heap.Object, bool) {

@@ -466,13 +466,102 @@ func RealmReverseElements(r *RealmPart, o *Object) bool {
 	return true
 }
 
+// ArraySliceShortLimit caps the PaceShort slice fast path so copying stays
+// within a short non-polling chunk.
+const ArraySliceShortLimit = poll.WorkThreshold
+
+func newInlineArray(r *RealmPart, n int) (*Object, []Value) {
+	a, values := newTailObjectWithStorage(n)
+	a.kind = KindArray
+	a.class = ClassArray
+	a.shape = r.shapes.array
+	a.initElems(values[:n:n])
+	a.length = uint32(n)
+	return a, values[:n]
+}
+
+func realmArrayCtorPlainShort(r *RealmPart, o *Object) bool {
+	if o.shape != r.shapes.array {
+		return false
+	}
+	proto := RealmIntrinsic(r, IntrinsicArrayPrototype)
+	ctor := RealmIntrinsic(r, IntrinsicArray)
+	if c := &r.arrayCtor; c.epoch == r.protoEpoch && c.protoShape == proto.shape && c.ctorShape == ctor.shape {
+		if proto.slotAt(int(c.ctorSlot)).o == ctor &&
+			ValueAccessor(*ctor.slotAt(int(c.speciesSlot))).getter == RealmIntrinsic(r, IntrinsicArraySpeciesGetter) {
+			return true
+		}
+		r.arrayCtor = arrayCtorCache{}
+		return false
+	}
+	cp, found := proto.getOwn(r.Key(KeyConstructor))
+	if !found || cp.flags&FlagAccessor != 0 || proto.slotAt(int(cp.slot)).o != ctor {
+		return false
+	}
+	sp, found := ctor.getOwn(r.WellKnownSymbol(SymbolSpecies))
+	if !found || sp.flags&FlagAccessor == 0 || ValueAccessor(*ctor.slotAt(int(sp.slot))).getter != RealmIntrinsic(r, IntrinsicArraySpeciesGetter) {
+		return false
+	}
+	return true
+}
+
+// RealmCopyElementRangeShort is quiet.Context.CopyElementRangeShort.
+func RealmCopyElementRangeShort(r *RealmPart, o *Object, start, end int64) (*Object, bool) {
+	if !o.elemsComplete() || start < 0 || end > int64(ObjectElemCount(o)) || !realmArrayCtorPlainShort(r, o) {
+		return nil, false
+	}
+	if start >= end {
+		return newArray(r.shapes.array, nil), true
+	}
+	if end-start > ArraySliceShortLimit {
+		return nil, false
+	}
+	if o.isPackedInts() {
+		src := o.int32Elems()[start:end]
+		if len(src) <= MaxInlineObjectValues && int64(len(src)) <= maxDenseValueSliceLen.Load() {
+			a, dst := newInlineArray(r, len(src))
+			for i, v := range src {
+				dst[i] = Number(float64(v))
+			}
+			return a, true
+		}
+		r.ChargeAlloc(len(src) * 4)
+		//ekuma:bounded-alloc length <= ArraySliceShortLimit (1024)
+		return r.newPackedIntArray(append([]int32(nil), src...)), true
+	}
+	if o.isPackedNums() {
+		src := o.float64Elems()[start:end]
+		if len(src) <= MaxInlineObjectValues && int64(len(src)) <= maxDenseValueSliceLen.Load() {
+			a, dst := newInlineArray(r, len(src))
+			for i, v := range src {
+				dst[i] = Number(v)
+			}
+			return a, true
+		}
+		r.ChargeAlloc(len(src) * 8)
+		//ekuma:bounded-alloc length <= ArraySliceShortLimit (1024)
+		return r.newPackedNumArray(append([]float64(nil), src...)), true
+	}
+	elems := o.valueElems()[start:end]
+	r.ChargeWork(len(elems))
+	if containsHole(elems) {
+		return nil, false
+	}
+	if len(elems) <= MaxInlineObjectValues {
+		return RealmNewArrayCopyOfLength(r, elems, uint32(len(elems))), true
+	}
+	r.ChargeAlloc(len(elems) * 16)
+	//ekuma:bounded-alloc length <= ArraySliceShortLimit (1024)
+	return newArray(r.shapes.array, append([]Value(nil), elems...)), true
+}
+
 // RealmCopyElementRange is quiet.Context.CopyElementRange.
 func RealmCopyElementRange(r *RealmPart, o *Object, start, end int64) (*Object, bool) {
 	if !o.elemsComplete() || start < 0 || end > int64(ObjectElemCount(o)) || !RealmArrayCtorPlain(r, o) {
 		return nil, false
 	}
 	if start >= end {
-		return r.NewArray(nil), true
+		return newArray(r.shapes.array, nil), true
 	}
 	if o.isPackedInts() {
 		src := o.int32Elems()[start:end]

@@ -26,8 +26,6 @@ import (
 // guarantees a statically bounded or non-polling path before delegating.
 var shortKernelGuardedEdges = map[string]string{
 	quietPath + ".ArrayAtKernel -> " + storagePath + ".Element":                                          "guarded by ObjectKind(o) == KindArray (never enters TypedArray BigInt path)",
-	quietPath + ".ArraySliceKernel0 -> (" + quietPath + ".Context).CopyElementRange":                     "guarded by n <= int64(poll.AllocLimit[heap.Value]())",
-	quietPath + ".ArraySliceKernel2 -> (" + quietPath + ".Context).CopyElementRange":                     "guarded by j-i <= int64(poll.AllocLimit[heap.Value]())",
 	quietPath + ".DateToStringKernel -> (" + quietPath + ".Context).newString":                           "guarded by len(name) <= 64 (formatted date string is << poll.Chunk)",
 	quietPath + ".DateToUTCStringKernel -> (" + quietPath + ".Context).newString":                        "literal \"Invalid Date\" is << poll.Chunk",
 	quietPath + ".NumberToStringKernel1 -> (" + quietPath + ".Context).newString":                        "numconv.NumberToRadixString output is <= 1077 bytes (<< poll.Chunk)",
@@ -45,8 +43,7 @@ type noPollViolation struct {
 type noPollConfig struct {
 	// forbidDebtAccounting rejects sub-interval ChargeAlloc / ChargeWork / Flush calls.
 	forbidDebtAccounting bool
-	// guardedEdges exempts specific "caller -> callee" edges after verifying the caller
-	// references poll.AllocLimit.
+	// guardedEdges exempts specific audited "caller -> callee" edges.
 	guardedEdges map[string]string
 }
 
@@ -131,7 +128,6 @@ func analyzeNoPollRoots(t *testing.T, prog *program, roots []*types.Func, cfg no
 		activeTypeObj      *types.TypeName
 		boundedVarObj      *types.Var
 		enabledFuncObj     *types.Func
-		allocLimitFuncObj  *types.Func
 		pollerPollMethod   *types.Func
 		modePollMethod     *types.Func
 		allocChargerMethod *types.Func
@@ -171,9 +167,6 @@ func analyzeNoPollRoots(t *testing.T, prog *program, roots []*types.Func, cfg no
 			}
 			if obj, ok := p.pkg.Scope().Lookup("Enabled").(*types.Func); ok {
 				enabledFuncObj = obj.Origin()
-			}
-			if obj, ok := p.pkg.Scope().Lookup("AllocLimit").(*types.Func); ok {
-				allocLimitFuncObj = obj.Origin()
 			}
 			if obj, ok := p.pkg.Scope().Lookup("AllocCharger").(*types.TypeName); ok {
 				if iface, ok := obj.Type().Underlying().(*types.Interface); ok {
@@ -374,33 +367,6 @@ func analyzeNoPollRoots(t *testing.T, prog *program, roots []*types.Func, cfg no
 	}
 
 	usedGuarded := map[string]bool{}
-	callerHasAllocLimit := map[*types.Func]bool{}
-	hasAllocLimit := func(d *contractFuncDecl) bool {
-		if allocLimitFuncObj == nil {
-			return false
-		}
-		f := d.pkg.info.Defs[d.fn.Name].(*types.Func).Origin()
-		if v, ok := callerHasAllocLimit[f]; ok {
-			return v
-		}
-		var found bool
-		ast.Inspect(d.fn.Body, func(n ast.Node) bool {
-			if found {
-				return false
-			}
-			id, ok := n.(*ast.Ident)
-			if !ok {
-				return true
-			}
-			if fn, ok := used(d.pkg.info.Uses[id]).(*types.Func); ok && fn == allocLimitFuncObj {
-				found = true
-				return false
-			}
-			return true
-		})
-		callerHasAllocLimit[f] = found
-		return found
-	}
 
 	type edge struct {
 		next      contractNodeKey
@@ -678,14 +644,12 @@ func analyzeNoPollRoots(t *testing.T, prog *program, roots []*types.Func, cfg no
 						return false
 					}
 
-					// Check audited guarded edge (e.g. ArraySliceKernel0/2 -> CopyElementRange).
+					// Check audited guarded edge.
 					if len(cfg.guardedEdges) > 0 {
 						edgeName := key.fn.FullName() + " -> " + callee.FullName()
-						if reason, guarded := cfg.guardedEdges[edgeName]; guarded {
-							if !strings.Contains(reason, "poll.AllocLimit") || hasAllocLimit(d) {
-								usedGuarded[edgeName] = true
-								return false
-							}
+						if _, guarded := cfg.guardedEdges[edgeName]; guarded {
+							usedGuarded[edgeName] = true
+							return false
 						}
 					}
 

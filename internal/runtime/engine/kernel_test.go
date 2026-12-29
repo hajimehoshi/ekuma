@@ -17,7 +17,6 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/datetime"
-	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
@@ -995,15 +994,29 @@ func TestKernelPaceShortRegressions(t *testing.T) {
 		}
 	})
 
-	t.Run("Array.prototype.slice declines above AllocLimit", func(t *testing.T) {
+	t.Run("Array.prototype.slice respects ArraySliceShortLimit", func(t *testing.T) {
 		k := newKernelTestFor(t, "Array.prototype.slice")
 		defer k.close()
 		s := k.shortcutByName(t, "Array.prototype.slice")
 		if s.Contract.Pace != engine.PaceShort {
 			t.Errorf("Contract.Pace = %v, want PaceShort", s.Contract.Pace)
 		}
-		over := poll.AllocLimit[heap.Value]() + 1
+		atLimit := heap.ArraySliceShortLimit
+		over := heap.ArraySliceShortLimit + 1
+
 		site0 := k.sites(t, shortcutSites)[0]
+		f0Short := k.eval(t, fmt.Sprintf(`(site, f) => { var a = new Array(%d).fill(1); return site(f, a).length; }`, atLimit))
+		got0Short, err := k.run(s, f0Short, site0)
+		if err != nil {
+			t.Fatalf("short slice() failed: %v", err)
+		}
+		if got0Short.Number() != float64(atLimit) {
+			t.Errorf("short slice().length = %v, want %d", got0Short.Number(), atLimit)
+		}
+		if k.declined("method0") {
+			t.Errorf("slice() at length %d unexpectedly declined: %v", atLimit, k.events)
+		}
+
 		f0 := k.eval(t, fmt.Sprintf(`(site, f) => { var a = new Array(%d).fill(1); return site(f, a).length; }`, over))
 		got0, err := k.run(s, f0, site0)
 		if err != nil {
@@ -1017,6 +1030,18 @@ func TestKernelPaceShortRegressions(t *testing.T) {
 		}
 
 		site2 := k.sites(t, shortcutSites)[2]
+		f2Short := k.eval(t, fmt.Sprintf(`(site, f) => { var a = new Array(%d).fill(1); return site(f, a, 0, %d).length; }`, atLimit, atLimit))
+		got2Short, err := k.run(s, f2Short, site2)
+		if err != nil {
+			t.Fatalf("short slice(0, %d) failed: %v", atLimit, err)
+		}
+		if got2Short.Number() != float64(atLimit) {
+			t.Errorf("short slice(0, %d).length = %v, want %d", atLimit, got2Short.Number(), atLimit)
+		}
+		if k.declined("method2") {
+			t.Errorf("slice(0, %d) unexpectedly declined: %v", atLimit, k.events)
+		}
+
 		f2 := k.eval(t, fmt.Sprintf(`(site, f) => { var a = new Array(%d).fill(1); return site(f, a, 0, %d).length; }`, over, over))
 		got2, err := k.run(s, f2, site2)
 		if err != nil {

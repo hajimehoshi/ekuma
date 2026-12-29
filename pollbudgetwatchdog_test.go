@@ -3763,6 +3763,16 @@ func TestPollingCancellationGapsWatchdog(t *testing.T) {
 			`, poll.Interval+64),
 			code: `new C();`,
 		},
+		{
+			name:  "ArraySliceShortPacing",
+			setup: `var a = new Array(1024).fill(1);`,
+			code:  `for (var i = 0; i < 64; i++) a.slice();`,
+		},
+		{
+			name:  "ArraySliceLarge",
+			setup: fmt.Sprintf(`var a = new Array(%d).fill(1);`, poll.Interval+1024),
+			code:  `a.slice();`,
+		},
 	}
 
 	for _, tc := range cases {

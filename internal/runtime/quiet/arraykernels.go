@@ -5,7 +5,6 @@ package quiet
 
 import (
 	"github.com/hajimehoshi/ekuma/internal/numconv"
-	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
 
@@ -71,10 +70,10 @@ func ArraySliceKernel0(q Context, this heap.Value) (heap.Value, bool) {
 		return heap.Undefined, false
 	}
 	n := int64(heap.ObjectLength(o))
-	if n > int64(poll.AllocLimit[heap.Value]()) {
+	if n > heap.ArraySliceShortLimit {
 		return heap.Undefined, false
 	}
-	a, ok := q.CopyElementRange(o, 0, n)
+	a, ok := q.CopyElementRangeShort(o, 0, n)
 	return heap.ObjectValue(a), ok
 }
 
@@ -102,10 +101,10 @@ func ArraySliceKernel2(q Context, this, start, end heap.Value) (heap.Value, bool
 		}
 		j = numconv.ClampRelativeIndex(numconv.ToIntegerOrInfinity(end.Number()), n)
 	}
-	if j-i > int64(poll.AllocLimit[heap.Value]()) {
+	if j-i > heap.ArraySliceShortLimit {
 		return heap.Undefined, false
 	}
-	a, ok := q.CopyElementRange(o, i, j)
+	a, ok := q.CopyElementRangeShort(o, i, j)
 	return heap.ObjectValue(a), ok
 }
 
