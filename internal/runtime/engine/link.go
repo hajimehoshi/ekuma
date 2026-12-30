@@ -48,9 +48,9 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	p := heap.NewFuncProto(poller, f, cx.realmPart)
 	if f.IsDefaultConstructor {
 		// Default class constructors are created via CreateBuiltinFunction and have no [[ScriptOrModule]].
-		p.SetScript(cx.realm.referrer)
+		p.SetScript(cx.realm.referrer, cx.realm.referrer.realmPart())
 	} else {
-		p.SetScript(script)
+		p.SetScript(script, script.realmPart())
 	}
 	var pacer poll.Pacer
 	const linkPollWeight = poll.Interval / 1024

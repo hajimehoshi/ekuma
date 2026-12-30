@@ -38,6 +38,13 @@ type scriptOrModule struct {
 	loaded map[string]*Module
 }
 
+func (s *scriptOrModule) realmPart() *heap.RealmPart {
+	if s == nil || s.realm == nil {
+		return nil
+	}
+	return &s.realm.realmPart
+}
+
 // ModuleRequest is a ModuleRequest Record. [ModuleRequest.Attributes] are sorted by key.
 type ModuleRequest struct {
 	Specifier  wtf8.String

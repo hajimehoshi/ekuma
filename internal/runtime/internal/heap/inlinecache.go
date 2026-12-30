@@ -232,7 +232,15 @@ func (r *RealmPart) isCacheableObject(o *Object) bool {
 		if fn.bound != nil {
 			return false
 		}
-		if fn.code != nil && fn.code.realm != nil && fn.code.realm != r {
+		if fn.code != nil {
+			if fn.code.realm != nil && fn.code.realm != r {
+				return false
+			}
+			if fn.code.scriptRealm != nil && fn.code.scriptRealm != r {
+				return false
+			}
+		}
+		if fn.scriptRealm != nil && fn.scriptRealm != r {
 			return false
 		}
 		if fn.info != nil && (fn.info.crossRealm || (fn.info.realm != nil && fn.info.realm != r)) {

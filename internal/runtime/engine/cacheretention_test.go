@@ -1418,3 +1418,90 @@ func TestDeepPrototypeChainICValidate(t *testing.T) {
 		}
 	`)
 }
+
+func TestForwardCtorCacheHitCrossRealmEpochSync(t *testing.T) {
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "fwd_cache_hit.js", `
+		function Fwd() { this.init.apply(this, arguments); }
+		function init(x) { this.x = x; }
+		Fwd.prototype.init = init;
+		const a = new Fwd(1);
+		const b = new Fwd(2);
+		if (a.x !== 1 || b.x !== 2) throw new Error("warmup mismatch");
+	`)
+
+	// Advance crossRealmProtoEpoch from a second realm without mutating cx's own protoEpoch.
+	other := cx.CreateRealm(builtin.Install)
+	evalHelperTestScript(t, other, "bump_epoch.js", `
+		const lazy = () => {};
+		Object.create(lazy);
+		Object.prototype.hasOwnProperty.call(lazy, "name");
+	`)
+
+	// Trigger a forwardCtor cache hit in cx; under -tags=ekumavalidate, checkForwardCtor
+	// verifies that the cached target function's cross-realm epoch is synchronized.
+	evalHelperTestScript(t, cx, "fwd_cache_hit2.js", `
+		const c = new Fwd(3);
+		if (c.x !== 3) throw new Error("cache hit mismatch");
+	`)
+	tCode := heap.ObjectFn(cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("init")).Object()).Code()
+	want := heap.SpaceCrossRealmProtoEpoch(engine.RealmPartOf(cx).Space)
+	if got := tCode.CrossRealmEpoch(); got != want {
+		t.Errorf("init CrossRealmEpoch = %d, want %d", got, want)
+	}
+}
+
+func TestInlineCacheForeignScriptRealmNoRetention(t *testing.T) {
+	parentCX := newTestContext(t)
+	warmupVal, err := runScript(parentCX, "foreign_script_parent.js", `(() => {
+		function readV(o) { return o.v; }
+		return function exercise(getter) {
+			const p = {};
+			Object.defineProperty(p, "v", { get: getter, configurable: true });
+			const o = Object.create(p);
+			for (let i = 0; i < 6; i++) {
+				readV(o);
+			}
+		};
+	})()`)
+	if err != nil {
+		t.Fatalf("parent setup failed: %v", err)
+	}
+
+	var weakChildGlob weak.Pointer[heap.Object]
+	var weakChildCX weak.Pointer[engine.ExecutionContext]
+	func() {
+		childCX := parentCX.CreateRealm(builtin.Install)
+		weakChildGlob = weak.Make(childCX.Global())
+		weakChildCX = weak.Make(childCX)
+
+		// Expose parent's Function constructor to child so child creates a parent-realm
+		// function whose [[ScriptOrModule]] (fn.script) belongs to child's realm.
+		parentFnCtor := parentCX.Get(parentCX.GlobalObject().Object(), parentCX.KeyOfString("Function"))
+		childCX.Define(childCX.GlobalObject().Object(), childCX.Intern("ParentFunction"), parentFnCtor, heap.FlagsData)
+
+		getterVal, err := runScript(childCX, "child_make_parent_fn.js", `
+			ParentFunction("return 42;");
+		`)
+		if err != nil {
+			t.Fatalf("child script failed: %v", err)
+		}
+
+		parentCX.Run(func() {
+			if _, ok := parentCX.Completion(func() {
+				parentCX.Call(warmupVal.Object(), heap.Undefined, getterVal)
+			}); !ok {
+				t.Errorf("parent exercise threw")
+			}
+		})
+	}()
+
+	if _, err := runScript(parentCX, "clear_stack.js", "0"); err != nil {
+		t.Fatalf("clear stack failed: %v", err)
+	}
+
+	waitForWeakNil(t, weakChildGlob, "foreign-script parent function child global object")
+	waitWeakNil(t, weakChildCX, "foreign-script parent function child ExecutionContext")
+	runtime.KeepAlive(parentCX)
+	runtime.KeepAlive(warmupVal)
+}

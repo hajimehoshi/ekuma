@@ -97,6 +97,9 @@ type Function struct {
 
 	// script is the [[ScriptOrModule]] captured on this closure when its FuncProto has none.
 	script any
+
+	// scriptRealm is the owning realm of script, or nil when script has none.
+	scriptRealm *RealmPart
 }
 
 func (f *Function) Code() *FuncProto         { return f.code }
@@ -197,7 +200,10 @@ func (f *Function) SetFields(poller poll.Poller, fields []ClassElement) bool {
 	}
 	return true
 }
-func (f *Function) SetScript(script any) { f.script = script }
+func (f *Function) SetScript(script any, realm *RealmPart) {
+	f.script = script
+	f.scriptRealm = realm
+}
 
 // EnsureAccessorIndex returns the private accessor index map for f's fields, building it on first use.
 func (f *Function) EnsureAccessorIndex(poller poll.Poller) map[*Object]int {

@@ -229,6 +229,9 @@ type FuncProto struct {
 	// script is the [[ScriptOrModule]] of the functions. Only scriptOrModuleOf reads it.
 	script any
 
+	// scriptRealm is the owning realm of script, or nil when script has none.
+	scriptRealm *RealmPart
+
 	// realm is the [[Realm]] of the functions. Each frame enters the context of the realm of its
 	// linked code, including a replacement tail frame.
 	realm *RealmPart
@@ -373,14 +376,17 @@ func (p *FuncProto) IsDefaultConstructor() bool  { return p.isDefaultConstructor
 func (p *FuncProto) NeedsExtra() bool            { return p.needsExtra }
 func (p *FuncProto) LegacyCallerArguments() bool { return p.legacyCallerArguments }
 func (p *FuncProto) Script() any                 { return p.script }
-func (p *FuncProto) SetScript(script any)        { p.script = script }
-func (p *FuncProto) Realm() *RealmPart           { return p.realm }
-func (p *FuncProto) ThisReg() int32              { return p.thisReg }
-func (p *FuncProto) ThisSloppy() bool            { return p.thisSloppy }
-func (p *FuncProto) HeapRegs() bool              { return p.heapRegs }
-func (p *FuncProto) InlineFrames() bool          { return p.inlineFrames }
-func (p *FuncProto) InlineNew() bool             { return p.inlineNew }
-func (p *FuncProto) PlainReturn() bool           { return p.plainReturn }
+func (p *FuncProto) SetScript(script any, realm *RealmPart) {
+	p.script = script
+	p.scriptRealm = realm
+}
+func (p *FuncProto) Realm() *RealmPart  { return p.realm }
+func (p *FuncProto) ThisReg() int32     { return p.thisReg }
+func (p *FuncProto) ThisSloppy() bool   { return p.thisSloppy }
+func (p *FuncProto) HeapRegs() bool     { return p.heapRegs }
+func (p *FuncProto) InlineFrames() bool { return p.inlineFrames }
+func (p *FuncProto) InlineNew() bool    { return p.inlineNew }
+func (p *FuncProto) PlainReturn() bool  { return p.plainReturn }
 
 // SyncEpoch prunes p's inline caches if the space's cross-realm prototype epoch has advanced.
 func (p *FuncProto) SyncEpoch() {
