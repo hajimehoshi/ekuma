@@ -791,3 +791,535 @@ func TestExistingStringOperationsUnderShrunkStringLength(t *testing.T) {
 		t.Errorf("got %q, want %q", got, "ok")
 	}
 }
+
+func TestStringLengthHarmonization(t *testing.T) {
+	t.Run("S-01 RegExp clone in matchAll and split", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s01.js", `
+			var longPat = "a".repeat(24);
+			var reG = new RegExp(longPat, "g");
+			var reSplit = new RegExp(longPat);
+			var subject = "x" + longPat + "y";
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(12)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s01.js", `(() => {
+			const matches = [...subject.matchAll(reG)];
+			if (matches.length !== 1 || matches[0][0] !== longPat) return "matchAll";
+			const parts = reSplit[Symbol.split](subject);
+			if (parts.length !== 2 || parts[0] !== "x" || parts[1] !== "y") return "split-fast";
+			const reSlow = new RegExp(longPat);
+			const slowParts = reSlow[Symbol.split](subject, {
+				valueOf() {
+					reSlow.exec = RegExp.prototype.exec;
+					return 10;
+				},
+			});
+			if (slowParts.length !== 2 || slowParts[0] !== "x" || slowParts[1] !== "y") return "split-slow";
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-02 Array and TypedArray join at limit 0", func(t *testing.T) {
+		var vm ekuma.VM
+
+		prev := limits.SetStringLength(0)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s02.js", `(() => {
+			if ([].join() !== "") return "empty-array-default";
+			if ([].join("") !== "") return "empty-array-empty";
+			if ([""].join() !== "") return "single-empty-default";
+			if (new Uint8Array(0).join() !== "") return "empty-ta-default";
+			if (new Uint8Array(0).join("") !== "") return "empty-ta-empty";
+
+			const badSep = { toString() { throw new TypeError("sep"); } };
+			for (const [label, fn] of [
+				["array-sep-err", () => [].join(badSep)],
+				["ta-sep-err", () => new Uint8Array(0).join(badSep)],
+				["array-elem-err", () => [{ toString() { throw new TypeError("elem"); } }, ""].join()],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof TypeError)) return label + ":" + e.name;
+				}
+			}
+
+			for (const [label, fn] of [
+				["array-two-default", () => ["", ""].join()],
+				["ta-one-default", () => new Uint8Array([1]).join()],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-03 RegExp named group substitution lookup", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s03.js", `
+			var longName = "g".repeat(24);
+			var tpl = "$<" + longName + ">";
+			var customRe = {
+				exec() {
+					const m = ["a"];
+					m.index = 0;
+					m.groups = { [longName]: "ok" };
+					return m;
+				},
+			};
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(12)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s03.js", `RegExp.prototype[Symbol.replace].call(customRe, "a", tpl)`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-04 Temporal time zone annotation without JS string allocation", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s04.js", `
+			var zdtStr = "2020-01-01T00:00:00-03:00[America/Argentina/Buenos_Aires]";
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(16)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s04.js", `(() => {
+			const zdt = Temporal.ZonedDateTime.from(zdtStr);
+			if (zdt.year !== 2020) return "zdt-year";
+			const hrs = Temporal.Duration.from({ days: 1 }).total({ unit: "hours", relativeTo: zdtStr });
+			if (hrs !== 24) return "dur-total";
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-05 appendInPlace empty operand under shrunk limit", func(t *testing.T) {
+		var vm ekuma.VM
+		prev := limits.SetStringLength(limits.MaxStringLength)
+		defer limits.SetStringLength(prev)
+
+		if err := vm.Global().Set(t.Context(), "shrink", vm.FuncOf("shrink", func(_ context.Context, _ ekuma.Value, args []ekuma.Value) (any, error) {
+			if len(args) > 0 {
+				limits.SetStringLength(int(args[0].Float()))
+			}
+			return nil, nil
+		})); err != nil {
+			t.Fatalf("Set shrink: %v", err)
+		}
+
+		v, err := runScript(t.Context(), &vm, "s05.js", `(() => {
+			let tail = "a";
+			for (let i = 0; i < 30; i++) tail += "b";
+			let deq = "a";
+			for (let i = 0; i < 30; i++) deq = "b" + deq;
+
+			shrink(16);
+			tail += "";
+			if (tail.length !== 31) return "tail-empty";
+			deq += "";
+			if (deq.length !== 31) return "deq-append-empty";
+			deq = "" + deq;
+			if (deq.length !== 31) return "deq-prepend-empty";
+
+			for (const [label, fn] of [
+				["tail-nonempty", () => { tail += "x"; }],
+				["deq-nonempty", () => { deq += "x"; }],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-06 Array join length 1 fast and slow paths aligned", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s06.js", `
+			var longElem = "z".repeat(24);
+			var dense = [longElem];
+			var arrayLike = { 0: longElem, length: 1 };
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(12)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s06.js", `(() => {
+			if (["short"].join() !== "short") return "short-dense";
+			if (Array.prototype.join.call({ 0: "short", length: 1 }) !== "short") return "short-slow";
+			for (const [label, fn] of [
+				["dense", () => dense.join()],
+				["array-like", () => Array.prototype.join.call(arrayLike)],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-07 RegExp.prototype.source unchanged vs escaped", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s07.js", `
+			var longPlain = "a".repeat(24);
+			var rePlain = new RegExp(longPlain);
+			var reSlash = new RegExp("a".repeat(15) + "/");
+			var reEmpty = new RegExp("");
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(16)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s07.js", `(() => {
+			if (rePlain.source !== longPlain) return "plain";
+			try {
+				reSlash.source;
+				return "slash-no-throw";
+			} catch (e) {
+				if (!(e instanceof RangeError)) return "slash:" + e.name;
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+
+		limits.SetStringLength(2)
+		v, err = runScript(t.Context(), &vm, "s07-empty.js", `(() => {
+			try {
+				reEmpty.source;
+				return "no-throw";
+			} catch (e) {
+				return e instanceof RangeError ? "ok" : e.name;
+			}
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("empty source: got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-08 Intl.DisplayNames.prototype.of language fallback", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s08.js", `
+			var dnNone = new Intl.DisplayNames("en", { type: "language", fallback: "none" });
+			var dnCode = new Intl.DisplayNames("en", { type: "language", fallback: "code" });
+			var longUnknown = "qaa-Latn-US-fonipa";
+			var longUnknownUpper = "QAA-LATN-US-FONIPA";
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(10)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s08.js", `(() => {
+			if (dnNone.of(longUnknown) !== undefined) return "none-unknown";
+			if (dnNone.of(longUnknownUpper) !== undefined) return "none-upper";
+			if (dnCode.of(longUnknown) !== longUnknown) return "code-unchanged";
+			try {
+				dnCode.of(longUnknownUpper);
+				return "code-changed-no-throw";
+			} catch (e) {
+				if (!(e instanceof RangeError)) return "code-changed:" + e.name;
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-09 escape unchanged fast path", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s09.js", `
+			var plain = "ABCabc012@*_+-./".repeat(2);
+			var needsEsc = plain + " ";
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(16)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s09.js", `(() => {
+			if (escape(plain) !== plain) return "unchanged";
+			try {
+				escape(needsEsc);
+				return "escaped-no-throw";
+			} catch (e) {
+				if (!(e instanceof RangeError)) return "escaped:" + e.name;
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-10 String case mapping short and long ASCII", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s10.js", `
+			var sLower = "abcd";
+			var sUpper = "ABCD";
+			var lLower = "abcdefghij";
+			var lUpper = "ABCDEFGHIJ";
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(2)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s10.js", `(() => {
+			if (sUpper.toUpperCase() !== sUpper) return "s-upper-same";
+			if (sLower.toLowerCase() !== sLower) return "s-lower-same";
+			if (lUpper.toUpperCase() !== lUpper) return "l-upper-same";
+			if (lLower.toLowerCase() !== lLower) return "l-lower-same";
+			for (const [label, fn] of [
+				["s-toUpper", () => sLower.toUpperCase()],
+				["s-toLower", () => sUpper.toLowerCase()],
+				["l-toUpper", () => lLower.toUpperCase()],
+				["l-toLower", () => lUpper.toLowerCase()],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-11 Number, Boolean, and Symbol string getters vs constructors", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s11.js", `
+			var longDesc = "d".repeat(20);
+			var sym = Symbol(longDesc);
+			var regSym = Symbol.for(longDesc);
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(3)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s11.js", `(() => {
+			if (sym.description !== longDesc) return "sym-desc";
+			if (Symbol.keyFor(regSym) !== longDesc) return "sym-keyFor";
+			for (const [label, fn] of [
+				["sym-toString", () => sym.toString()],
+				["true-toString", () => true.toString()],
+				["false-toString", () => false.toString()],
+				["num-toString", () => (12345).toString()],
+				["num-toLocaleString", () => (12345).toLocaleString()],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-12 setFuncName and setupClass", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s12.js", `
+			var longKey = "k".repeat(24);
+			var longSym = Symbol(longKey);
+			function makeClass() {
+				return class VeryLongClassNameThatExceedsLimit {};
+			}
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(12)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s12.js", `(() => {
+			const obj = { [longKey]() {} };
+			if (obj[longKey].name !== longKey) return "method-name";
+			if (makeClass().name !== "VeryLongClassNameThatExceedsLimit") return "class-name";
+			for (const [label, fn] of [
+				["getter", () => ({ get [longKey]() {} })],
+				["setter", () => ({ set [longKey](v) {} })],
+				["symbol", () => ({ [longSym]() {} })],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("S-13 Error.prototype.toString and Intl canonicalLocale", func(t *testing.T) {
+		var vm ekuma.VM
+		if _, err := runScript(t.Context(), &vm, "setup-s13.js", `
+			var longErrName = "E".repeat(20);
+			var longErrMsg = "M".repeat(20);
+			var errDefault = new Error();
+			var longTag = "en-Latn-US-u-ca-gregory";
+			var locObj = new Intl.Locale(longTag);
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(3)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "s13-err.js", `(() => {
+			if (errDefault.toString() !== "Error") return "err-default";
+			if (Error.prototype.toString.call({ name: longErrName, message: "" }) !== longErrName) return "err-name-only";
+			if (Error.prototype.toString.call({ name: "", message: longErrMsg }) !== longErrMsg) return "err-msg-only";
+			if (Error.prototype.toString.call({ name: "", message: undefined }) !== "") return "err-both-empty";
+			for (const [label, fn] of [
+				["err-synth-default", () => Error.prototype.toString.call({ name: undefined, message: "" })],
+				["err-combined", () => Error.prototype.toString.call({ name: "E", message: "MM" })],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("errorToString: got %q, want %q", got, "ok")
+		}
+
+		limits.SetStringLength(10)
+		v, err = runScript(t.Context(), &vm, "s13-intl.js", `(() => {
+			const fromObj = new Intl.NumberFormat(locObj).resolvedOptions().locale;
+			const fromStr = new Intl.NumberFormat(longTag).resolvedOptions().locale;
+			if (fromObj !== fromStr) return "nf-single-mismatch";
+			const fromArrObj = new Intl.NumberFormat([locObj]).resolvedOptions().locale;
+			const fromArrStr = new Intl.NumberFormat([longTag]).resolvedOptions().locale;
+			if (fromArrObj !== fromArrStr) return "nf-arr-mismatch";
+			for (const [label, fn] of [
+				["canon-obj", () => Intl.getCanonicalLocales(locObj)],
+				["canon-str", () => Intl.getCanonicalLocales(longTag)],
+			]) {
+				try {
+					fn();
+					return label + ":no-throw";
+				} catch (e) {
+					if (!(e instanceof RangeError)) return label + ":" + e.name;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("canonicalLocale: got %q, want %q", got, "ok")
+		}
+	})
+}

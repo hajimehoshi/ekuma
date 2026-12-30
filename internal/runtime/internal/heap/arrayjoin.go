@@ -41,26 +41,34 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep Value) (Value, 
 		}
 		e := o.valueElems()[0]
 		if e.o != nil && e.o.kind == KindString {
+			if len(ObjectRawString(e.o)) > limits.StringLength() {
+				return Value{}, FastOverflow
+			}
 			return e, FastOK
 		}
 		return Value{}, FastDeclined
 	}
-	// The general join writes long separators in polled chunks.
-	if sep.StringByteLength() > poll.Interval {
-		return Value{}, FastDeclined
-	}
 	maxLen := int64(limits.StringLength())
-	if !RealmIsASCII(r, sep) {
-		if o.isPacked() && ObjectElemCount(o) > 0 {
-			sepMin := int64(minJoinedBytes(sep.String()))
-			count := int64(ObjectElemCount(o))
-			if sepMin*(count-1)+count > maxLen {
-				return Value{}, FastOverflow
-			}
+	var sepStr wtf8.String
+	if sep.IsUndefined() {
+		sepStr = ","
+	} else {
+		// The general join writes long separators in polled chunks.
+		if sep.StringByteLength() > poll.Interval {
+			return Value{}, FastDeclined
 		}
-		return Value{}, FastDeclined
+		if !RealmIsASCII(r, sep) {
+			if o.isPacked() && ObjectElemCount(o) > 0 {
+				sepMin := int64(minJoinedBytes(sep.String()))
+				count := int64(ObjectElemCount(o))
+				if sepMin*(count-1)+count > maxLen {
+					return Value{}, FastOverflow
+				}
+			}
+			return Value{}, FastDeclined
+		}
+		sepStr = RealmCachedStr(r, sep)
 	}
-	sepStr := RealmCachedStr(r, sep)
 	if o.isPacked() {
 		return r.joinPackedNumbers(o, sepStr)
 	}

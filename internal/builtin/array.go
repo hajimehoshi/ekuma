@@ -879,7 +879,7 @@ func arrayConcat(cx *engine.ExecutionContext, this value.Value, args []value.Val
 func arrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
-	sepVal := cx.NewString(",")
+	var sepVal value.Value
 	sep := wtf8.String(",")
 	if s := arg(args, 0); !s.IsUndefined() {
 		sepVal = cx.ToStringValue(s)

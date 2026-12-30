@@ -228,7 +228,7 @@ func execMatch(cx *engine.ExecutionContext, r *value.Object, s value.Value) ([]i
 // Construct(%RegExp%, « r, flags ») does for a RegExp object r with the source src for which
 // [quiet.Context.UnmodifiedRegExpMatcher] returns a matcher.
 func cloneRegExp(cx *engine.ExecutionContext, src wtf8.String, flags value.Value) *value.Object {
-	return cx.RegExpInitialize(cx.RegExpAlloc(cx.Intrinsic(value.IntrinsicRegExp)), cx.NewString(src), flags)
+	return cx.RegExpInitializeFromStrings(cx.RegExpAlloc(cx.Intrinsic(value.IntrinsicRegExp)), src, flags.String())
 }
 
 // regExpExecWith implements RegExpExec with the value of r.exec already read.
@@ -309,10 +309,10 @@ func speciesConstructor(cx *engine.ExecutionContext, o *value.Object, def *value
 	return nil
 }
 
-// escapeRegExpPattern implements EscapeRegExpPattern.
-func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.BackedString {
+// escapeRegExpPattern implements EscapeRegExpPattern, reporting whether escaping changed src.
+func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) (wtf8.BackedString, bool) {
 	if src == "" {
-		return wtf8.OwnedBackedString("(?:)")
+		return wtf8.OwnedBackedString("(?:)"), true
 	}
 	if len(src) <= mapChunk && len(src) >= poll.WorkThreshold {
 		poll.Work(cx, len(src))
@@ -331,7 +331,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Back
 		i = end
 	}
 	if !needsEscape {
-		return wtf8.OwnedBackedString(string(src))
+		return wtf8.OwnedBackedString(string(src)), false
 	}
 	var b poll.StringBuilder
 	b.Grow(cx, min(len(src), mapChunk))
@@ -395,7 +395,7 @@ func escapeRegExpPattern(cx *engine.ExecutionContext, src wtf8.String) wtf8.Back
 		b.AppendByte(cx, c)
 	}
 	pacer.Flush(cx)
-	return wtf8.FromStringBuilder(cx, &b)
+	return wtf8.FromStringBuilder(cx, &b), true
 }
 
 // flagProps lists the flag accessors of RegExp.prototype in the order of the flags getter.
@@ -686,8 +686,10 @@ func regExpSource(cx *engine.ExecutionContext, this value.Value, args []value.Va
 		cx.ThrowTypeError("RegExp.prototype.source getter called on non-RegExp object")
 	}
 	src, _ := o.RegExpOriginal()
-	escaped := escapeRegExpPattern(cx, src)
-	checkStringLength(cx, len(escaped.Str))
+	escaped, changed := escapeRegExpPattern(cx, src)
+	if !changed {
+		return cx.ExistingString(src)
+	}
 	return cx.NewBackedString(escaped)
 }
 
@@ -1482,7 +1484,7 @@ func (sub *substitution) tryWrite(cx *engine.ExecutionContext, b *wtf8.LimitedBu
 					}
 				}
 			} else {
-				v := cx.Get(named.Object(), cx.ToPropertyKey(cx.NewString(name)))
+				v := cx.Get(named.Object(), cx.KeyOfString(name))
 				if !v.IsUndefined() {
 					if !b.TryWriteString(cx, cx.ToString(v)) {
 						return false

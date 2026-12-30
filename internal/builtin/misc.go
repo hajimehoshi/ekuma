@@ -330,7 +330,7 @@ func symbolKeyFor(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	if !ok {
 		return value.Undefined
 	}
-	return cx.NewString(key)
+	return cx.ExistingString(key)
 }
 
 func symbolToString(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -353,7 +353,7 @@ func symbolDescription(cx *engine.ExecutionContext, this value.Value, args []val
 	if !ok {
 		return value.Undefined
 	}
-	return cx.NewString(desc)
+	return cx.ExistingString(desc)
 }
 
 func symbolToPrimitive(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {

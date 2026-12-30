@@ -61,8 +61,7 @@ func toTemporalZonedDateTime(cx *engine.ExecutionContext, item, options value.Va
 		str := requireString(cx, item, "zoned date-time")
 		p, err := temporal.ParseISODateTime(cx, str, temporal.GoalZonedDateTime)
 		check(cx, err)
-		//ekuma:bounded-wtf8 validated UTF-8 Temporal time zone annotation
-		tz = toTimeZone(cx, cx.NewString(wtf8.String(p.TimeZoneAnnotation)))
+		tz = toTimeZoneString(cx, p.TimeZoneAnnotation)
 		offset, hasOffset = p.Offset, p.Offset != ""
 		z = p.Z
 		cal = canonicalizeParsedCalendar(cx, p.Calendar)

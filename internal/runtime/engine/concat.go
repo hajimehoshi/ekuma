@@ -794,6 +794,9 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		x := heap.ObjectRawString(heap.ValueRawObject(a))
 		if heap.ObjectIsKnownASCII(heap.ValueRawObject(b)) {
 			y := heap.ObjectRawString(heap.ValueRawObject(b))
+			if len(y) == 0 {
+				return true
+			}
 			if len(x) > maxLen || len(y) > maxLen-len(x) {
 				cx.ThrowRangeError("invalid string length")
 				return false
@@ -803,6 +806,9 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			return true
 		}
 		if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
+			if n == 0 {
+				return true
+			}
 			if len(x) > maxLen || n > maxLen-len(x) {
 				cx.ThrowRangeError("invalid string length")
 				return false
@@ -813,6 +819,9 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			return true
 		}
 		y := b.String()
+		if len(y) == 0 {
+			return true
+		}
 		if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
 			if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !sb.CanRewriteTail(3) {
 				return false
@@ -840,6 +849,9 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 	x := heap.ObjectRawString(heap.ValueRawObject(a))
 	if heap.ObjectIsKnownASCII(heap.ValueRawObject(b)) {
 		y := heap.ObjectRawString(heap.ValueRawObject(b))
+		if len(y) == 0 {
+			return true
+		}
 		if len(x) > maxLen || len(y) > maxLen-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
@@ -849,6 +861,9 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		return true
 	}
 	if data, n, ok := b.PackedShortString(); ok && shortstrings.IsASCII(data) {
+		if n == 0 {
+			return true
+		}
 		if len(x) > maxLen || n > maxLen-len(x) {
 			cx.ThrowRangeError("invalid string length")
 			return false
@@ -859,6 +874,9 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		return true
 	}
 	y := b.String()
+	if len(y) == 0 {
+		return true
+	}
 	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
 		if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !d.CanRewriteBack(3) {
 			return false
@@ -936,6 +954,9 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 		return true
 	}
 	y := b.String()
+	if len(y) == 0 {
+		return true
+	}
 	if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(y, x) {
 		if heap.ValueRawObject(a) == heap.ValueRawObject(b) || !d.CanRewriteFront(3) {
 			return false

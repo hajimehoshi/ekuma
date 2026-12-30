@@ -114,7 +114,6 @@ func canonicalLocale(cx *engine.ExecutionContext, v value.Value) string {
 	if !ok {
 		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(text))
 	}
-	checkStringLength(cx, len(c))
 	return c
 }
 

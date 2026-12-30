@@ -25,6 +25,12 @@ func (cx *ExecutionContext) NewString(s wtf8.String) heap.Value {
 	return cx.realmPart.NewString(s)
 }
 
+// ExistingString returns an already-allocated string s as a value without re-checking
+// the dynamic string length limit.
+func (cx *ExecutionContext) ExistingString(s wtf8.String) heap.Value {
+	return cx.realmPart.NewString(s)
+}
+
 // NewStringWithBacking returns s as a string value with a backing buffer of backingLen bytes,
 // throwing a RangeError if s exceeds the active string length limit.
 func (cx *ExecutionContext) NewStringWithBacking(s wtf8.String, backingLen int) heap.Value {

@@ -11,7 +11,6 @@ import (
 	"strconv"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
-	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/numconv"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -1271,9 +1270,6 @@ func (cx *ExecutionContext) setFuncName(f, k heap.Value, prefix int) {
 	var nameVal heap.Value
 	if prefix == bytecode.NamePrefixNone && !k.IsSymbol() {
 		nameVal = cx.ToStringValue(k)
-		if nameVal.StringByteLength() > limits.StringLength() {
-			cx.ThrowRangeError("invalid string length")
-		}
 	} else {
 		name := cx.funcNameOfKey(k)
 		switch prefix {
@@ -1281,10 +1277,6 @@ func (cx *ExecutionContext) setFuncName(f, k heap.Value, prefix int) {
 			name = cx.AffixString("get ", name, "")
 		case bytecode.NamePrefixSet:
 			name = cx.AffixString("set ", name, "")
-		default:
-			if len(name) > limits.StringLength() {
-				cx.ThrowRangeError("invalid string length")
-			}
 		}
 		nameVal = cx.NewString(name)
 	}
@@ -1412,7 +1404,7 @@ func (cx *ExecutionContext) setupClass(ctor *heap.Object, parent heap.Value) *he
 		fn.SetHome(proto)
 	}
 	heap.SpaceAdd(cx.space, ctor, cx.Key(heap.KeyLength), heap.Number(float64(code.Length())), heap.FlagConfigurable)
-	heap.SpaceAdd(cx.space, ctor, cx.Key(heap.KeyName), cx.NewString(code.Name()), heap.FlagConfigurable)
+	heap.SpaceAdd(cx.space, ctor, cx.Key(heap.KeyName), cx.ExistingString(code.Name()), heap.FlagConfigurable)
 	heap.SpaceAdd(cx.space, ctor, cx.Key(heap.KeyPrototype), heap.RawObjectValue(proto), 0)
 	heap.SpaceAdd(cx.space, proto, cx.Key(heap.KeyConstructor), heap.RawObjectValue(ctor), heap.FlagsHidden)
 	return proto

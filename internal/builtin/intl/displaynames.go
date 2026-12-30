@@ -88,16 +88,17 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 	}
 	var name string
 	var codeBacked wtf8.BackedString
+	var langTag locale.Tag
+	var hasLangTag bool
 	switch dn.typ {
 	case "language":
 		t, valid := locale.Parse(cx, code)
 		if !valid || t.HasUnicode || t.HasTransformed || len(t.Others) > 0 || t.PrivateUse != "" {
 			invalid()
 		}
-		ct := t.Canonicalize(cx)
-		checkStringLength(cx, ct.StringLen(cx))
-		code = ct.String(cx)
-		name, ok = dn.names.Language(ct.LanguageID, dn.languageDisplay == "dialect")
+		langTag = t.Canonicalize(cx)
+		hasLangTag = true
+		name, ok = dn.names.Language(langTag.LanguageID, dn.languageDisplay == "dialect")
 	case "region":
 		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
 		if len(code) != 2 && len(code) != 3 || !localetag.IsRegionSubtag(strings.ToLower(code)) {
@@ -140,6 +141,9 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 	case ok:
 		return newString(cx, name)
 	case dn.fallback == "code":
+		if hasLangTag {
+			code = langTag.String(cx)
+		}
 		if wtf8.Equal(cx, wtf8.FromASCII(code), codeVal.String()) {
 			return codeVal
 		}

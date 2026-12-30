@@ -92,7 +92,11 @@ func globalEncodeURIComponent(cx *engine.ExecutionContext, this value.Value, arg
 }
 
 func globalEscape(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	return escape(cx, cx.ToString(arg(args, 0)))
+	s := cx.ToStringValue(arg(args, 0))
+	if escaped, changed := escape(cx, s.String()); changed {
+		return escaped
+	}
+	return s
 }
 
 func globalUnescape(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
@@ -147,7 +151,7 @@ const uriRun = 1 << 16
 // extraUnescaped.
 func unescapedLen(s wtf8.String, extraUnescaped *[256]bool) int {
 	var i int
-	//ekuma:bounded-loop caller uriEncode chunks len(s) <= uriRun and calls cx.Poll() between chunks
+	//ekuma:bounded-loop caller uriEncode/escape chunks len(s) <= uriRun and calls cx.Poll() between chunks
 	for i < len(s) && extraUnescaped[s[i]] {
 		i++
 	}
@@ -288,9 +292,29 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.St
 }
 
 // escape implements the Annex B function escape.
-func escape(cx *engine.ExecutionContext, s wtf8.String) value.Value {
+func escape(cx *engine.ExecutionContext, s wtf8.String) (value.Value, bool) {
+	var i int
+	var polled bool
+	for {
+		end := min(len(s), i+escapeRun)
+		i += unescapedLen(s[i:end], &escapeSet)
+		if i < end || i == len(s) {
+			break
+		}
+		cx.Poll()
+		polled = true
+	}
+	if i == len(s) {
+		if !polled && len(s) >= poll.WorkThreshold {
+			poll.Work(cx, len(s))
+		}
+		return value.Undefined, false
+	}
+	checkStringLength(cx, i)
 	var b poll.StringBuilder
 	b.Grow(cx, min(len(s), escapeRun))
+	b.WriteString(cx, string(s[:i]))
+	s = s[i:]
 	var units []uint16
 	for len(s) > 0 {
 		n := wtf8.ChunkEnd(s, escapeRun)
@@ -300,7 +324,7 @@ func escape(cx *engine.ExecutionContext, s wtf8.String) value.Value {
 		s = s[n:]
 		cx.Poll()
 	}
-	return cx.NewChargedASCIIBuilderString(&b)
+	return cx.NewChargedASCIIBuilderString(&b), true
 }
 
 // escapeRun is the number of bytes of a string that escape converts between two checks for an

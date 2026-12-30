@@ -423,7 +423,11 @@ func toTimeZone(cx *engine.ExecutionContext, v value.Value) temporal.TimeZone {
 	if s, ok := value.TemporalData(v).(*zonedDateTimeSlots); ok {
 		return s.tz
 	}
-	str := requireString(cx, v, "time zone")
+	return toTimeZoneString(cx, requireString(cx, v, "time zone"))
+}
+
+// toTimeZoneString parses a time zone identifier string into a TimeZone.
+func toTimeZoneString(cx *engine.ExecutionContext, str string) temporal.TimeZone {
 	if str == "UTC" {
 		return temporal.UTC
 	}

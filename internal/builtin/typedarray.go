@@ -1694,7 +1694,7 @@ func typedArraySearchNative(name string, backward, sameValueZero bool) engine.Na
 func typedArrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o, t, n := validateTypedArray(cx, this, "%TypedArray%.prototype.join")
 	sep := wtf8.String(",")
-	sepVal := cx.NewString(",")
+	var sepVal value.Value
 	if s := arg(args, 0); !s.IsUndefined() {
 		sepVal = cx.ToStringValue(s)
 		sep = sepVal.String()
@@ -1710,7 +1710,7 @@ func typedArrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.
 	if typedArrayJoinOverflows(n, live, sep) {
 		cx.ThrowRangeError("invalid string length")
 	}
-	if n <= 1 || sepVal.IsASCII(cx) {
+	if n <= 1 || sepVal.IsUndefined() || sepVal.IsASCII(cx) {
 		switch t.ElementType() {
 		case element.Int8, element.Uint8, element.Uint8Clamped,
 			element.Int16, element.Uint16, element.Int32, element.Uint32:

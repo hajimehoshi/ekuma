@@ -1087,6 +1087,7 @@ var stringConstructorUsers = map[string]string{
 	"runtime/engine.ExecutionContext.NewOwnedString":               "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.NewStdBuilderString":          "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.NewString":                    "checked wrapper: checks limits.StringLength()",
+	"runtime/engine.ExecutionContext.ExistingString":               "wraps an already-allocated string without re-checking dynamic StringLength",
 	"runtime/engine.ExecutionContext.NewStringBytes":               "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.NewStringWithBacking":         "checked wrapper: checks limits.StringLength()",
 	"runtime/engine.ExecutionContext.SharedString":                 "checked wrapper: checks limits.StringLength()",
