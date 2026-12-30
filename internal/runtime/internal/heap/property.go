@@ -1522,6 +1522,7 @@ func (fc *forwardCtor) Resolve(root *Shape, proto, applyFn *Object, epoch uint64
 			e := &fc.entries[i]
 			if e.root == root && e.epoch == epoch && e.target != nil &&
 				e.ref.o == e.target && e.target.shape == fnShape {
+				e.target.fn.code.SyncEpoch()
 				return e.target, e.final
 			}
 		}
