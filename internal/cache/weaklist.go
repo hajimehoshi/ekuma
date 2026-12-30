@@ -58,10 +58,11 @@ type weakListSlot[T any] struct {
 // GC-epoch-gated amortized sweeping, and automatic backing-slice shrinking.
 // The zero value is empty and ready to use.
 type WeakList[T any] struct {
-	slots      []weakListSlot[T]
-	active     int
-	free       int32
-	sweepEpoch uint32
+	slots          []weakListSlot[T]
+	active         int
+	addsSinceSweep int
+	free           int32
+	sweepEpoch     uint32
 }
 
 // Active returns the number of non-empty slots currently tracked by l.
@@ -79,6 +80,7 @@ func (l *WeakList[T]) Storage() (active, length, capacity int) {
 func (l *WeakList[T]) Clear() {
 	l.slots = nil
 	l.active = 0
+	l.addsSinceSweep = 0
 	l.free = 0
 }
 
@@ -95,7 +97,9 @@ func (l *WeakList[T]) AddWith(p poll.Poller, v *T, keep func(*T, int) bool) int 
 	if len(l.slots) == 0 && l.sweepEpoch == 0 {
 		l.sweepEpoch = currentGCEpoch()
 	}
-	if cap(l.slots) > weakListMinShrink && l.active <= cap(l.slots)/4 {
+	l.addsSinceSweep++
+	if cap(l.slots) > weakListMinShrink &&
+		(l.active <= cap(l.slots)/4 || l.addsSinceSweep >= max(weakListMinShrink, len(l.slots)/4)) {
 		if ep := currentGCEpoch(); ep-l.sweepEpoch >= 2 {
 			l.sweep(p, ep, keep)
 		}
@@ -210,6 +214,7 @@ func (l *WeakList[T]) sweep(p poll.Poller, epoch uint32, keep func(*T, int) bool
 		l.slots = l.slots[:n]
 	}
 	l.active = n
+	l.addsSinceSweep = 0
 	l.free = 0
 	l.sweepEpoch = epoch
 	l.slots = poll.ShrinkSlice(p, l.slots, weakListMinShrink)

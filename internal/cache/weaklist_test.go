@@ -124,3 +124,51 @@ func TestWeakListGCReclaimAndCleanup(t *testing.T) {
 		t.Error("expected cleanup callbacks to run for reclaimed items")
 	}
 }
+
+func TestWeakListAddShrinksAfterPostBurstGCWhenLenLessThanCap(t *testing.T) {
+	var l cache.WeakList[weakTestItem]
+
+	// Populate a burst with len < cap (3000 entries -> cap 4096).
+	func() {
+		items := make([]*weakTestItem, 3000)
+		for i := range items {
+			items[i] = &weakTestItem{
+				id: i,
+			}
+			l.Add(nil, items[i])
+		}
+		// Force a sweep while all items are still live so addsSinceSweep starts at 0.
+		l.HasLive(nil, nil)
+		runtime.KeepAlive(items)
+	}()
+
+	_, lengthBefore, capBefore := l.Storage()
+	if lengthBefore != 3000 || capBefore <= lengthBefore {
+		t.Fatalf("unexpected pre-GC storage: len=%d, cap=%d", lengthBefore, capBefore)
+	}
+
+	for range 4 {
+		runtime.GC()
+	}
+
+	// Subsequent Adds must sweep and shrink the backing slice within a bounded number of calls
+	// without waiting for len to reach cap (4096 - 3000 = 1096).
+	var live []*weakTestItem
+	shrunk := false
+	for i := range 900 {
+		it := &weakTestItem{
+			id: 10000 + i,
+		}
+		live = append(live, it)
+		l.Add(nil, it)
+		if _, _, capacity := l.Storage(); capacity < capBefore {
+			shrunk = true
+			break
+		}
+	}
+	if !shrunk {
+		active, length, capacity := l.Storage()
+		t.Errorf("WeakList did not shrink after post-burst GC with len < cap: active=%d, len=%d, cap=%d (before cap=%d)", active, length, capacity, capBefore)
+	}
+	runtime.KeepAlive(live)
+}
