@@ -6,10 +6,12 @@ package modulegraph_test
 import (
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/modulegraph"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // graph holds the nodes of a graph by the names of their modules.
@@ -212,5 +214,135 @@ func TestResolveExportDirectAllocs(t *testing.T) {
 		}
 	}); allocs != 0 {
 		t.Errorf("direct ResolveExport allocs = %v, want 0", allocs)
+	}
+}
+
+func TestLargeExportNamesPollAndCancel(t *testing.T) {
+	// Share a 1 MiB prefix so string comparison and hashing must scan across many poll intervals.
+	prefix := strings.Repeat("a", 1<<20)
+	largeA := prefix + "_a"
+	largeB := prefix + "_b"
+	largeC := prefix + "_c"
+	minPolls := len(prefix) / poll.Interval
+
+	type cancelSignal struct{}
+
+	cases := []struct {
+		name string
+		run  func(p poll.Poller) error
+	}{
+		{
+			name: "OwnExportLinear",
+			run: func(p poll.Poller) error {
+				g := graph{}
+				g.local("m", largeA, largeB)
+				res := g.module("m").ResolveExport(p, largeB)
+				if res.Kind != modulegraph.Found || res.Binding != 1 {
+					return fmt.Errorf("got %+v, want Found binding 1", res)
+				}
+				return nil
+			},
+		},
+		{
+			name: "OwnExportIndexed",
+			run: func(p poll.Poller) error {
+				g := graph{}
+				names := make([]string, 0, 20)
+				for i := range 18 {
+					names = append(names, fmt.Sprintf("short_%02d", i))
+				}
+				names = append(names, largeA, largeB)
+				g.local("m", names...)
+				res := g.module("m").ResolveExport(p, largeB)
+				if res.Kind != modulegraph.Found || res.Binding != 19 {
+					return fmt.Errorf("got %+v, want Found binding 19", res)
+				}
+				return nil
+			},
+		},
+		{
+			name: "SyntheticBinarySearch",
+			run: func(p poll.Poller) error {
+				syn := modulegraph.NewSyntheticNode("syn", []string{largeA, largeB, largeC})
+				res := syn.ResolveExport(p, largeB)
+				if res.Kind != modulegraph.Found || res.Binding != 1 {
+					return fmt.Errorf("got %+v, want Found binding 1", res)
+				}
+				return nil
+			},
+		},
+		{
+			name: "StarTableAndExports",
+			run: func(p poll.Poller) error {
+				g := graph{}
+				for i := range 32 {
+					g.local("a", fmt.Sprintf("s_%02d", i))
+				}
+				g.local("a", largeA, largeB)
+				g.local("b", largeB, largeC)
+				g.star("root", "a", "b")
+				exports := g.module("root").Exports(p)
+				// largeB is ambiguous across a and b, so 32 short + largeA + largeC = 34.
+				if len(exports) != 34 {
+					return fmt.Errorf("len(Exports) = %d, want 34", len(exports))
+				}
+				return nil
+			},
+		},
+		{
+			name: "CyclicResolveSet",
+			run: func(p poll.Poller) error {
+				g := graph{}
+				g.star("a", "b")
+				g.star("b", "a")
+				g.local("b", largeA)
+				res := g.module("a").ResolveExport(p, largeB)
+				if res.Kind == modulegraph.Found {
+					return fmt.Errorf("got Found %+v, want null resolution", res)
+				}
+				return nil
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var polls int
+			if err := tc.run(poll.Func(func() {
+				polls++
+			})); err != nil {
+				t.Errorf("completed run failed: %v", err)
+			}
+			if polls < minPolls {
+				t.Errorf("polls = %d, want at least %d", polls, minPolls)
+			}
+
+			const cancelBudget = 3
+			var cancelPolls int
+			cancelled := false
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if _, ok := r.(cancelSignal); ok {
+							cancelled = true
+							return
+						}
+						panic(r)
+					}
+				}()
+				_ = tc.run(poll.Func(func() {
+					cancelPolls++
+					if cancelPolls >= cancelBudget {
+						panic(cancelSignal{})
+					}
+				}))
+			}()
+			if !cancelled {
+				t.Errorf("operation was not cancelled within %d polls (saw %d polls)", cancelBudget, cancelPolls)
+			}
+			if cancelPolls != cancelBudget {
+				t.Errorf("cancelPolls = %d, want %d", cancelPolls, cancelBudget)
+			}
+		})
 	}
 }

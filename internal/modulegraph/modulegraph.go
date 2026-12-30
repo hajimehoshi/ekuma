@@ -5,12 +5,192 @@
 package modulegraph
 
 import (
+	"hash/maphash"
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
+
+var largeNameSeed = maphash.MakeSeed()
+
+// maxDirectMapKeyBytes is the maximum byte length of an export name stored directly as a Go map
+// key. Longer names are indexed by chunked content hash so map lookups and inserts poll every
+// [poll.Interval] bytes.
+const maxDirectMapKeyBytes = poll.Interval
+
+func chargeShortName(poller poll.Poller, pacer *poll.Pacer, name string) {
+	if len(name) >= poll.WorkThreshold {
+		pacer.Steps(poller, len(name))
+	}
+}
+
+func hashLargeName(poller poll.Poller, pacer *poll.Pacer, name string) uint64 {
+	var h maphash.Hash
+	h.SetSeed(largeNameSeed)
+	for len(name) > poll.Interval {
+		h.WriteString(name[:poll.Interval])
+		name = name[poll.Interval:]
+		if poller != nil {
+			poller.Poll()
+		}
+	}
+	if len(name) > 0 {
+		h.WriteString(name)
+		pacer.Steps(poller, len(name))
+	}
+	return h.Sum64()
+}
+
+func binarySearchName(poller poll.Poller, pacer *poll.Pacer, names []string, target string) (int, bool) {
+	lo, hi := 0, len(names)
+	for lo < hi {
+		pacer.Steps(poller, pollStep)
+		mid := int(uint(lo+hi) >> 1)
+		switch poll.CompareString(poller, names[mid], target) {
+		case -1:
+			lo = mid + 1
+		case 1:
+			hi = mid
+		default:
+			return mid, true
+		}
+	}
+	return lo, false
+}
+
+type nameMapEntry[V any] struct {
+	key string
+	val V
+}
+
+// nameMap maps export names to V while keeping map hashing and key comparison bounded by
+// [maxDirectMapKeyBytes] per poll interval.
+type nameMap[V any] struct {
+	short map[string]V
+	large map[uint64][]nameMapEntry[V]
+}
+
+func (m *nameMap[V]) get(poller poll.Poller, pacer *poll.Pacer, name string) (V, bool) {
+	if m == nil {
+		var zero V
+		return zero, false
+	}
+	if len(name) <= maxDirectMapKeyBytes {
+		chargeShortName(poller, pacer, name)
+		v, ok := m.short[name]
+		return v, ok
+	}
+	if len(m.large) == 0 {
+		var zero V
+		return zero, false
+	}
+	return m.getLarge(poller, pacer, hashLargeName(poller, pacer, name), name)
+}
+
+func (m *nameMap[V]) getLarge(poller poll.Poller, pacer *poll.Pacer, h uint64, name string) (V, bool) {
+	for _, e := range m.large[h] {
+		pacer.Steps(poller, pollStep)
+		if poll.EqualString(poller, e.key, name) {
+			return e.val, true
+		}
+	}
+	var zero V
+	return zero, false
+}
+
+func (m *nameMap[V]) set(poller poll.Poller, pacer *poll.Pacer, name string, val V) {
+	if len(name) <= maxDirectMapKeyBytes {
+		chargeShortName(poller, pacer, name)
+		if m.short == nil {
+			m.short = map[string]V{}
+		}
+		m.short[name] = val
+		return
+	}
+	m.setLarge(poller, pacer, hashLargeName(poller, pacer, name), name, val)
+}
+
+func (m *nameMap[V]) setLarge(poller poll.Poller, pacer *poll.Pacer, h uint64, name string, val V) {
+	if m.large == nil {
+		m.large = map[uint64][]nameMapEntry[V]{}
+	}
+	bucket := m.large[h]
+	for i := range bucket {
+		pacer.Steps(poller, pollStep)
+		if poll.EqualString(poller, bucket[i].key, name) {
+			bucket[i].val = val
+			return
+		}
+	}
+	m.large[h] = poll.Append(poller, bucket, nameMapEntry[V]{
+		key: name,
+		val: val,
+	})
+}
+
+func (m *nameMap[V]) insertIfAbsent(poller poll.Poller, pacer *poll.Pacer, name string, val V) bool {
+	if len(name) <= maxDirectMapKeyBytes {
+		chargeShortName(poller, pacer, name)
+		if _, ok := m.short[name]; ok {
+			return false
+		}
+		if m.short == nil {
+			m.short = map[string]V{}
+		}
+		m.short[name] = val
+		return true
+	}
+	h := hashLargeName(poller, pacer, name)
+	bucket := m.large[h]
+	for _, e := range bucket {
+		pacer.Steps(poller, pollStep)
+		if poll.EqualString(poller, e.key, name) {
+			return false
+		}
+	}
+	if m.large == nil {
+		m.large = map[uint64][]nameMapEntry[V]{}
+	}
+	m.large[h] = poll.Append(poller, bucket, nameMapEntry[V]{
+		key: name,
+		val: val,
+	})
+	return true
+}
+
+func (m *nameMap[V]) delete(poller poll.Poller, pacer *poll.Pacer, name string) {
+	if m == nil {
+		return
+	}
+	if len(name) <= maxDirectMapKeyBytes {
+		chargeShortName(poller, pacer, name)
+		delete(m.short, name)
+		return
+	}
+	if len(m.large) == 0 {
+		return
+	}
+	h := hashLargeName(poller, pacer, name)
+	bucket := m.large[h]
+	for i := range bucket {
+		pacer.Steps(poller, pollStep)
+		if poll.EqualString(poller, bucket[i].key, name) {
+			last := len(bucket) - 1
+			if i != last {
+				bucket[i] = bucket[last]
+			}
+			bucket[last] = nameMapEntry[V]{}
+			if last == 0 {
+				delete(m.large, h)
+			} else {
+				m.large[h] = bucket[:last]
+			}
+			return
+		}
+	}
+}
 
 // Node is the node of a module in the graph of modules and the modules that they request. M is the
 // type that represents modules outside of the graph.
@@ -30,7 +210,7 @@ type Node[M comparable] struct {
 
 	// exportIndex maps the name of each local export to its index in code.LocalExports, and
 	// that of each indirect export i to -1-i, once a lookup in a long list has built it.
-	exportIndex map[string]int
+	exportIndex *nameMap[int]
 }
 
 // NewSourceNode returns a source text module node for module and code.
@@ -76,28 +256,35 @@ func (n *Node[M]) hasOwnExport(poller poll.Poller, pacer *poll.Pacer, name strin
 func (n *Node[M]) ownExport(poller poll.Poller, pacer *poll.Pacer, name string) (local, indirect int) {
 	code := n.code
 	if len(code.LocalExports)+len(code.IndirectExports) < minExportIndex {
-		if i := slices.IndexFunc(code.LocalExports, func(e bytecode.LocalExport) bool {
-			return e.Name == name
-		}); i >= 0 {
-			return i, -1
-		}
-		return -1, slices.IndexFunc(code.IndirectExports, func(e bytecode.IndirectExport) bool {
-			return e.Name == name
-		})
-	}
-	if n.exportIndex == nil {
-		n.exportIndex = poll.MakeMap[string, int](poller, len(code.LocalExports)+len(code.IndirectExports))
-		// An export name is unique in a module.
 		for i, e := range code.LocalExports {
 			pacer.Steps(poller, pollStep)
-			n.exportIndex[e.Name] = i
+			if poll.EqualString(poller, e.Name, name) {
+				return i, -1
+			}
 		}
 		for i, e := range code.IndirectExports {
 			pacer.Steps(poller, pollStep)
-			n.exportIndex[e.Name] = -1 - i
+			if poll.EqualString(poller, e.Name, name) {
+				return -1, i
+			}
+		}
+		return -1, -1
+	}
+	if n.exportIndex == nil {
+		n.exportIndex = &nameMap[int]{
+			short: poll.MakeMap[string, int](poller, len(code.LocalExports)+len(code.IndirectExports)),
+		}
+		// An export name is unique in a module.
+		for i, e := range code.LocalExports {
+			pacer.Steps(poller, pollStep)
+			n.exportIndex.set(poller, pacer, e.Name, i)
+		}
+		for i, e := range code.IndirectExports {
+			pacer.Steps(poller, pollStep)
+			n.exportIndex.set(poller, pacer, e.Name, -1-i)
 		}
 	}
-	i, ok := n.exportIndex[name]
+	i, ok := n.exportIndex.get(poller, pacer, name)
 	switch {
 	case !ok:
 		return -1, -1
@@ -155,7 +342,7 @@ func (n *Node[M]) ResolveExport(poller poll.Poller, name string) Resolution[M] {
 func (n *Node[M]) resolveExport(poller poll.Poller, pacer *poll.Pacer, name string) Resolution[M] {
 	pacer.Steps(poller, pollStep)
 	if !n.isSourceText() {
-		if binding, ok := slices.BinarySearch(n.syntheticExportNames, name); ok {
+		if binding, ok := binarySearchName(poller, pacer, n.syntheticExportNames, name); ok {
 			return Resolution[M]{
 				Kind:    Found,
 				Module:  n.module,
@@ -179,7 +366,12 @@ func (n *Node[M]) resolveExport(poller poll.Poller, pacer *poll.Pacer, name stri
 		node *Node[M]
 		name string
 	}
+	type largePair struct {
+		node *Node[M]
+		hash uint64
+	}
 	resolveSet := map[pair]bool{}
+	var resolveLarge map[largePair][]string
 	type frame struct {
 		node *Node[M]
 		name string
@@ -204,7 +396,7 @@ func (n *Node[M]) resolveExport(poller poll.Poller, pacer *poll.Pacer, name stri
 		if fr.star < 0 {
 			if !node.isSourceText() {
 				ret = Resolution[M]{}
-				if binding, ok := slices.BinarySearch(node.syntheticExportNames, fr.name); ok {
+				if binding, ok := binarySearchName(poller, pacer, node.syntheticExportNames, fr.name); ok {
 					ret = Resolution[M]{
 						Kind:    Found,
 						Module:  node.module,
@@ -214,17 +406,44 @@ func (n *Node[M]) resolveExport(poller poll.Poller, pacer *poll.Pacer, name stri
 				frames = frames[:len(frames)-1]
 				continue
 			}
-			p := pair{
-				node: node,
-				name: fr.name,
+			if len(fr.name) <= maxDirectMapKeyBytes {
+				chargeShortName(poller, pacer, fr.name)
+				p := pair{
+					node: node,
+					name: fr.name,
+				}
+				if resolveSet[p] {
+					// A circular import request.
+					ret = Resolution[M]{}
+					frames = frames[:len(frames)-1]
+					continue
+				}
+				resolveSet[p] = true
+			} else {
+				lp := largePair{
+					node: node,
+					hash: hashLargeName(poller, pacer, fr.name),
+				}
+				bucket := resolveLarge[lp]
+				circular := false
+				for _, seenName := range bucket {
+					pacer.Steps(poller, pollStep)
+					if poll.EqualString(poller, seenName, fr.name) {
+						circular = true
+						break
+					}
+				}
+				if circular {
+					// A circular import request.
+					ret = Resolution[M]{}
+					frames = frames[:len(frames)-1]
+					continue
+				}
+				if resolveLarge == nil {
+					resolveLarge = map[largePair][]string{}
+				}
+				resolveLarge[lp] = poll.Append(poller, bucket, fr.name)
 			}
-			if resolveSet[p] {
-				// A circular import request.
-				ret = Resolution[M]{}
-				frames = frames[:len(frames)-1]
-				continue
-			}
-			resolveSet[p] = true
 			local, indirect := node.ownExport(poller, pacer, fr.name)
 			if local >= 0 {
 				ret = Resolution[M]{
@@ -306,13 +525,12 @@ func (n *Node[M]) exportedNames(poller poll.Poller, pacer *poll.Pacer) []string 
 		return n.syntheticExportNames
 	}
 	visited := map[*Node[M]]bool{}
-	seen := map[string]bool{}
+	var seen nameMap[struct{}]
 	var names []string
 	add := func(name string, root bool) {
 		pacer.Steps(poller, pollStep)
-		if (root || name != "default") && !seen[name] {
-			seen[name] = true
-			names = append(names, name)
+		if (root || name != "default") && seen.insertIfAbsent(poller, pacer, name, struct{}{}) {
+			names = poll.Append(poller, names, name)
 		}
 	}
 	stack := []*Node[M]{n}
@@ -357,7 +575,7 @@ func (n *Node[M]) Exports(poller poll.Poller) []Export[M] {
 	var pacer poll.Pacer
 	var exports []Export[M]
 	names := n.exportedNames(poller, &pacer)
-	var star map[string]Resolution[M]
+	var star *nameMap[Resolution[M]]
 	if len(names) >= minStarTable && n.isSourceText() && len(n.code.StarExports) > 0 {
 		star = n.starTable(poller, &pacer)
 	}
@@ -366,7 +584,7 @@ func (n *Node[M]) Exports(poller poll.Poller) []Export[M] {
 		var r Resolution[M]
 		if star != nil && !n.hasOwnExport(poller, &pacer, name) {
 			// The default export is never provided by a star export, so name is not "default".
-			r = star[name]
+			r, _ = star.get(poller, &pacer, name)
 		} else {
 			r = n.resolveExport(poller, &pacer, name)
 		}
@@ -394,7 +612,7 @@ const minStarTable = 32
 // starTable returns what ResolveExport gives for each name that the star exports of the module
 // of n provide: the names that it lacks resolve to null. It returns nil when the modules that
 // star exports reach from n form a cycle, which the table cannot represent.
-func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Resolution[M] {
+func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) *nameMap[Resolution[M]] {
 	// parents counts the star exports of the reached modules that refer to each module, and post
 	// lists the reached modules after the modules that their star exports refer to.
 	parents := map[*Node[M]]int{}
@@ -433,10 +651,10 @@ func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Re
 
 	// provided holds, for each module that another module's star exports refer to and still
 	// need, the resolutions of the names that it provides to them.
-	provided := map[*Node[M]]map[string]Resolution[M]{}
+	provided := map[*Node[M]]*nameMap[Resolution[M]]{}
 	for _, node := range post {
 		pacer.Steps(poller, pollStep)
-		var t map[string]Resolution[M]
+		var t *nameMap[Resolution[M]]
 		if node.isSourceText() {
 			for _, r := range node.code.StarExports {
 				pacer.Steps(poller, pollStep)
@@ -450,7 +668,7 @@ func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Re
 			for binding, name := range node.syntheticExportNames {
 				pacer.Steps(poller, pollStep)
 				if name != "default" {
-					t = setStarEntry(t, name, Resolution[M]{
+					t = setStarEntry(poller, pacer, t, name, Resolution[M]{
 						Kind:    Found,
 						Module:  node.module,
 						Binding: binding,
@@ -466,7 +684,7 @@ func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Re
 		for _, e := range node.code.LocalExports {
 			pacer.Steps(poller, pollStep)
 			if e.Name != "default" {
-				t = setStarEntry(t, e.Name, Resolution[M]{
+				t = setStarEntry(poller, pacer, t, e.Name, Resolution[M]{
 					Kind:    Found,
 					Module:  node.module,
 					Binding: int(e.Binding),
@@ -476,7 +694,7 @@ func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Re
 		for _, e := range node.code.IndirectExports {
 			pacer.Steps(poller, pollStep)
 			if e.Name != "default" {
-				t = setStarEntry(t, e.Name, node.resolveExport(poller, pacer, e.Name))
+				t = setStarEntry(poller, pacer, t, e.Name, node.resolveExport(poller, pacer, e.Name))
 			}
 		}
 		provided[node] = t
@@ -486,43 +704,67 @@ func (n *Node[M]) starTable(poller poll.Poller, pacer *poll.Pacer) map[string]Re
 
 // setStarEntry sets the resolution r of name in the table t, creating t when it is nil, and
 // returns t. A null resolution removes name.
-func setStarEntry[M comparable](t map[string]Resolution[M], name string, r Resolution[M]) map[string]Resolution[M] {
+func setStarEntry[M comparable](poller poll.Poller, pacer *poll.Pacer, t *nameMap[Resolution[M]], name string, r Resolution[M]) *nameMap[Resolution[M]] {
 	if r.Kind == nullResolution {
-		delete(t, name)
+		t.delete(poller, pacer, name)
 		return t
 	}
 	if t == nil {
-		t = map[string]Resolution[M]{}
+		t = &nameMap[Resolution[M]]{}
 	}
-	t[name] = r
+	t.set(poller, pacer, name, r)
 	return t
 }
 
 // mergeStarTable merges the table that dep provides into t by the rules of the star exports of
 // ResolveExport, and returns the merged table. The table of dep is taken over by the last module
 // that needs it.
-func mergeStarTable[M comparable](poller poll.Poller, t map[string]Resolution[M], provided map[*Node[M]]map[string]Resolution[M], parents map[*Node[M]]int, dep *Node[M], pacer *poll.Pacer) map[string]Resolution[M] {
+func mergeStarTable[M comparable](poller poll.Poller, t *nameMap[Resolution[M]], provided map[*Node[M]]*nameMap[Resolution[M]], parents map[*Node[M]]int, dep *Node[M], pacer *poll.Pacer) *nameMap[Resolution[M]] {
 	d := provided[dep]
 	parents[dep]--
 	last := parents[dep] == 0
 	if last {
 		delete(provided, dep)
 	}
+	if d == nil {
+		return t
+	}
 	if t == nil && last {
 		return d
 	}
-	for name, r := range d {
+	if len(d.short) == 0 && len(d.large) == 0 {
+		return t
+	}
+	if t == nil {
+		t = &nameMap[Resolution[M]]{}
+	}
+	if len(d.short) > 0 && t.short == nil {
+		t.short = map[string]Resolution[M]{}
+	}
+	for name, r := range d.short {
 		pacer.Steps(poller, pollStep)
-		cur, ok := t[name]
+		chargeShortName(poller, pacer, name)
+		cur, ok := t.short[name]
 		switch {
 		case !ok:
-			if t == nil {
-				t = map[string]Resolution[M]{}
-			}
-			t[name] = r
+			t.short[name] = r
 		case cur.Kind == Ambiguous:
 		case r.Kind == Ambiguous || r.Module != cur.Module || r.Binding != cur.Binding:
-			t[name] = Resolution[M]{Kind: Ambiguous}
+			t.short[name] = Resolution[M]{Kind: Ambiguous}
+		}
+	}
+	for h, bucket := range d.large {
+		pacer.Steps(poller, pollStep)
+		for _, entry := range bucket {
+			pacer.Steps(poller, pollStep)
+			cur, ok := t.getLarge(poller, pacer, h, entry.key)
+			switch {
+			case !ok:
+				t.setLarge(poller, pacer, h, entry.key, entry.val)
+			case cur.Kind == Ambiguous:
+			case entry.val.Kind == Ambiguous || entry.val.Module != cur.Module || entry.val.Binding != cur.Binding:
+				t.setLarge(poller, pacer, h, entry.key, Resolution[M]{Kind: Ambiguous})
+			}
 		}
 	}
 	return t
