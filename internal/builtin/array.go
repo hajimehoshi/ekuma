@@ -127,7 +127,7 @@ func deleteAt(cx *engine.ExecutionContext, o *value.Object, i int64) {
 	cx.Poll()
 	k := bigKey(cx, i)
 	if !cx.DeleteProp(o, k) {
-		cx.ThrowTypeError("cannot delete property '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "'")
+		cx.ThrowTypeError("cannot delete property '" + cx.DisplayKey(k) + "'")
 	}
 }
 
@@ -522,7 +522,7 @@ func arrayFrom(cx *engine.ExecutionContext, this value.Value, args []value.Value
 			// which a replaced iterator may not give at all.
 			size = value.ElementCount(items)
 			if items.IsString() {
-				size = items.StringLength()
+				size = items.StringLength(cx)
 			}
 			size = max(min(size, maxArrayFromPresize), 8)
 		}

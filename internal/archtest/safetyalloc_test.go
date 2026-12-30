@@ -3086,7 +3086,7 @@ func isBoundedDisplayOrFormatCall(p *checkedPackage, call *ast.CallExpr) bool {
 	case modulePath + "/internal/runtime/value":
 		return name == "DisplayString"
 	case modulePath + "/internal/runtime/engine":
-		return name == "DisplayString"
+		return name == "DisplayString" || name == "DisplayKey"
 	case modulePath + "/internal/numconv":
 		return name == "NumberToString"
 	case modulePath + "/internal/bytecode":

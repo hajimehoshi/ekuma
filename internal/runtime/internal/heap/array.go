@@ -441,7 +441,7 @@ func RealmAppendStringElements(r *RealmPart, o *Object, v Value) bool {
 	if len(text) == 0 {
 		return true
 	}
-	unitLen := v.StringLength()
+	unitLen := RealmStringLength(r, v)
 	if !o.elemsFit(int64(o.elemsLen)+int64(unitLen), false) {
 		return false
 	}

@@ -684,7 +684,7 @@ func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit i
 			cx.Poll()
 		}
 		isASCII := v.IsASCII()
-		unitLen := v.StringLength()
+		unitLen := v.StringLength(cx)
 		if limit >= 0 && int64(heap.ObjectElemCount(o))+int64(unitLen) > int64(limit) {
 			if (isASCII || int64(heap.ObjectElemCount(o))+(int64(unitLen)+1)/2 > int64(limit)) &&
 				heap.SpaceNoArrayIteratorReturn(cx.space, cx.Intrinsic(heap.IntrinsicStringIteratorPrototype)) {
@@ -904,7 +904,7 @@ func (cx *ExecutionContext) forInAhead(o *heap.Object) *heap.Object {
 				return o
 			}
 		}
-		if heap.ObjectClass(o) == heap.ClassString && heap.ObjectStringLength(heap.ObjectExtState(o).(*heap.Object)) > 0 {
+		if heap.ObjectClass(o) == heap.ClassString && len(heap.ObjectRawString(heap.ObjectExtState(o).(*heap.Object))) > 0 {
 			return o
 		}
 		if heap.ObjectHasElement(o) {

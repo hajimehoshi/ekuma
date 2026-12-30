@@ -139,7 +139,7 @@ func RealmPeek(r *RealmPart, v Value, key *Object) Peeked {
 		if key == r.Key(KeyLength) {
 			return Peeked{
 				kind:   PeekLength,
-				length: float64(v.StringLength()),
+				length: float64(v.StringLengthUnpolled()),
 			}
 		}
 		start = RealmIntrinsic(r, IntrinsicStringPrototype)

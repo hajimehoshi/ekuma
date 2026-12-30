@@ -77,7 +77,7 @@ func (cx *ExecutionContext) GetMethod(v heap.Value, key *heap.Object) *heap.Obje
 		return nil
 	}
 	if !m.IsCallable() {
-		cx.ThrowTypeError(wtf8.DisplayUTF8(cx.KeyString(heap.NamedKey(key))) + " is not a function")
+		cx.ThrowTypeError(cx.DisplayKey(heap.NamedKey(key)) + " is not a function")
 	}
 	return heap.ValueRawObject(m)
 }
@@ -248,7 +248,7 @@ func (cx *ExecutionContext) ToObject(v heap.Value) *heap.Object {
 func (cx *ExecutionContext) NewStringObject(s heap.Value, proto *heap.Object) *heap.Object {
 	so := heap.ValueMaterializeString(s)
 	w := heap.NewObjectWithState(heap.RealmShapeFor(cx.realmPart, proto), heap.ClassString, so)
-	heap.SpaceAdd(cx.space, w, cx.Key(heap.KeyLength), heap.Number(float64(heap.ObjectStringLength(so))), 0)
+	heap.SpaceAdd(cx.space, w, cx.Key(heap.KeyLength), heap.Number(float64(heap.ObjectStringLength(so, cx))), 0)
 	return w
 }
 

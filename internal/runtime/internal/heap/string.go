@@ -106,13 +106,21 @@ func ObjectCacheASCII(o *Object, poller poll.Poller) {
 		return
 	}
 	s := ObjectRawString(o)
+	polled := false
 	for poller != nil && len(s) > poll.Interval {
 		if !wtf8.IsASCII(s[:poll.Interval]) {
+			if !polled {
+				poll.Work(poller, poll.Interval)
+			}
 			o.flags |= objASCIIKnown
 			return
 		}
 		poller.Poll()
+		polled = true
 		s = s[poll.Interval:]
+	}
+	if !polled && len(s) >= poll.WorkThreshold {
+		poll.Work(poller, len(s))
 	}
 	o.flags |= objASCIIKnown
 	if wtf8.IsASCII(s) {
@@ -139,8 +147,15 @@ func (o *Object) cacheLargeString(p poll.Poller) {
 	}
 }
 
-// ObjectStringLength returns the length of the string o in UTF-16 code units.
-func ObjectStringLength(o *Object) int {
+// ObjectStringLength returns the length of the string o in UTF-16 code units, polling poller
+// when scanning an uncached string.
+func ObjectStringLength(o *Object, poller poll.Poller) int {
+	return o.stringLength(poller)
+}
+
+// ObjectStringLengthUnpolled returns the length of the string o in UTF-16 code units without
+// polling.
+func ObjectStringLengthUnpolled(o *Object) int {
 	return o.stringLength(poll.Bounded)
 }
 

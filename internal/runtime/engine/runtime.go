@@ -27,7 +27,7 @@ func (cx *ExecutionContext) throwTDZ(name *heap.Object) {
 }
 
 func (cx *ExecutionContext) throwReadOnly(v heap.Value, k heap.PropKey) {
-	cx.ThrowTypeError("cannot assign to read only property '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "' of " + cx.DisplayString(v))
+	cx.ThrowTypeError("cannot assign to read only property '" + cx.DisplayKey(k) + "' of " + cx.DisplayString(v))
 }
 
 // callAt returns the index of the call instruction of fp that ends before pc, past its extra.
@@ -412,7 +412,7 @@ func (cx *ExecutionContext) deleteValue(v, k heap.Value, strict bool) heap.Value
 	o := cx.ToObject(v)
 	ok := cx.DeleteProp(o, key)
 	if !ok && strict {
-		cx.ThrowTypeError("cannot delete property '" + wtf8.DisplayUTF8(cx.KeyString(key)) + "' of " + cx.DisplayString(v))
+		cx.ThrowTypeError("cannot delete property '" + cx.DisplayKey(key) + "' of " + cx.DisplayString(v))
 	}
 	return heap.Bool(ok)
 }

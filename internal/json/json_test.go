@@ -461,7 +461,7 @@ func TestParseValueStringBacking(t *testing.T) {
 	if sharesBacking(escapedSrc.String(), gotEscaped.String()) {
 		t.Error("ParseValue on escaped string unexpectedly shared source backing")
 	}
-	if got, want := gotEscaped.StringLength(), 101; got != want {
+	if got, want := gotEscaped.StringLengthUnpolled(), 101; got != want {
 		t.Errorf("ParseValue on escaped non-ASCII string length = %d, want %d", got, want)
 	}
 }
@@ -1399,5 +1399,32 @@ func TestDynamicStringLimitJSONStringify(t *testing.T) {
 				t.Errorf("%s = %s, want RangeError", tc.name, value.DisplayString(v))
 			}
 		})
+	}
+}
+
+func TestStringifyDeepSurrogateJoiningIndent(t *testing.T) {
+	t.Parallel()
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	script, err := cx.ParseScript(nil, "deep-surrogate-indent.js", wtf8.String(`
+		(() => {
+			let cur = 1;
+			for (let i = 0; i < 1500; i++) {
+				cur = [cur];
+			}
+			const space = "\uDC00" + "a".repeat(8) + "\uD800";
+			const out = JSON.stringify(cur, null, space);
+			return typeof out === "string" && out.length > 1500;
+		})()
+	`))
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if value.DisplayString(v) != "true" {
+		t.Errorf("got %s, want true", value.DisplayString(v))
 	}
 }

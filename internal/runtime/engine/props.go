@@ -34,6 +34,17 @@ func (cx *ExecutionContext) KeyString(k heap.PropKey) wtf8.String {
 	return k.Key().String()
 }
 
+// DisplayKey formats the key k for diagnostic messages.
+func (cx *ExecutionContext) DisplayKey(k heap.PropKey) string {
+	if k.Key() == nil {
+		return strconv.FormatUint(uint64(k.Idx()), 10)
+	}
+	if heap.ObjectKind(k.Key()) == heap.KindSymbol {
+		return "Symbol(" + wtf8.DisplayUTF8(heap.ObjectRawString(k.Key())) + ")"
+	}
+	return wtf8.DisplayUTF8(k.Key().String())
+}
+
 // ToPropertyKey implements ToPropertyKey.
 //
 //ekuma:bounded-recursion false-positive static cycle through ResolveCapability(Undefined); any JS callback uses pushFrame/pushNative/proxyEnter
@@ -203,7 +214,7 @@ func (cx *ExecutionContext) protoStart(v heap.Value, key heap.PropKey) *heap.Obj
 		return cx.Intrinsic(heap.IntrinsicNumberPrototype)
 	}
 	if o == nil {
-		cx.ThrowTypeError("cannot read properties of undefined (reading '" + wtf8.DisplayUTF8(cx.KeyString(key)) + "')")
+		cx.ThrowTypeError("cannot read properties of undefined (reading '" + cx.DisplayKey(key) + "')")
 	}
 	switch heap.ObjectKind(o) {
 	case heap.KindFalse, heap.KindTrue:
@@ -213,7 +224,7 @@ func (cx *ExecutionContext) protoStart(v heap.Value, key heap.PropKey) *heap.Obj
 	case heap.KindBigInt:
 		return cx.Intrinsic(heap.IntrinsicBigIntPrototype)
 	case heap.KindNull:
-		cx.ThrowTypeError("cannot read properties of " + cx.DisplayString(v) + " (reading '" + wtf8.DisplayUTF8(cx.KeyString(key)) + "')")
+		cx.ThrowTypeError("cannot read properties of " + cx.DisplayString(v) + " (reading '" + cx.DisplayKey(key) + "')")
 	case heap.KindString:
 		if key.Key() != nil {
 			return o
@@ -221,7 +232,7 @@ func (cx *ExecutionContext) protoStart(v heap.Value, key heap.PropKey) *heap.Obj
 		// The lookup of an index past the end of a string continues at the String.prototype of
 		// the realm that looks it up, even when another realm made the string or all agents
 		// share it.
-		if uint(key.Idx()) >= uint(v.StringLength()) {
+		if uint(key.Idx()) >= uint(v.StringLength(cx)) {
 			return cx.Intrinsic(heap.IntrinsicStringPrototype)
 		}
 		if heap.ValueIsShortString(v) && !heap.ObjectIsInterned(o) {
@@ -394,7 +405,7 @@ func (cx *ExecutionContext) getIndex(v heap.Value, i uint32) (heap.Value, *heap.
 			return cx.typedArrayGet(start, i), nil
 		}
 	} else if v.IsString() {
-		if uint(i) < uint(v.StringLength()) {
+		if uint(i) < uint(v.StringLength(cx)) {
 			return cx.UnitString(v.UnitAt(cx, int(i))), nil
 		}
 		start = cx.Intrinsic(heap.IntrinsicStringPrototype)
@@ -428,7 +439,7 @@ func (cx *ExecutionContext) getIndex(v heap.Value, i uint32) (heap.Value, *heap.
 		}
 		if heap.ObjectClass(h) == heap.ClassString {
 			s := heap.ObjectExtState(h).(*heap.Object)
-			if uint(i) < uint(heap.ObjectStringLength(s)) {
+			if uint(i) < uint(heap.ObjectStringLength(s, cx)) {
 				if step > 0 {
 					cx.FinishPollAt(step)
 				}
@@ -536,7 +547,7 @@ func (cx *ExecutionContext) getOwnProperty(o *heap.Object, k heap.PropKey, resol
 			return heap.PropDesc{}, false
 		case heap.ClassString:
 			s := heap.ObjectExtState(o).(*heap.Object)
-			if uint(k.Idx()) < uint(heap.ObjectStringLength(s)) {
+			if uint(k.Idx()) < uint(heap.ObjectStringLength(s, cx)) {
 				//ekuma:bounded-narrow guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
 				return heap.DataDesc(cx.UnitString(heap.ObjectUnitAt(s, cx, int(k.Idx()))), heap.FlagEnumerable), true
 			}
@@ -830,7 +841,7 @@ func (cx *ExecutionContext) setNamed(v heap.Value, key *heap.Object, val heap.Va
 	if !v.IsObject() {
 		heap.RealmPrunePropCache(cx.realmPart, c)
 		if v.IsNullish() {
-			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.DisplayUTF8(cx.KeyString(heap.NamedKey(key))) + "')")
+			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + cx.DisplayKey(heap.NamedKey(key)) + "')")
 		}
 		start = cx.protoStart(v, heap.NamedKey(key))
 		c = nil
@@ -931,9 +942,9 @@ func (cx *ExecutionContext) setIndex(v heap.Value, i uint32, val heap.Value) boo
 	o := heap.ValueRawObject(v)
 	if !v.IsObject() {
 		if v.IsNullish() {
-			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + wtf8.DisplayUTF8(cx.KeyString(heap.IndexKey(i))) + "')")
+			cx.ThrowTypeError("cannot set properties of " + cx.DisplayString(v) + " (setting '" + cx.DisplayKey(heap.IndexKey(i)) + "')")
 		}
-		if o != nil && heap.ObjectKind(o) == heap.KindString && int64(i) < int64(v.StringLength()) {
+		if o != nil && heap.ObjectKind(o) == heap.KindString && int64(i) < int64(v.StringLength(cx)) {
 			return false
 		}
 		// Only an inherited setter or a proxy can observe the store.
@@ -1037,7 +1048,7 @@ func (cx *ExecutionContext) setProp(o *heap.Object, k heap.PropKey, val heap.Val
 // Set stores val as the property k of o and throws a TypeError when the store is refused.
 func (cx *ExecutionContext) Set(o *heap.Object, k heap.PropKey, val heap.Value) {
 	if !cx.setProp(o, k, val, heap.RawObjectValue(o)) {
-		cx.ThrowTypeError("cannot assign to read only property '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "'")
+		cx.ThrowTypeError("cannot assign to read only property '" + cx.DisplayKey(k) + "'")
 	}
 }
 
@@ -1054,7 +1065,7 @@ func (cx *ExecutionContext) defineOwnProperty(o *heap.Object, k heap.PropKey, d 
 	}
 	if heap.ObjectClass(o) == heap.ClassString && k.Key() == nil {
 		s := heap.ObjectExtState(o).(*heap.Object)
-		if uint(k.Idx()) < uint(heap.ObjectStringLength(s)) {
+		if uint(k.Idx()) < uint(heap.ObjectStringLength(s, cx)) {
 			//ekuma:bounded-narrow guarded by uint(k.Idx()) < uint(s.StringLength()) (an int)
 			cur := heap.DataDesc(cx.UnitString(heap.ObjectUnitAt(s, cx, int(k.Idx()))), heap.FlagEnumerable)
 			return heap.NonConfigurableCompatible(cx, &cur, &d)
@@ -1191,7 +1202,7 @@ func (cx *ExecutionContext) DeleteProp(o *heap.Object, k heap.PropKey) bool {
 		case heap.ClassTypedArray:
 			return !heap.TypedArrayHas(o, k.Idx())
 		case heap.ClassString:
-			if uint(k.Idx()) < uint(heap.ObjectStringLength(heap.ObjectExtState(o).(*heap.Object))) {
+			if uint(k.Idx()) < uint(heap.ObjectStringLength(heap.ObjectExtState(o).(*heap.Object), cx)) {
 				return false
 			}
 		}
@@ -1260,7 +1271,7 @@ func (cx *ExecutionContext) OwnKeys(o *heap.Object) []heap.PropKey {
 	var indices int
 	switch heap.ObjectClass(o) {
 	case heap.ClassString:
-		indices = heap.ObjectStringLength(heap.ObjectExtState(o).(*heap.Object))
+		indices = heap.ObjectStringLength(heap.ObjectExtState(o).(*heap.Object), cx)
 	case heap.ClassTypedArray:
 		indices = heap.TypedArrayLength(o)
 	}
@@ -1442,7 +1453,7 @@ func (cx *ExecutionContext) SetPrototypeOf(o *heap.Object, proto *heap.Object) b
 // CreateDataPropertyOrThrow implements CreateDataPropertyOrThrow.
 func (cx *ExecutionContext) CreateDataPropertyOrThrow(o *heap.Object, k heap.PropKey, val heap.Value) {
 	if !cx.CreateDataProperty(o, k, val) {
-		cx.ThrowTypeError("cannot define property '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "'")
+		cx.ThrowTypeError("cannot define property '" + cx.DisplayKey(k) + "'")
 	}
 }
 
@@ -1463,7 +1474,7 @@ func (cx *ExecutionContext) CreateDataProperty(o *heap.Object, k heap.PropKey, v
 // DefinePropertyOrThrow implements DefinePropertyOrThrow.
 func (cx *ExecutionContext) DefinePropertyOrThrow(o *heap.Object, k heap.PropKey, d heap.PropDesc) {
 	if !cx.defineOwnProperty(o, k, d) {
-		cx.ThrowTypeError("cannot redefine property: " + wtf8.DisplayUTF8(cx.KeyString(k)))
+		cx.ThrowTypeError("cannot redefine property: " + cx.DisplayKey(k))
 	}
 }
 

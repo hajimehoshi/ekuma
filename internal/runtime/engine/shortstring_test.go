@@ -37,7 +37,7 @@ func BenchmarkShortString(b *testing.B) {
 			})
 			b.Run("Length", func(b *testing.B) {
 				for b.Loop() {
-					v.StringLength()
+					v.StringLength(cx)
 				}
 			})
 			b.Run("UnitAt", func(b *testing.B) {
@@ -375,7 +375,7 @@ func TestLargeStringConstruction(t *testing.T) {
 	if count == 0 {
 		t.Error("large string construction did not poll")
 	}
-	if v.IsASCII() || v.StringLength() != heap.PollChunk+2 {
-		t.Errorf("ASCII = %t, length = %d", v.IsASCII(), v.StringLength())
+	if v.IsASCII() || v.StringLength(cx) != heap.PollChunk+2 {
+		t.Errorf("ASCII = %t, length = %d", v.IsASCII(), v.StringLength(cx))
 	}
 }

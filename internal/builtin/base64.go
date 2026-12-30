@@ -294,7 +294,7 @@ func fromBase64Run(cx *engine.ExecutionContext, s wtf8.String, i, stop int, valu
 func stringUTF16Len(cx *engine.ExecutionContext, sVal value.Value) int {
 	s := sVal.String()
 	if len(s) <= decodeRun {
-		return sVal.StringLength()
+		return sVal.StringLength(cx)
 	}
 	var n int
 	for i := 0; i < len(s); {

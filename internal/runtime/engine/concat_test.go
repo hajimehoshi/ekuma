@@ -46,7 +46,7 @@ func TestConcatShortSuffix(t *testing.T) {
 		if got := tail.String(); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
-		if got := tail.StringLength(); got != len(want) {
+		if got := tail.StringLength(cx); got != len(want) {
 			t.Errorf("length: got %d, want %d", got, len(want))
 		}
 		if heap.TailBuilder(heap.ValueRawObject(tail)) == nil {
@@ -63,7 +63,7 @@ func TestConcatShortSuffix(t *testing.T) {
 		if got := tail.String(); got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
-		if got, want := tail.StringLength(), len(want)-4+2; got != want {
+		if got, want := tail.StringLength(cx), len(want)-4+2; got != want {
 			t.Errorf("length: got %d, want %d", got, want)
 		}
 	})
@@ -426,15 +426,15 @@ func TestConcatStringsDequePrependCachedLength(t *testing.T) {
 		t.Fatalf("d is not a deque")
 	}
 	// Populate cached UTF-16 length on d's stringMeta.
-	wantBaseLen := d.StringLength()
+	wantBaseLen := d.StringLength(cx)
 	wantBaseText := wtf8.Clone(nil, d.String())
 
 	p1 := cx.NewString(wtf8.String(strings.Repeat("😀", 200)))
 	p2 := cx.NewString(wtf8.String(strings.Repeat("é", 200)))
 	res := cx.ConcatStrings([]heap.Value{p1, p2, d})
 
-	wantLen := p1.StringLength() + p2.StringLength() + wantBaseLen
-	if got := res.StringLength(); got != wantLen {
+	wantLen := p1.StringLength(cx) + p2.StringLength(cx) + wantBaseLen
+	if got := res.StringLength(cx); got != wantLen {
 		t.Errorf("res.StringLength() = %d, want %d", got, wantLen)
 	}
 	wantText := p1.String() + p2.String() + wantBaseText

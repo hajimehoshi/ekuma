@@ -4330,7 +4330,7 @@ func TestInlineStringCodeUnits(t *testing.T) {
 	} {
 		t.Run(fmt.Sprintf("%x", tc.text), func(t *testing.T) {
 			v := cx.NewString(tc.text)
-			if got := v.StringLength(); got != len(tc.units) {
+			if got := v.StringLength(cx); got != len(tc.units) {
 				t.Errorf("StringLength = %d, want %d", got, len(tc.units))
 			}
 			for i, want := range tc.units {

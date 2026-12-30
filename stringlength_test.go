@@ -4,6 +4,10 @@
 package ekuma_test
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma"
@@ -282,4 +286,220 @@ func TestStringLengthSubShortLimit(t *testing.T) {
 			t.Errorf("recovery: got %q, want %q", got, "ABC")
 		}
 	})
+}
+
+func TestSymbolDiagnosticKeyNearStringLimit(t *testing.T) {
+	var vm ekuma.VM
+
+	prev := limits.SetStringLength(32)
+	defer limits.SetStringLength(prev)
+
+	v, err := runScript(t.Context(), &vm, "symbol-diagnostic-limit.js", `(function() {
+		const sym = Symbol("a".repeat(28));
+		const checks = [
+			() => {
+				const o = {};
+				o[sym] = 1;
+				o[sym]();
+			},
+			() => +sym,
+			() => {
+				const o = Object.preventExtensions({});
+				Object.defineProperty(o, sym, { value: 1 });
+			},
+			() => {
+				"use strict";
+				const o = {};
+				Object.defineProperty(o, sym, { value: 1, writable: false });
+				o[sym] = 2;
+			},
+			() => {
+				const target = {};
+				Object.defineProperty(target, sym, { value: 1, writable: false, configurable: false });
+				const p = new Proxy(target, { get() { return 2; } });
+				return p[sym];
+			},
+		];
+		for (let i = 0; i < checks.length; i++) {
+			try {
+				checks[i]();
+				return "no-throw-" + i;
+			} catch (e) {
+				if (!(e instanceof TypeError)) {
+					return "bad-err-" + i + ":" + e.name;
+				}
+			}
+		}
+		return "ok";
+	})()`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := v.String(); got != "ok" {
+		t.Errorf("symbol diagnostic near limit: got %q, want %q", got, "ok")
+	}
+}
+
+func TestDynamicStringLengthConsistency(t *testing.T) {
+	t.Run("PadZeroLimitStepOrder", func(t *testing.T) {
+		var vm ekuma.VM
+
+		prev := limits.SetStringLength(0)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "pad-zero-limit.js", `(function() {
+			if ("".padStart(5, "") !== "") return "padStart-empty";
+			if ("".padEnd(5, "") !== "") return "padEnd-empty";
+			try {
+				"".padStart(5, { toString() { throw new TypeError("boom"); } });
+				return "padStart-no-throw";
+			} catch (e) {
+				if (!(e instanceof TypeError)) return "padStart-err:" + e.name;
+			}
+			try {
+				"".padStart(5);
+				return "padStart-default-no-throw";
+			} catch (e) {
+				if (!(e instanceof RangeError)) return "padStart-default-err:" + e.name;
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("pad zero limit: got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("PreAllocatedRegExpSplitAndCase", func(t *testing.T) {
+		var vm ekuma.VM
+
+		if _, err := runScript(t.Context(), &vm, "setup-preallocated.js", `
+			var preLong = "abcdefghij";
+			var preLongSurr = "abcdefgh\uD800j";
+			var preNonASCII = "12345あ";
+			var preNonASCIIChange = "abあ";
+			var preNonASCIIExpand = "\u00DF\u00DF\u00DF";
+		`); err != nil {
+			t.Fatalf("setup failed: %v", err)
+		}
+
+		prev := limits.SetStringLength(4)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "preallocated-ops.js", `(function() {
+			const re = new RegExp(preLong);
+			const m = re.exec(preLong);
+			if (!m || m[0] !== preLong) return "regexp-literal";
+
+			const s1 = preLong.split("x");
+			if (s1.length !== 1 || s1[0] !== preLong) return "split-str";
+			const s2 = preLongSurr.split("x");
+			if (s2.length !== 1 || s2[0] !== preLongSurr) return "split-surr";
+			const s3 = preLong.split(/x/);
+			if (s3.length !== 1 || s3[0] !== preLong) return "split-re";
+			const s4 = preLong.split("d");
+			if (s4.length !== 2 || s4[0] !== "abc" || s4[1] !== "efghij") return "split-match";
+
+			if (preNonASCII.toUpperCase() !== preNonASCII) return "upper-unchanged";
+			if (preNonASCII.toLowerCase() !== preNonASCII) return "lower-unchanged";
+
+			try {
+				preNonASCIIChange.toUpperCase();
+				return "upper-change-no-throw";
+			} catch (e) {
+				if (!(e instanceof RangeError)) return "upper-change-err:" + e.name;
+			}
+			try {
+				preNonASCIIExpand.toUpperCase();
+				return "upper-expand-no-throw";
+			} catch (e) {
+				if (!(e instanceof RangeError)) return "upper-expand-err:" + e.name;
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("preallocated ops: got %q, want %q", got, "ok")
+		}
+	})
+}
+
+func TestUncachedSmallStringSlicePolling(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		setup    string
+		sliceLen int
+	}{
+		{
+			name:     "ASCII",
+			setup:    `const base = "a".repeat(200000);`,
+			sliceLen: 60000,
+		},
+		{
+			name:     "NonASCII",
+			setup:    `const base = "あ".repeat(70000);`,
+			sliceLen: 20000,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var vm ekuma.VM
+			if err := vm.Global().Set(ctx, "cancelNow", vm.FuncOf("cancelNow", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+				cancel()
+				return nil, nil
+			})); err != nil {
+				t.Fatalf("Global().Set: %v", err)
+			}
+
+			var b strings.Builder
+			b.WriteString(tc.setup)
+			b.WriteString("\nconst arr = [];\n")
+			fmt.Fprintf(&b, "for (let i = 0; i < 200; i++) arr.push(base.slice(i, i + %d));\n", tc.sliceLen)
+			b.WriteString("cancelNow();\n")
+			for i := range 200 {
+				fmt.Fprintf(&b, "arr[%d][0];\n", i)
+			}
+
+			_, err := runScript(ctx, &vm, "uncached-slice-poll.js", b.String())
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("err = %v, want context.Canceled", err)
+			}
+		})
+	}
+}
+
+func TestBoundedValidateBoundaries(t *testing.T) {
+	var vm ekuma.VM
+	v, err := runScript(t.Context(), &vm, "bounded-boundaries.js", `(function() {
+		const hangul = "가".repeat(16384);
+		if (!hangul.isWellFormed()) return "hangul-wellformed";
+		if (hangul.replace("x", "y") !== hangul) return "hangul-replace";
+
+		const ascii64k = "a".repeat(65535) + "b";
+		const m1 = /b/.exec(ascii64k);
+		if (!m1 || m1.index !== 65535) return "regexp-64k-ascii";
+
+		const hangul64k = "가".repeat(21845);
+		const m2 = /x/.exec(hangul64k);
+		if (m2 !== null) return "regexp-64k-hangul";
+		if (hangul64k.replace(/x/, "y") !== hangul64k) return "replace-64k-hangul";
+
+		const b64 = "AAAA".repeat(16384);
+		const bytes = Uint8Array.fromBase64(b64);
+		if (bytes.length !== 49152) return "fromBase64-64k";
+
+		return "ok";
+	})()`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := v.String(); got != "ok" {
+		t.Errorf("bounded boundaries: got %q, want %q", got, "ok")
+	}
 }

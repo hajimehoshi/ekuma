@@ -133,13 +133,13 @@ func (cx *ExecutionContext) namespaceBindingValue(ns *moduleNamespace, k heap.Pr
 		return heap.RawObjectValue(r.Module.getDeferredNamespace())
 	case modulegraph.BindingSource:
 		if r.Module.source == nil {
-			cx.ThrowReferenceError("the module source of '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "' is not available")
+			cx.ThrowReferenceError("the module source of '" + cx.DisplayKey(k) + "' is not available")
 		}
 		return heap.RawObjectValue(r.Module.source)
 	}
 	v := r.Module.env[r.Binding].Get()
 	if heap.ValueRawObject(v) == tdzObject {
-		cx.ThrowReferenceError("cannot access '" + wtf8.DisplayUTF8(cx.KeyString(k)) + "' before initialization")
+		cx.ThrowReferenceError("cannot access '" + cx.DisplayKey(k) + "' before initialization")
 	}
 	return v
 }

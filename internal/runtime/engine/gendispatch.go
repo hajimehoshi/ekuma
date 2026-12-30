@@ -1488,7 +1488,7 @@ if i.Op == bytecode.OpGetLength {
 			n = float64(len(heap.ObjectRawString(o)))
 		} else if len(heap.ObjectRawString(o)) <= shortstrings.MaxBytes {
 			quietOp = quietOp || !shortstrings.IsASCII(heap.ValueShortStringBits(v))
-			n = float64(v.StringLength())
+			n = float64(shortstrings.Len(heap.ValueShortStringBits(v), len(heap.ObjectRawString(o))))
 		} else {
 			quietOp = true
 			n = float64(heap.RealmStringLength(cx.realmPart, v))
@@ -1638,11 +1638,11 @@ if i.Op == bytecode.OpGetIndex {
 }
 v := regs[i.B]
 if v.IsString() {
-	if j < 0 || j >= int64(v.StringLength()) {
-		goto retry
-	}
 	if !heap.ObjectIsKnownASCII(heap.ValueRawObject(v)) {
 		quietOp = true
+	}
+	if j < 0 || j >= int64(heap.RealmStringLength(cx.realmPart, v)) {
+		goto retry
 	}
 	curFr.pc = pc
 	regs[i.A] = cx.UnitString(v.UnitAt(cx, int(j)))

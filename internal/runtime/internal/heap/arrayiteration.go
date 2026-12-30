@@ -75,7 +75,7 @@ func SpaceArrayForInPlain(sp *Space, r *RealmPart) bool {
 			sp.markPrototype(p)
 			if p.class == ClassProxy || p.class == ClassModuleNamespace ||
 				(p.flags&objExotic != 0 && !ObjectIsLazyPrototype(p)) ||
-				(p.class == ClassString && ObjectStringLength(ObjectExtState(p).(*Object)) > 0) ||
+				(p.class == ClassString && len(ObjectRawString(ObjectExtState(p).(*Object))) > 0) ||
 				ObjectHasElement(p) || p.shape.HasEnumerableString() {
 				plain = false
 				i++

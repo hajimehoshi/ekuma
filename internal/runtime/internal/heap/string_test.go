@@ -22,7 +22,7 @@ func TestCachedKeyWithStringMeta(t *testing.T) {
 
 	v := r.NewString(raw)
 	o := heap.ValueRawObject(v)
-	if got := heap.ObjectStringLength(o); got != 16 {
+	if got := heap.ObjectStringLengthUnpolled(o); got != 16 {
 		t.Fatalf("StringLength = %d, want 16", got)
 	}
 	if _, ok := heap.ObjectCachedKey(o); ok {
@@ -209,7 +209,7 @@ func TestStringLengthPrecomputedAtInterval(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			v := r.NewString(tc.raw)
-			if got := v.StringLength(); got != tc.want {
+			if got := v.StringLengthUnpolled(); got != tc.want {
 				t.Errorf("StringLength() = %d, want %d", got, tc.want)
 			}
 		})

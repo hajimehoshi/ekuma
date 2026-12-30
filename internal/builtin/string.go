@@ -332,7 +332,7 @@ func stringCharAt(cx *engine.ExecutionContext, this value.Value, args []value.Va
 
 func stringAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "at")
-	n := float64(s.StringLength())
+	n := float64(s.StringLength(cx))
 	i := cx.ToIntegerOrInfinity(arg(args, 0))
 	if i < 0 {
 		i += n
@@ -351,7 +351,7 @@ func stringCharCodeAt(cx *engine.ExecutionContext, this value.Value, args []valu
 func stringCodePointAt(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "codePointAt")
 	i := cx.ToIntegerOrInfinity(arg(args, 0))
-	n := s.StringLength()
+	n := s.StringLength(cx)
 	if i < 0 || i >= float64(n) {
 		return value.Undefined
 	}
@@ -361,14 +361,14 @@ func stringCodePointAt(cx *engine.ExecutionContext, this value.Value, args []val
 func stringIndexOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "indexOf")
 	sub := cx.ToStringValue(arg(args, 0))
-	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength())
+	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength(cx))
 	return value.Number(float64(s.UnitIndexOf(cx, sub, from)))
 }
 
 func stringLastIndexOf(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "lastIndexOf")
 	sub := cx.ToStringValue(arg(args, 0))
-	n := s.StringLength()
+	n := s.StringLength(cx)
 	from := n
 	if p := cx.ToNumber(arg(args, 1)); p == p {
 		from = numconv.RelativeIndex(math.Max(numconv.ToIntegerOrInfinity(p), 0), n)
@@ -380,7 +380,7 @@ func stringIncludes(cx *engine.ExecutionContext, this value.Value, args []value.
 	s := thisStringValue(cx, this, "includes")
 	rejectRegExp(cx, arg(args, 0), "includes")
 	sub := cx.ToStringValue(arg(args, 0))
-	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength())
+	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), s.StringLength(cx))
 	return value.Bool(s.UnitIndexOf(cx, sub, from) >= 0)
 }
 
@@ -388,9 +388,9 @@ func stringStartsWith(cx *engine.ExecutionContext, this value.Value, args []valu
 	s := thisStringValue(cx, this, "startsWith")
 	rejectRegExp(cx, arg(args, 0), "startsWith")
 	sub := cx.ToStringValue(arg(args, 0))
-	n := s.StringLength()
+	n := s.StringLength(cx)
 	from := numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(arg(args, 1)), 0), n)
-	end := from + sub.StringLength()
+	end := from + sub.StringLength(cx)
 	return value.Bool(end <= n && s.SubstringEquals(cx, from, end, sub))
 }
 
@@ -398,12 +398,12 @@ func stringEndsWith(cx *engine.ExecutionContext, this value.Value, args []value.
 	s := thisStringValue(cx, this, "endsWith")
 	rejectRegExp(cx, arg(args, 0), "endsWith")
 	sub := cx.ToStringValue(arg(args, 0))
-	n := s.StringLength()
+	n := s.StringLength(cx)
 	end := n
 	if e := arg(args, 1); !e.IsUndefined() {
 		end = numconv.RelativeIndex(math.Max(cx.ToIntegerOrInfinity(e), 0), n)
 	}
-	start := end - sub.StringLength()
+	start := end - sub.StringLength(cx)
 	return value.Bool(start >= 0 && s.SubstringEquals(cx, start, end, sub))
 }
 
@@ -427,7 +427,7 @@ func stringSubstring(cx *engine.ExecutionContext, this value.Value, args []value
 
 func stringSubstr(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "substr")
-	n := s.StringLength()
+	n := s.StringLength(cx)
 	start := numconv.RelativeIndex(cx.ToIntegerOrInfinity(arg(args, 0)), n)
 	length := float64(n)
 	if l := arg(args, 1); !l.IsUndefined() {
@@ -514,16 +514,18 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 	return func(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 		s := thisStringValue(cx, this, name)
 		target := numconv.ToLength(cx.ToNumber(arg(args, 0)))
-		n := int64(s.StringLength())
+		n := int64(s.StringLength(cx))
 		if target <= n {
 			return s
 		}
-		fill := cx.NewString(" ")
+		var fill value.Value
 		if f := arg(args, 1); !f.IsUndefined() {
 			fill = cx.ToStringValue(f)
-		}
-		if fill.StringByteLength() == 0 {
-			return s
+			if fill.StringByteLength() == 0 {
+				return s
+			}
+		} else {
+			fill = cx.NewString(" ")
 		}
 		maxLen := limits.StringLength()
 		if target > int64(maxLen) {
@@ -533,7 +535,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 		if padded, ok := cx.PadShort(s, fill, limits.NarrowInt(target), limits.NarrowInt(need), atStart); ok {
 			return padded
 		}
-		if need == int64(fill.StringLength()) {
+		if need == int64(fill.StringLength(cx)) {
 			if atStart {
 				return cx.Concat(fill, s)
 			}
@@ -543,7 +545,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 			return padASCIIString(cx, s, fill, limits.NarrowInt(target), limits.NarrowInt(need), atStart)
 		}
 		text := fill.String()
-		fl := int64(fill.StringLength())
+		fl := int64(fill.StringLength(cx))
 		reps := need / fl
 		//ekuma:bounded-narrow checked target <= MaxStringLength (need, reps, rem <= MaxStringLength)
 		if int64(int(reps)) != reps {
@@ -938,7 +940,7 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 		return value.ObjectValue(cx.NewArray([]value.Value{s}))
 	}
 	if sep.StringByteLength() == 0 {
-		n64 := min(uint64(s.StringLength()), uint64(limit))
+		n64 := min(uint64(s.StringLength(cx)), uint64(limit))
 		if n64 > uint64(value.MaxValueSliceLen()) {
 			cx.ThrowRangeError("invalid array length")
 		}
@@ -967,14 +969,20 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 		for uint32(len(out)) < limit {
 			idx := xstrings.Index(cx, sStr[start:], sepStr)
 			if idx < 0 {
+				var piece value.Value
+				if start == 0 {
+					piece = s
+				} else {
+					piece = cx.SliceExistingString(s, sStr[start:])
+				}
 				var ok bool
-				if out, ok = value.AppendValue(cx, out, cx.SliceString(s, sStr[start:])); !ok {
+				if out, ok = value.AppendValue(cx, out, piece); !ok {
 					cx.ThrowRangeError("invalid array length")
 				}
 				break
 			}
 			var ok bool
-			if out, ok = value.AppendValue(cx, out, cx.SliceString(s, sStr[start:start+idx])); !ok {
+			if out, ok = value.AppendValue(cx, out, cx.SliceExistingString(s, sStr[start:start+idx])); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			pacer.Steps(cx, idx+sepBytes)
@@ -984,13 +992,13 @@ func stringSplit(cx *engine.ExecutionContext, this value.Value, args []value.Val
 		return value.ObjectValue(cx.NewArray(out))
 	}
 	var out []value.Value
-	sepLen := sep.StringLength()
+	sepLen := sep.StringLength(cx)
 	var start int
 	for uint32(len(out)) < limit {
 		pos := s.UnitIndexOf(cx, sep, start)
 		if pos < 0 {
 			var ok bool
-			if out, ok = value.AppendValue(cx, out, cx.Substring(s, start, s.StringLength())); !ok {
+			if out, ok = value.AppendValue(cx, out, cx.Substring(s, start, s.StringLength(cx))); !ok {
 				cx.ThrowRangeError("invalid array length")
 			}
 			break
@@ -1052,8 +1060,8 @@ func stringReplaceNative(name string, all bool) engine.NativeFunc {
 			repStr = cx.ToString(rep)
 			hasDollar = wtf8.IndexByte(cx, repStr, '$') >= 0
 		}
-		n := s.StringLength()
-		searchLen := search.StringLength()
+		n := s.StringLength(cx)
+		searchLen := search.StringLength(cx)
 		advance := max(1, searchLen)
 		if !functional {
 			pos := s.UnitIndexOf(cx, search, 0)
@@ -1492,9 +1500,23 @@ func stringCaseNative(name string, toUpper bool, mappings *[unicodeversion.Count
 			return mapASCIICase(cx, s, toUpper)
 		}
 		orig := s.String()
-		mapped := mapLimited(cx, orig, mappings[cx.UnicodeVersion()])
-		if len(orig) <= mapChunk && mapped.Str == string(orig) {
+		limit := limits.StringLength()
+		m := mappings[cx.UnicodeVersion()]
+		if len(orig) <= limit {
+			mapped := mapLimited(cx, orig, m)
+			if len(orig) <= mapChunk && mapped.Str == string(orig) {
+				return s
+			}
+			return cx.NewBackedString(mapped)
+		}
+		mapped, ok := wtf8.MapWellFormedLimited(cx, orig, len(orig), func(_ poll.Poller, part string, remaining int) (wtf8.BackedString, bool) {
+			return mapInChunksLimited(cx, part, remaining, m)
+		})
+		if ok && poll.EqualString(cx, mapped.Str, string(orig)) {
 			return s
+		}
+		if !ok || len(mapped.Str) > limit {
+			cx.ThrowRangeError("invalid string length")
 		}
 		return cx.NewBackedString(mapped)
 	}

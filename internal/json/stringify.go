@@ -222,7 +222,7 @@ func (s *Stringifier) stringify(cx *engine.ExecutionContext, value, replacer, sp
 			w.gap = wtf8.FromASCII(strings.Repeat(" ", int(n)))
 		}
 	} else if space.IsString() {
-		w.gap = space.Substring(cx, 0, min(10, space.StringLength()))
+		w.gap = space.Substring(cx, 0, min(10, space.StringLength(cx)))
 		w.gapJoins = wtf8.JoinsPair(w.gap, w.gap)
 	}
 
@@ -555,7 +555,7 @@ func (w *writer) newline(n int) {
 	}
 	for w.indentDepth < n {
 		if w.gapJoins && w.indentDepth > 0 {
-			w.indent = wtf8.AppendJoinedPair(poll.Bounded, w.indent, w.gap)
+			w.indent = wtf8.AppendJoinedPair(w.cx, w.indent, w.gap)
 		} else {
 			//ekuma:bounded-alloc at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
 			w.indent = append(w.indent, w.gap...)

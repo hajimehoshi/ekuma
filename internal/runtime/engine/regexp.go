@@ -8,6 +8,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/cache"
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/regexp"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -77,7 +78,7 @@ func (cx *ExecutionContext) RegExpInitialize(o *heap.Object, pattern, flags heap
 func (cx *ExecutionContext) newRegExpState(r bytecode.RegExp, legacy bool, realm *heap.RealmPart) *heap.RegExpState {
 	entry := cx.compileRegExp(r)
 	st := heap.NewRegExpState(entry.matcher, entry.source.Pattern, entry.source.Flags, legacy, realm)
-	if literal, ok := entry.matcher.WholeLiteral(); ok {
+	if literal, ok := entry.matcher.WholeLiteral(); ok && len(literal) <= limits.StringLength() {
 		st.SetLiteral(literal, cx.NewString(literal))
 	}
 	return st

@@ -441,7 +441,7 @@ func isSafeBackedStrParent(p *checkedPackage, parent ast.Node, sel *ast.Selector
 				return true
 			}
 		case *ast.SelectorExpr:
-			if fun.Sel.Name == "WriteString" || fun.Sel.Name == "TryWriteString" {
+			if fun.Sel.Name == "WriteString" || fun.Sel.Name == "TryWriteString" || fun.Sel.Name == "EqualString" {
 				return true
 			}
 		}

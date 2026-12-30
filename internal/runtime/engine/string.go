@@ -106,6 +106,12 @@ func (cx *ExecutionContext) SliceString(parent heap.Value, piece wtf8.String) he
 	return cx.realmPart.SliceString(parent, piece)
 }
 
+// SliceExistingString returns piece, a sub-slice of an already-allocated parent string,
+// as a string value without re-checking the dynamic string length limit.
+func (cx *ExecutionContext) SliceExistingString(parent heap.Value, piece wtf8.String) heap.Value {
+	return cx.realmPart.SliceString(parent, piece)
+}
+
 // StringFromCodeUnits returns the string value whose code units are units,
 // throwing a RangeError if the encoded string exceeds the active string length limit.
 func (cx *ExecutionContext) StringFromCodeUnits(units []uint16) heap.Value {

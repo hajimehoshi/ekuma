@@ -768,17 +768,27 @@ func ValueStringWithBacking(v Value) (wtf8.String, int) {
 	return ObjectRawString(v.o), v.o.backingLen()
 }
 
-// StringLength returns the number of UTF-16 code units in the string value.
-func (v Value) StringLength() int {
+// StringLength returns the number of UTF-16 code units in the string value, polling poller on
+// uncached scans.
+func (v Value) StringLength(poller poll.Poller) int {
 	if v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII {
 		return len(ObjectRawString(v.o))
 	}
-	return v.stringLengthSlow()
+	return v.stringLengthSlow(poller)
+}
+
+// StringLengthUnpolled returns the number of UTF-16 code units in the string value without
+// polling.
+func (v Value) StringLengthUnpolled() int {
+	if v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII {
+		return len(ObjectRawString(v.o))
+	}
+	return v.stringLengthSlow(poll.Bounded)
 }
 
 // RealmStringLength returns the number of UTF-16 code units in the string value, polling r on long scans.
 func RealmStringLength(r *RealmPart, v Value) int {
-	return v.stringLength(&r.Poller)
+	return v.StringLength(&r.Poller)
 }
 
 // RealmIsASCII reports whether the string value contains only ASCII code units, polling r on long scans.
@@ -792,20 +802,7 @@ func RealmIsASCII(r *RealmPart, v Value) bool {
 	return v.o.isASCII(&r.Poller)
 }
 
-func (v Value) stringLength(poller poll.Poller) int {
-	if v.o.flags&(objASCIIKnown|objASCII) == objASCIIKnown|objASCII {
-		return len(ObjectRawString(v.o))
-	}
-	if ValueIsShortString(v) {
-		if v.o.flags&(objInterned|objASCIIKnown) == objInterned {
-			v.o.cacheASCIILazy()
-		}
-		return shortstrings.Len(math.Float64bits(v.n), len(ObjectRawString(v.o)))
-	}
-	return v.o.stringLength(poller)
-}
-
-func (v Value) stringLengthSlow() int {
+func (v Value) stringLengthSlow(poller poll.Poller) int {
 	if ValueIsShortString(v) {
 		// Interned objects own the text used by this cache.
 		if v.o.flags&(objInterned|objASCIIKnown) == objInterned {
@@ -813,7 +810,7 @@ func (v Value) stringLengthSlow() int {
 		}
 		return shortstrings.Len(math.Float64bits(v.n), len(ObjectRawString(v.o)))
 	}
-	return ObjectStringLength(v.o)
+	return v.o.stringLength(poller)
 }
 
 // ValueMaterializeString returns a heap object for the string v, allocating one if v is a
@@ -870,7 +867,7 @@ func (v Value) SubstringEquals(poller poll.Poller, start, end int, other Value) 
 		// Bound each piece before slicing, including the partial pairs at its ends.
 		const units = poll.Interval / 3
 		if end-start > units {
-			if other.StringLength() != end-start {
+			if other.StringLength(poller) != end-start {
 				return false
 			}
 			for i, next := range poll.Ranges(poller, end-start, units) {

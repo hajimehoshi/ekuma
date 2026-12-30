@@ -136,7 +136,7 @@ func setterThatIgnoresPrototypeProperties(cx *engine.ExecutionContext, this valu
 	}
 	o := this.Object()
 	if o == home {
-		cx.ThrowTypeError("cannot assign to read only property '" + wtf8.DisplayUTF8(cx.KeyString(key)) + "'")
+		cx.ThrowTypeError("cannot assign to read only property '" + cx.DisplayKey(key) + "'")
 	}
 	if _, ok := cx.GetOwnProperty(o, key); !ok {
 		cx.CreateDataPropertyOrThrow(o, key, v)

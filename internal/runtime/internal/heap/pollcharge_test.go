@@ -129,7 +129,7 @@ func TestCheckpointsOfAllocCharging(t *testing.T) {
 	raw := wtf8.String("\u00e9" + strings.Repeat("a", nCheckpoints*64))
 	v := r.NewString(raw)
 	o := heap.ValueRawObject(v)
-	targetIdx := heap.ObjectStringLength(o) / 2
+	targetIdx := heap.ObjectStringLengthUnpolled(o) / 2
 
 	cause := errors.New("checkpointsOf interrupted")
 	heap.PollerSetInterruptCause(&r.Space.Poller, &cause)

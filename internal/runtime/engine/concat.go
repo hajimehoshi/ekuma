@@ -863,7 +863,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			return false
 		}
 		d.AppendJoinedPair(&cx.Poller, y)
-		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(), false)
+		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(cx), false)
 		return true
 	}
 	if len(x) > maxLen || len(y) > maxLen-len(x) {
@@ -940,7 +940,7 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 			return false
 		}
 		d.PrependJoinedPair(&cx.Poller, y)
-		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(), true)
+		heap.ObjectExtendDequeExclusiveJoined(heap.ValueRawObject(a), cx, d, len(x), b.StringLength(cx), true)
 		return true
 	}
 	if len(x) > maxLen || len(y) > maxLen-len(x) {

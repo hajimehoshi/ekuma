@@ -57,10 +57,10 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 				end = gap + len(literal)
 			} else {
 				if gap > 0 {
-					start = wtf8.Len(poll.Bounded, text[:gap])
+					start = wtf8.Len(&q.realm.Poller, text[:gap])
 					scanned += gap
 				}
-				end = start + matched.StringLength()
+				end = start + heap.RealmStringLength(q.realm, matched)
 			}
 			q.ChargeWork(max(1, scanned))
 			q.recordRegExpMatch2(r, s, start, end)
@@ -70,12 +70,12 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			return heap.ObjectValue(q.realm.NewLiteralMatchResult(matched, heap.Number(float64(start)), s)), true
 		}
 		index := numconv.ToLength(lastIndex.Number())
-		if index > 0 && index > int64(s.StringLength()) {
+		if index > 0 && index > int64(heap.RealmStringLength(q.realm, s)) {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			return heap.Null, true
 		}
 		from := limits.NarrowInt(index)
-		start, end, scanned := findLiteral(q, s, text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(q, s, text, literal, heap.RealmStringLength(q.realm, matched), s.IsASCII(), from, flags)
 		q.ChargeWork(scanned)
 		if start < 0 {
 			q.SetRegExpLastIndex(r, heap.Number(0))
@@ -99,7 +99,7 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 	var from int
 	if stateful {
 		index := numconv.ToLength(lastIndex.Number())
-		if index > 0 && index > int64(s.StringLength()) {
+		if index > 0 && index > int64(heap.RealmStringLength(q.realm, s)) {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			return heap.Null, true
 		}
@@ -168,7 +168,7 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 	var from int
 	if stateful {
 		index := numconv.ToLength(lastIndex.Number())
-		if index > 0 && index > int64(s.StringLength()) {
+		if index > 0 && index > int64(heap.RealmStringLength(q.realm, s)) {
 			q.SetRegExpLastIndex(r, heap.Number(0))
 			return heap.False, true
 		}
@@ -191,16 +191,16 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 				end = gap + len(literal)
 			} else {
 				if gap > 0 {
-					start = wtf8.Len(poll.Bounded, text[:gap])
+					start = wtf8.Len(&q.realm.Poller, text[:gap])
 					scanned += gap
 				}
-				end = start + matched.StringLength()
+				end = start + heap.RealmStringLength(q.realm, matched)
 			}
 			q.ChargeWork(max(1, scanned))
 			q.recordRegExpMatch2(r, s, start, end)
 			return heap.True, true
 		}
-		start, end, scanned := findLiteral(q, s, text, literal, matched.StringLength(), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(q, s, text, literal, heap.RealmStringLength(q.realm, matched), s.IsASCII(), from, flags)
 		q.ChargeWork(scanned)
 		if start < 0 {
 			q.SetRegExpLastIndex(r, heap.Number(0))
@@ -296,7 +296,7 @@ func findLiteral(q Context, subject heap.Value, s, literal wtf8.String, literalU
 	}
 	start := from
 	if gap > 0 {
-		start += wtf8.Len(poll.Bounded, rest[:gap])
+		start += wtf8.Len(&q.realm.Poller, rest[:gap])
 		scanned += gap
 	}
 	return start, start + literalUnits, max(1, scanned)
@@ -328,14 +328,14 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 		}
 		textLen := this.StringByteLength()
 		repLen := len(rep)
-		if !isWellFormedBounded(pattern) {
+		if !isWellFormedBounded(&q.realm.Poller, pattern) {
 			q.ChargeWork(max(1, patLen))
 			return heap.Undefined, false
 		}
 		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		hasDollar := strings.IndexByte(string(rep), '$') >= 0
 		ascii := this.IsASCII() && replacement.IsASCII()
-		if !ascii && (hasDollar || !wellFormedReplace(this, replacement)) {
+		if !ascii && (hasDollar || !wellFormedReplace(&q.realm.Poller, this, replacement)) {
 			q.ChargeWork(max(1, patLen+repLen+textLen))
 			return heap.Undefined, false
 		}
@@ -383,20 +383,20 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 }
 
 // isWellFormedBounded reports whether s is well formed and within maxRegExpKernelBytes.
-func isWellFormedBounded(s heap.Value) bool {
+func isWellFormedBounded(poller poll.Poller, s heap.Value) bool {
 	if heap.ValueIsShortString(s) {
 		return shortstrings.IsWellFormed(heap.ValueShortStringBits(s))
 	}
 	if s.StringByteLength() > maxRegExpKernelBytes {
 		return false
 	}
-	return wtf8.IsWellFormed(poll.Bounded, heap.ValueRawObject(s).String())
+	return wtf8.IsWellFormed(poller, heap.ValueRawObject(s).String())
 }
 
 // wellFormedReplace reports whether s and its replacement text are well formed and within
 // maxRegExpKernelBytes. Removing a match or inserting replacement text can join lone surrogates.
-func wellFormedReplace(s, replacement heap.Value) bool {
-	return isWellFormedBounded(s) && isWellFormedBounded(replacement)
+func wellFormedReplace(poller poll.Poller, s, replacement heap.Value) bool {
+	return isWellFormedBounded(poller, s) && isWellFormedBounded(poller, replacement)
 }
 
 // Limit the output before setting lastIndex or recording matches. Larger results and any
@@ -647,7 +647,7 @@ func AdvanceStringIndex(poller poll.Poller, s heap.Value, index int64, unicode b
 	if !unicode {
 		return index + 1
 	}
-	n := int64(s.StringLength())
+	n := int64(s.StringLength(poller))
 	if index+1 >= n {
 		return index + 1
 	}
@@ -665,7 +665,7 @@ func Capture(q Context, s heap.Value, caps []int, i int) heap.Value {
 	if a < 0 {
 		return heap.Undefined
 	}
-	if a == 0 && b == s.StringLength() {
+	if a == 0 && b == heap.RealmStringLength(q.realm, s) {
 		return s
 	}
 	return q.substring(s, a, b)
@@ -722,7 +722,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 	if q.bypass {
 		return heap.Undefined, UnmodifiedDeclined
 	}
-	size := s.StringLength()
+	size := heap.RealmStringLength(q.realm, s)
 	maxLen := heap.MaxValueSliceLen()
 	if kernel && int64(size) >= maxLen {
 		return heap.Undefined, UnmodifiedDeclined
@@ -865,7 +865,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 			if shortReplacement(len(text), len(literal), len(template), maxMatches) {
 				wellFormed := templateASCII
 				if !wellFormed {
-					wellFormed = isWellFormedBounded(s) && wtf8.IsWellFormed(poll.Bounded, template)
+					wellFormed = isWellFormedBounded(&q.realm.Poller, s) && wtf8.IsWellFormed(&q.realm.Poller, template)
 					if len(template) > 0 {
 						q.ChargeWork(len(template))
 					}
@@ -882,7 +882,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		caps, err = re.Match(q.realm, m, text, 0)
 	}
 	fullUnicode := f&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
-	length := s.StringLength()
+	length := heap.RealmStringLength(q.realm, s)
 	groupCount := re.GroupCount()
 	maxLen := limits.StringLength()
 	b := wtf8.LimitedBuilder{Limit: maxLen}

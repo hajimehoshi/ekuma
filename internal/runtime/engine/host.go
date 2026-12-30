@@ -185,10 +185,10 @@ func (cx *ExecutionContext) ExceptionDescription(v, objectToString, errorToStrin
 		if !message.IsString() {
 			message = heap.EmptyString()
 		}
-		if !name.IsString() || name.StringLength() == 0 {
+		if !name.IsString() || name.StringByteLength() == 0 {
 			return message
 		}
-		if message.StringLength() == 0 {
+		if message.StringByteLength() == 0 {
 			return name
 		}
 		return cx.ConcatStrings([]heap.Value{name, cx.NewString(": "), message})

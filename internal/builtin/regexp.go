@@ -72,7 +72,7 @@ func builtinExecRaw(cx *engine.ExecutionContext, r *value.Object, s value.Value,
 	}
 	// No string is shorter than a lastIndex of 0, which matches that are neither global nor sticky
 	// start at.
-	if lastIndex > 0 && lastIndex > int64(s.StringLength()) {
+	if lastIndex > 0 && lastIndex > int64(s.StringLength(cx)) {
 		if global || sticky {
 			setLastIndex(cx, r, 0)
 		}
@@ -947,7 +947,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 	if global {
 		setLastIndex(cx, rx, 0)
 	}
-	length := s.StringLength()
+	length := s.StringLength(cx)
 	subst := substitution{
 		str:      s,
 		length:   length,
@@ -1067,7 +1067,7 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			n := max(cx.LengthOfArrayLike(res)-1, 0)
 			matchedVal = cx.ToStringValue(cx.Get(res, value.IndexKey(0)))
 			matched = matchedVal.String()
-			matchedUnits = matchedVal.StringLength()
+			matchedUnits = matchedVal.StringLength(cx)
 			p := cx.ToIntegerOrInfinity(cx.Get(res, value.NamedKey(cx.Key(value.KeyIndex))))
 			position = int(math.Max(math.Min(p, float64(length)), 0))
 			// The length is not trusted to allocate: the values are read one by one, which may throw.
@@ -1255,7 +1255,7 @@ func regExpSplit(cx *engine.ExecutionContext, rx *value.Object, s value.Value, l
 			cx.ThrowRangeError("invalid array length")
 		}
 	}
-	size := s.StringLength()
+	size := s.StringLength(cx)
 	if size == 0 {
 		caps, result := execMatch(cx, splitter, s)
 		if caps != nil || result != nil {
@@ -1660,7 +1660,7 @@ type legacyStatic struct {
 
 	// span returns the range of the value in the subject s of the last match.
 	// The start is -1 for an empty value. span is nil for input and $_.
-	span func(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int)
+	span func(cx *engine.ExecutionContext, s value.Value, match value.LegacyRegExpMatch, group int) (start, end int)
 
 	// group is the capturing group that span gets.
 	group int
@@ -1668,25 +1668,25 @@ type legacyStatic struct {
 	accessor value.Value
 }
 
-func lastMatchSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
+func lastMatchSpan(cx *engine.ExecutionContext, s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	return match.LastMatch()
 }
 
-func lastParenSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
+func lastParenSpan(cx *engine.ExecutionContext, s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	return match.LastParen()
 }
 
-func leftContextSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
+func leftContextSpan(cx *engine.ExecutionContext, s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	start, _ = match.LastMatch()
 	return 0, start
 }
 
-func rightContextSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
+func rightContextSpan(cx *engine.ExecutionContext, s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	_, end = match.LastMatch()
-	return end, s.StringLength()
+	return end, s.StringLength(cx)
 }
 
-func groupSpan(s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
+func groupSpan(cx *engine.ExecutionContext, s value.Value, match value.LegacyRegExpMatch, group int) (start, end int) {
 	return match.Group(group)
 }
 
@@ -1734,7 +1734,7 @@ func legacyMatchGetter(cx *engine.ExecutionContext, this value.Value, args []val
 	if !match.HasMatch() {
 		return s
 	}
-	start, end := p.span(s, match, p.group)
+	start, end := p.span(cx, s, match, p.group)
 	if start < 0 {
 		return cx.NewString("")
 	}

@@ -294,7 +294,7 @@ func (r NamedLookup) Prop() Prop            { return r.prop }
 
 func (r NamedLookup) Length(poller poll.Poller, receiver Value) Value {
 	if r.holder.kind == KindString {
-		return Number(float64(receiver.stringLength(poller)))
+		return Number(float64(receiver.StringLength(poller)))
 	}
 	return Number(float64(r.holder.length))
 }
@@ -1201,7 +1201,7 @@ func RealmHasOwnPropertyPlain(r *RealmPart, o *Object, k Value) (has, ok bool) {
 			return TypedArrayHas(o, key.idx), true
 		case ClassString:
 			s := ObjectExtState(o).(*Object)
-			if uint(key.idx) < uint(ObjectStringLength(s)) {
+			if uint(key.idx) < uint(ObjectStringLength(s, &r.Poller)) {
 				return true, true
 			}
 		}
