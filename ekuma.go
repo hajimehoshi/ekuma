@@ -145,6 +145,7 @@ func (e *ScriptError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
+	e.Value.owner().checkReentry()
 	if e.err != nil && value.SameBits(e.Value.value, e.orig) {
 		return e.err.Error()
 	}
@@ -156,6 +157,7 @@ func (e *ScriptError) Unwrap() error {
 	if e == nil {
 		return nil
 	}
+	e.Value.owner().checkReentry()
 	var goErr error
 	if e.err != nil && value.SameBits(e.Value.value, e.orig) {
 		goErr = e.err.GoError()

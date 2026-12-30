@@ -501,6 +501,46 @@ func TestOwnerlessReceiverInPureCallback(t *testing.T) {
 	}
 }
 
+func TestScriptErrorReentryInPureCallback(t *testing.T) {
+	for _, hook := range []string{"SetClock", "SetRandomSource"} {
+		for _, method := range []string{"Error", "Unwrap"} {
+			t.Run(hook+"/"+method, func(t *testing.T) {
+				var vm ekuma.VM
+				_, err := runScript(t.Context(), &vm, "throw.js", `throw new Error("boom")`)
+				se, ok := errors.AsType[*ekuma.ScriptError](err)
+				if !ok {
+					t.Fatalf("got %T, want *ekuma.ScriptError", err)
+				}
+				call := func() {
+					if method == "Error" {
+						_ = se.Error()
+					} else {
+						_ = se.Unwrap()
+					}
+				}
+				var expr string
+				if hook == "SetClock" {
+					vm.SetClock(func() time.Time {
+						call()
+						return time.Time{}
+					})
+					expr = "Date.now()"
+				} else {
+					vm.SetRandomSource(funcRandSource(func() uint64 {
+						call()
+						return 0
+					}))
+					expr = "Math.random()"
+				}
+				if got := recoverHostPanic(func() { evalScript(t.Context(), &vm, expr) }); got != "ekuma: SetClock or SetRandomSource callback cannot call into VM" {
+					t.Errorf("panic = %v, want reentry panic", got)
+				}
+				checkUnusable(t, func() { vm.Global() })
+			})
+		}
+	}
+}
+
 func TestForeignOwnerInPureCallback(t *testing.T) {
 	var owner, other ekuma.VM
 	obj := owner.Global()
