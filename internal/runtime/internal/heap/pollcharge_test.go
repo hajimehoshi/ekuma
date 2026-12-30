@@ -275,3 +275,113 @@ func TestSearchPackedPollCadence(t *testing.T) {
 		})
 	}
 }
+
+func TestCloneObjectAllocBeforeCopyInterrupt(t *testing.T) {
+	t.Run("ObjectTakeDataProperties_boxedElems", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		n := poll.AllocLimit[heap.Value]() + 64
+		if n > poll.Interval {
+			t.Fatalf("n = %d exceeds poll.Interval (%d)", n, poll.Interval)
+		}
+		src := heap.NewObject(heap.RealmObjectShape(r))
+		heap.SpaceAdd(r.Space, src, r.Intern("x"), heap.Number(1), heap.FlagsData)
+		elems := make([]heap.Value, n)
+		for i := range elems {
+			elems[i] = heap.True
+		}
+		heap.ObjectInitElems(src, elems)
+
+		dst := heap.NewObject(heap.RealmObjectShape(r))
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+
+		cause := errors.New("take data properties interrupted")
+		heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+		heap.PollerSetInterrupted(&r.Space.Poller, true)
+
+		sig := catchInterrupt(func() {
+			_ = heap.ObjectTakeDataProperties(dst, src)
+		})
+		if sig == nil || !errors.Is(sig.Cause, cause) {
+			t.Errorf("ObjectTakeDataProperties interrupt = %v, want cause %v", sig, cause)
+		}
+	})
+
+	t.Run("RealmCloneOrdinaryObject_packedNums", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		n := poll.AllocLimit[float64]() + 64
+		if n > poll.Interval {
+			t.Fatalf("n = %d exceeds poll.Interval (%d)", n, poll.Interval)
+		}
+		src := heap.NewObject(heap.RealmObjectShape(r))
+		heap.SpaceAdd(r.Space, src, r.Intern("x"), heap.Number(1), heap.FlagsData)
+		nums := make([]float64, n)
+		for i := range nums {
+			nums[i] = float64(i) + 0.5
+		}
+		heap.ObjectPackNumsForTest(src, nums)
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+
+		cause := errors.New("clone ordinary object interrupted")
+		heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+		heap.PollerSetInterrupted(&r.Space.Poller, true)
+
+		sig := catchInterrupt(func() {
+			_, _ = heap.RealmCloneOrdinaryObject(r, src)
+		})
+		if sig == nil || !errors.Is(sig.Cause, cause) {
+			t.Errorf("RealmCloneOrdinaryObject interrupt = %v, want cause %v", sig, cause)
+		}
+	})
+}
+
+func TestLargeStringLookupPollCharging(t *testing.T) {
+	t.Run("SpaceQueryStringKey_subInterval", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		const n = 32 * 1024
+		raw := wtf8.String(strings.Repeat("k", n))
+		interned := r.Intern(raw)
+		if interned == nil {
+			t.Fatal("Intern returned nil")
+		}
+		// Distinct non-interned string of the same content exercises hash + equalLargeStringMode.
+		nonInterned := heap.ValueRawObject(r.NewString(wtf8.CloneUnpolled(raw)))
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		for range 4 {
+			qk := heap.SpaceQueryStringKey(r.Space, nonInterned)
+			if qk.Key() != interned {
+				t.Errorf("SpaceQueryStringKey returned %v, want interned key", qk.Key())
+			}
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after repeated large SpaceQueryStringKey lookups, want > 0")
+		}
+	})
+
+	t.Run("LargeStringTable_collisionChunk0Mismatch", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		const hash uint64 = 0x123456789abcdef0
+		base := strings.Repeat("a", 3*poll.Interval)
+		s1 := wtf8.String(base)
+		s2 := wtf8.String(base[:poll.Interval/2] + "b" + base[poll.Interval/2+1:])
+
+		var tbl heap.LargeStringTableForTest
+		stored := heap.NewLargeInternedObjectForTest(r, s1, true)
+		tbl.AddHash(hash, stored)
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		for range 2 {
+			if got := tbl.LookupHashPolled(&r.Space.Poller, hash, s2); got != nil {
+				t.Errorf("LookupHashPolled mismatch = %v, want nil", got)
+			}
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after large hash-collision chunk-0 mismatches, want > 0")
+		}
+	})
+}

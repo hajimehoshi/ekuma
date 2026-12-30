@@ -374,6 +374,16 @@ func TestSubChunkWorkCharging(t *testing.T) {
 			t.Errorf("polls after two half-interval early-exit Ranges calls = %d, want 1", dp.polls)
 		}
 
+		dpMulti := &debtPoller{}
+		for range 2 {
+			for range poll.Ranges(dpMulti, 3*poll.Interval, poll.Interval/2) {
+				break
+			}
+		}
+		if dpMulti.polls != 1 {
+			t.Errorf("polls after two multi-chunk early-exit Ranges calls = %d, want 1", dpMulti.polls)
+		}
+
 		dpSmall := &debtPoller{}
 		for range 1024 {
 			for range poll.Ranges(dpSmall, poll.Interval, 256) {
@@ -382,6 +392,102 @@ func TestSubChunkWorkCharging(t *testing.T) {
 		}
 		if dpSmall.polls != 0 || dpSmall.debt != 0 {
 			t.Errorf("sub-threshold early-exit Ranges charged work: polls=%d debt=%d, want 0/0", dpSmall.polls, dpSmall.debt)
+		}
+	})
+
+	t.Run("CompareString", func(t *testing.T) {
+		half := strings.Repeat("a", poll.Interval/2)
+		halfDiff := half[:len(half)-1] + "b"
+		multi := strings.Repeat("a", 3*poll.Interval)
+		multiChunk0Diff := multi[:poll.Interval/2] + "b" + multi[poll.Interval/2+1:]
+
+		for _, tc := range []struct {
+			name string
+			a, b string
+			want int
+			reps int
+		}{
+			{
+				name: "sub-interval equal",
+				a:    half,
+				b:    half,
+				want: 0,
+				reps: 2,
+			},
+			{
+				name: "sub-interval mismatch",
+				a:    half,
+				b:    halfDiff,
+				want: -1,
+				reps: 2,
+			},
+			{
+				name: "multi-chunk chunk-0 mismatch",
+				a:    multi,
+				b:    multiChunk0Diff,
+				want: -1,
+				reps: 1,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dp := &debtPoller{}
+				for range tc.reps {
+					if got := poll.CompareString(dp, tc.a, tc.b); got != tc.want {
+						t.Errorf("CompareString = %d, want %d", got, tc.want)
+					}
+				}
+				if dp.polls == 0 {
+					t.Errorf("polls = 0, want > 0")
+				}
+			})
+		}
+	})
+
+	t.Run("EqualString", func(t *testing.T) {
+		half := strings.Repeat("a", poll.Interval/2)
+		halfDiff := half[:len(half)-1] + "b"
+		multi := strings.Repeat("a", 3*poll.Interval)
+		multiChunk0Diff := multi[:poll.Interval/2] + "b" + multi[poll.Interval/2+1:]
+
+		for _, tc := range []struct {
+			name string
+			a, b string
+			want bool
+			reps int
+		}{
+			{
+				name: "sub-interval equal",
+				a:    half,
+				b:    half,
+				want: true,
+				reps: 2,
+			},
+			{
+				name: "sub-interval mismatch",
+				a:    half,
+				b:    halfDiff,
+				want: false,
+				reps: 2,
+			},
+			{
+				name: "multi-chunk chunk-0 mismatch",
+				a:    multi,
+				b:    multiChunk0Diff,
+				want: false,
+				reps: 1,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				dp := &debtPoller{}
+				for range tc.reps {
+					if got := poll.EqualString(dp, tc.a, tc.b); got != tc.want {
+						t.Errorf("EqualString = %t, want %t", got, tc.want)
+					}
+				}
+				if dp.polls == 0 {
+					t.Errorf("polls = 0, want > 0")
+				}
+			})
 		}
 	})
 

@@ -140,6 +140,10 @@ func ObjectInitElems(o *Object, storage []Value) {
 	o.initElems(storage)
 }
 
+func ObjectPackNumsForTest(o *Object, nums []float64) {
+	o.packNums(nums)
+}
+
 func ObjectReserveElems(o *Object, n int) {
 	o.reserveElems(n)
 }
@@ -204,6 +208,10 @@ type LargeStringTableForTest struct {
 
 func (l *LargeStringTableForTest) LookupHash(h uint64, s wtf8.String) *Object {
 	return largeStringLookupHash(&l.t, poll.Noop{}, h, s)
+}
+
+func (l *LargeStringTableForTest) LookupHashPolled(p poll.Poller, h uint64, s wtf8.String) *Object {
+	return largeStringLookupHash(&l.t, poll.Active{Poller: p}, h, s)
 }
 
 func (l *LargeStringTableForTest) AddHash(h uint64, o *Object) {

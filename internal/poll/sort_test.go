@@ -180,3 +180,59 @@ func TestSortRunsAllocAccounting(t *testing.T) {
 		t.Errorf("chargedBytes = %d, want >= %d", p.chargedBytes, wantMinBytes)
 	}
 }
+
+func TestSortSubRunWorkCharging(t *testing.T) {
+	const (
+		n    = 4096
+		reps = poll.Interval/n + 2
+	)
+	base := make([]int, n)
+	for i := range base {
+		base[i] = n - i
+	}
+	want := slices.Clone(base)
+	slices.Sort(want)
+
+	for _, tc := range []struct {
+		name string
+		sort func(p poll.Poller, s []int)
+	}{
+		{
+			name: "Sort",
+			sort: func(p poll.Poller, s []int) {
+				poll.Sort(p, s, poll.Interval)
+			},
+		},
+		{
+			name: "SortFunc",
+			sort: func(p poll.Poller, s []int) {
+				poll.SortFunc(p, s, poll.Interval, cmp.Compare[int])
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dp := &debtPoller{}
+			buf := make([]int, n)
+			for range reps {
+				copy(buf, base)
+				tc.sort(dp, buf)
+			}
+			if !slices.Equal(buf, want) {
+				t.Error("sorted slice mismatch")
+			}
+			if dp.polls == 0 {
+				t.Errorf("polls = 0 after %d sub-run sorts of %d elements, want > 0", reps, n)
+			}
+
+			// poll.Bounded must not panic for n <= poll.Interval under -tags=ekumavalidate.
+			bounded := make([]int, poll.Interval)
+			for i := range bounded {
+				bounded[i] = poll.Interval - i
+			}
+			tc.sort(poll.Bounded, bounded)
+			if !slices.IsSorted(bounded) {
+				t.Error("bounded slice is not sorted")
+			}
+		})
+	}
+}

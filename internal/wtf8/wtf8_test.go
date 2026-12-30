@@ -1445,3 +1445,251 @@ func TestBoundedValidateBoundaryCases(t *testing.T) {
 		t.Errorf("FromUTF16 len = %d, want %d", len(out), len(units))
 	}
 }
+
+type debtPoller struct {
+	debt  int
+	polls int
+}
+
+func (d *debtPoller) Poll() {
+	d.debt = 0
+	d.polls++
+}
+
+func (d *debtPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes >= poll.Interval-d.debt {
+		d.Poll()
+		return
+	}
+	d.debt += bytes
+}
+
+func TestSubIntervalWorkCharging(t *testing.T) {
+	const (
+		n    = 8 * 1024
+		reps = poll.Interval/n + 2
+	)
+	ascii := wtf8.String(strings.Repeat("a", n))
+	asciiWithZ := wtf8.String(strings.Repeat("a", n-1) + "z")
+	nonASCII := strings.Repeat("é", n/2)
+	asciiBytes := []byte(ascii)
+
+	for _, tc := range []struct {
+		name string
+		run  func(p poll.Poller)
+	}{
+		{
+			name: "Len",
+			run: func(p poll.Poller) {
+				if got := wtf8.Len(p, ascii); got != n {
+					t.Errorf("Len = %d, want %d", got, n)
+				}
+			},
+		},
+		{
+			name: "ToLowerASCII_identity",
+			run: func(p poll.Poller) {
+				if got := wtf8.ToLowerASCII(p, ascii); got != ascii {
+					t.Errorf("ToLowerASCII mismatch")
+				}
+			},
+		},
+		{
+			name: "Equal",
+			run: func(p poll.Poller) {
+				if !wtf8.Equal(p, ascii, ascii) {
+					t.Error("Equal = false, want true")
+				}
+			},
+		},
+		{
+			name: "Compare",
+			run: func(p poll.Poller) {
+				if got := wtf8.Compare(p, ascii, ascii); got != 0 {
+					t.Errorf("Compare = %d, want 0", got)
+				}
+			},
+		},
+		{
+			name: "IsWellFormed",
+			run: func(p poll.Poller) {
+				if !wtf8.IsWellFormed(p, ascii) {
+					t.Error("IsWellFormed = false, want true")
+				}
+			},
+		},
+		{
+			name: "ToValidUTF8_identity",
+			run: func(p poll.Poller) {
+				if got := wtf8.ToValidUTF8(p, ascii); len(got) != n {
+					t.Errorf("ToValidUTF8 len = %d, want %d", len(got), n)
+				}
+			},
+		},
+		{
+			name: "FromValidUTF8Backed_nonASCII",
+			run: func(p poll.Poller) {
+				if got := wtf8.FromValidUTF8Backed(p, nonASCII); len(got.Str) != len(nonASCII) {
+					t.Errorf("FromValidUTF8Backed len = %d, want %d", len(got.Str), len(nonASCII))
+				}
+			},
+		},
+		{
+			name: "IndexByte_notFound",
+			run: func(p poll.Poller) {
+				if got := wtf8.IndexByte(p, ascii, 'z'); got != -1 {
+					t.Errorf("IndexByte = %d, want -1", got)
+				}
+			},
+		},
+		{
+			name: "IndexByte_match",
+			run: func(p poll.Poller) {
+				if got := wtf8.IndexByte(p, asciiWithZ, 'z'); got != n-1 {
+					t.Errorf("IndexByte = %d, want %d", got, n-1)
+				}
+			},
+		},
+		{
+			name: "ASCIIString",
+			run: func(p poll.Poller) {
+				if _, ok := wtf8.ASCIIString(p, ascii, 0); !ok {
+					t.Error("ASCIIString = false, want true")
+				}
+			},
+		},
+		{
+			name: "Chunks",
+			run: func(p poll.Poller) {
+				for range wtf8.Chunks(p, ascii, poll.Interval) {
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dp debtPoller
+			for range reps {
+				tc.run(&dp)
+			}
+			if dp.polls == 0 {
+				t.Errorf("%s: polls = 0 after %d sub-interval calls, want > 0", tc.name, reps)
+			}
+		})
+	}
+
+	t.Run("Buffer_WriteString_reused", func(t *testing.T) {
+		var buf wtf8.Buffer
+		buf.Grow(nil, n)
+		initCap := buf.Cap()
+		var dp debtPoller
+		for range reps {
+			buf.Reset()
+			buf.WriteString(&dp, ascii)
+		}
+		if buf.Cap() != initCap {
+			t.Errorf("Buffer.Cap() grew from %d to %d", initCap, buf.Cap())
+		}
+		if dp.polls == 0 {
+			t.Errorf("Buffer.WriteString polls = 0 after %d reused writes, want > 0", reps)
+		}
+	})
+
+	t.Run("Buffer_WriteStringBytes_reused", func(t *testing.T) {
+		var buf wtf8.Buffer
+		buf.Grow(nil, n)
+		initCap := buf.Cap()
+		var dp debtPoller
+		for range reps {
+			buf.Reset()
+			buf.WriteStringBytes(&dp, asciiBytes)
+		}
+		if buf.Cap() != initCap {
+			t.Errorf("Buffer.Cap() grew from %d to %d", initCap, buf.Cap())
+		}
+		if dp.polls == 0 {
+			t.Errorf("Buffer.WriteStringBytes polls = 0 after %d reused writes, want > 0", reps)
+		}
+	})
+}
+
+func TestChunk0EarlyExitWorkCharging(t *testing.T) {
+	const (
+		total  = 3 * poll.Interval
+		offset = 32 * 1024
+		reps   = poll.Interval/offset + 2
+	)
+	base := strings.Repeat("a", total)
+	multiASCII := wtf8.String(base)
+	multiNonASCII := wtf8.String(base[:offset] + "é" + base[offset+2:])
+	multiDiff := wtf8.String(base[:offset] + "b" + base[offset+1:])
+	multiMatch := wtf8.String(base[:offset] + "z" + base[offset+1:])
+	multiLoneSurr := wtf8.String(base[:offset] + "\xed\xa0\x80" + base[offset+3:])
+	subLoneSurr := wtf8.String(base[:offset] + "\xed\xa0\x80" + base[:offset])
+
+	for _, tc := range []struct {
+		name string
+		run  func(p poll.Poller)
+	}{
+		{
+			name: "Chunks_break",
+			run: func(p poll.Poller) {
+				for range wtf8.Chunks(p, multiASCII, poll.Interval) {
+					break
+				}
+			},
+		},
+		{
+			name: "ASCIIString_nonASCII",
+			run: func(p poll.Poller) {
+				if _, ok := wtf8.ASCIIString(p, multiNonASCII, 0); ok {
+					t.Error("ASCIIString = true, want false")
+				}
+			},
+		},
+		{
+			name: "Compare_mismatch",
+			run: func(p poll.Poller) {
+				if got := wtf8.Compare(p, multiASCII, multiDiff); got >= 0 {
+					t.Errorf("Compare = %d, want < 0", got)
+				}
+			},
+		},
+		{
+			name: "IndexByte_match",
+			run: func(p poll.Poller) {
+				if got := wtf8.IndexByte(p, multiMatch, 'z'); got != offset {
+					t.Errorf("IndexByte = %d, want %d", got, offset)
+				}
+			},
+		},
+		{
+			name: "IsWellFormed_loneSurrogate",
+			run: func(p poll.Poller) {
+				if wtf8.IsWellFormed(p, multiLoneSurr) {
+					t.Error("IsWellFormed = true, want false")
+				}
+			},
+		},
+		{
+			name: "ToValidUTF8_subChunkLoneSurrogate",
+			run: func(p poll.Poller) {
+				if got := wtf8.ToValidUTF8(p, subLoneSurr); len(got) != len(subLoneSurr) {
+					t.Errorf("ToValidUTF8 len = %d, want %d", len(got), len(subLoneSurr))
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dp debtPoller
+			for range reps {
+				tc.run(&dp)
+			}
+			if dp.polls == 0 {
+				t.Errorf("%s: polls = 0 after %d chunk-0 early-exit calls, want > 0", tc.name, reps)
+			}
+		})
+	}
+}

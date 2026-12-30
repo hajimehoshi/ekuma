@@ -165,3 +165,78 @@ func TestMapCaseSubThresholdChargesAlloc(t *testing.T) {
 		t.Errorf("charged = %d, want >= %d", p.charged, calls*len(in))
 	}
 }
+
+func TestCaseSubIntervalWorkCharging(t *testing.T) {
+	const (
+		n    = 8 * 1024
+		reps = poll.Interval/n + 2
+	)
+	ver := unicodeversion.Default()
+	lower := strings.Repeat("a", n)
+	upper := strings.Repeat("A", n)
+	marks := strings.Repeat("\u0301", n)
+
+	for _, tc := range []struct {
+		name string
+		run  func(p poll.Poller)
+	}{
+		{
+			name: "ToUpperCase_identity",
+			run: func(p poll.Poller) {
+				if got := xstrings.ToUpperCase(p, ver, upper); got != upper {
+					t.Error("ToUpperCase identity mismatch")
+				}
+			},
+		},
+		{
+			name: "ToUpperCase_transform",
+			run: func(p poll.Poller) {
+				if got := xstrings.ToUpperCase(p, ver, lower); len(got) != n || got[0] != 'A' {
+					t.Errorf("ToUpperCase transform len=%d", len(got))
+				}
+			},
+		},
+		{
+			name: "ToLowerCase_identity",
+			run: func(p poll.Poller) {
+				if got := xstrings.ToLowerCase(p, ver, lower, 0, len(lower)); got != lower {
+					t.Error("ToLowerCase identity mismatch")
+				}
+			},
+		},
+		{
+			name: "ToLowerCase_transform",
+			run: func(p poll.Poller) {
+				if got := xstrings.ToLowerCase(p, ver, upper, 0, len(upper)); len(got) != n || got[0] != 'a' {
+					t.Errorf("ToLowerCase transform len=%d", len(got))
+				}
+			},
+		},
+		{
+			name: "StartsWithCasedLetter",
+			run: func(p poll.Poller) {
+				if !xstrings.StartsWithCasedLetter(p, ver, marks+"A") {
+					t.Error("StartsWithCasedLetter = false, want true")
+				}
+			},
+		},
+		{
+			name: "EndsWithCasedLetter",
+			run: func(p poll.Poller) {
+				if !xstrings.EndsWithCasedLetter(p, ver, "A"+marks) {
+					t.Error("EndsWithCasedLetter = false, want true")
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p workDebtPoller
+			for range reps {
+				tc.run(&p)
+			}
+			if p.polls == 0 {
+				t.Errorf("%s: polls = 0 after %d sub-interval calls, want > 0", tc.name, reps)
+			}
+		})
+	}
+}

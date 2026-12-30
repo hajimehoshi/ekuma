@@ -175,3 +175,100 @@ func TestIndexSubChunkWorkCharging(t *testing.T) {
 		t.Errorf("small string searches charged work: polls=%d debt=%d, want 0/0", p.polls, p.debt)
 	}
 }
+
+func TestIndexChunk0EarlyMatchAndTwoWayCharging(t *testing.T) {
+	const (
+		total  = 3 * poll.Interval
+		offset = 32 * 1024
+		reps   = poll.Interval/offset + 2
+	)
+	base := strings.Repeat("a", total)
+	shortSub := wtf8.String("xyz")
+	longSub := wtf8.String("z" + strings.Repeat("b", 40))
+
+	idxShort := wtf8.String(base[:offset] + string(shortSub) + base[offset+len(shortSub):])
+	idxLong := wtf8.String(base[:offset] + string(longSub) + base[offset+len(longSub):])
+	lastShortPos := total - offset - len(shortSub)
+	lastShort := wtf8.String(base[:lastShortPos] + string(shortSub) + base[lastShortPos+len(shortSub):])
+	lastLongPos := total - offset - len(longSub)
+	lastLong := wtf8.String(base[:lastLongPos] + string(longSub) + base[lastLongPos+len(longSub):])
+
+	readByte := func(s *wtf8.String, i int) uint16 {
+		return uint16((*s)[i])
+	}
+	subText := wtf8.String(strings.Repeat("a", 8*1024))
+	subPat := wtf8.String("xyz")
+	multiTwoWayPos := 16 * 1024
+	multiTwoWay := wtf8.String(base[:multiTwoWayPos] + "xyz" + base[multiTwoWayPos+3:])
+
+	for _, tc := range []struct {
+		name string
+		reps int
+		run  func(p poll.Poller)
+	}{
+		{
+			name: "Index_chunk0_short",
+			reps: reps,
+			run: func(p poll.Poller) {
+				if got := xstrings.Index(p, idxShort, shortSub); got != offset {
+					t.Errorf("Index = %d, want %d", got, offset)
+				}
+			},
+		},
+		{
+			name: "Index_chunk0_long",
+			reps: reps,
+			run: func(p poll.Poller) {
+				if got := xstrings.Index(p, idxLong, longSub); got != offset {
+					t.Errorf("Index = %d, want %d", got, offset)
+				}
+			},
+		},
+		{
+			name: "LastIndex_chunk0_short",
+			reps: reps,
+			run: func(p poll.Poller) {
+				if got := xstrings.LastIndex(p, lastShort, shortSub); got != lastShortPos {
+					t.Errorf("LastIndex = %d, want %d", got, lastShortPos)
+				}
+			},
+		},
+		{
+			name: "LastIndex_chunk0_long",
+			reps: reps,
+			run: func(p poll.Poller) {
+				if got := xstrings.LastIndex(p, lastLong, longSub); got != lastLongPos {
+					t.Errorf("LastIndex = %d, want %d", got, lastLongPos)
+				}
+			},
+		},
+		{
+			name: "TwoWayIndex_subInterval_miss",
+			reps: poll.Interval/len(subText) + 2,
+			run: func(p poll.Poller) {
+				if got := xstrings.TwoWayIndex(p, len(subText), len(subPat), subText, subPat, readByte); got != -1 {
+					t.Errorf("TwoWayIndex = %d, want -1", got)
+				}
+			},
+		},
+		{
+			name: "TwoWayIndex_chunk0_match",
+			reps: poll.Interval/multiTwoWayPos + 2,
+			run: func(p poll.Poller) {
+				if got := xstrings.TwoWayIndex(p, len(multiTwoWay), len(subPat), multiTwoWay, subPat, readByte); got != multiTwoWayPos {
+					t.Errorf("TwoWayIndex = %d, want %d", got, multiTwoWayPos)
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p workDebtPoller
+			for range tc.reps {
+				tc.run(&p)
+			}
+			if p.polls == 0 {
+				t.Errorf("%s: polls = 0 after %d calls, want > 0", tc.name, tc.reps)
+			}
+		})
+	}
+}

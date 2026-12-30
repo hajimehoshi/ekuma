@@ -388,3 +388,101 @@ func TestResidualWorkAccounting(t *testing.T) {
 		}
 	})
 }
+
+type debtPoller struct {
+	debt  int
+	polls int
+}
+
+func (d *debtPoller) Poll() {
+	d.debt = 0
+	d.polls++
+}
+
+func (d *debtPoller) ChargeAlloc(bytes int) {
+	if bytes <= 0 {
+		return
+	}
+	if bytes >= poll.Interval-d.debt {
+		d.Poll()
+		return
+	}
+	d.debt += bytes
+}
+
+func TestSubIntervalAndEarlyExitWorkCharging(t *testing.T) {
+	ver := unicodeversion.Default()
+
+	const subRunes = 4096
+	normRunes := make([]rune, subRunes)
+	for i := range normRunes {
+		normRunes[i] = 'あ'
+	}
+
+	multiRunes := make([]rune, 3*poll.Interval)
+	for i := range multiRunes {
+		multiRunes[i] = 'あ'
+	}
+	multiRunes[subRunes] = '\u3300' // non-NFKC, exits in chunk 0 before pollRunes (16384)
+
+	// 16 KiB of 2-byte UTF-8 (8192 runes < pollRunes = 16384) stays in quickCheck fast path without polling.
+	quickStr := strings.Repeat("é", 8*1024)
+	streamStr := wtf8.String(strings.Repeat("a", 16*1024))
+
+	for _, tc := range []struct {
+		name string
+		reps int
+		run  func(p poll.Poller)
+	}{
+		{
+			name: "QuickCheckRunes_subInterval",
+			reps: poll.Interval/subRunes + 2,
+			run: func(p poll.Poller) {
+				if !unorm.QuickCheckRunes(p, ver, unorm.NFKC, normRunes) {
+					t.Error("QuickCheckRunes = false, want true")
+				}
+			},
+		},
+		{
+			name: "QuickCheckRunes_chunk0_earlyFalse",
+			reps: poll.Interval/subRunes + 2,
+			run: func(p poll.Poller) {
+				if unorm.QuickCheckRunes(p, ver, unorm.NFKC, multiRunes) {
+					t.Error("QuickCheckRunes = true, want false")
+				}
+			},
+		},
+		{
+			name: "String_quickCheck_fastPath",
+			reps: poll.Interval/len(quickStr) + 2,
+			run: func(p poll.Poller) {
+				if got := unorm.String(p, ver, unorm.NFC, quickStr); len(got) != len(quickStr) {
+					t.Errorf("String len = %d, want %d", len(got), len(quickStr))
+				}
+			},
+		},
+		{
+			name: "Stream_Next_subInterval",
+			reps: poll.Interval/len(streamStr) + 2,
+			run: func(p poll.Poller) {
+				st := unorm.NewStream(ver, unorm.NFC, streamStr, len(streamStr))
+				for {
+					span := st.Next(p)
+					if span.Text() == "" && !span.HasMarks() {
+						break
+					}
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var dp debtPoller
+			for range tc.reps {
+				tc.run(&dp)
+			}
+			if dp.polls == 0 {
+				t.Errorf("%s: polls = 0 after %d calls, want > 0", tc.name, tc.reps)
+			}
+		})
+	}
+}

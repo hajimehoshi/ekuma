@@ -153,3 +153,47 @@ func TestStringBuilderDoublingCharging(t *testing.T) {
 		}
 	})
 }
+
+func TestStringBuilderPreGrownWorkCharging(t *testing.T) {
+	const (
+		chunkLen = 4 * poll.WorkThreshold
+		reps     = poll.Interval/chunkLen + 2
+	)
+	chunkBytes := []byte(strings.Repeat("a", chunkLen))
+	chunkStr := string(chunkBytes)
+
+	for _, tc := range []struct {
+		name  string
+		write func(b *poll.StringBuilder, p poll.Poller)
+	}{
+		{
+			name: "Write",
+			write: func(b *poll.StringBuilder, p poll.Poller) {
+				b.Write(p, chunkBytes)
+			},
+		},
+		{
+			name: "WriteString",
+			write: func(b *poll.StringBuilder, p poll.Poller) {
+				b.WriteString(p, chunkStr)
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var b poll.StringBuilder
+			b.Grow(nil, reps*chunkLen)
+			initCap := b.Cap()
+
+			dp := &debtPoller{}
+			for range reps {
+				tc.write(&b, dp)
+			}
+			if b.Cap() != initCap {
+				t.Errorf("Cap() grew from %d to %d; expected non-reallocating writes", initCap, b.Cap())
+			}
+			if dp.polls == 0 {
+				t.Errorf("polls = 0 after %d non-reallocating %d-byte writes, want > 0", reps, chunkLen)
+			}
+		})
+	}
+}
