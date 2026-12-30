@@ -244,7 +244,10 @@ fewer invariants to remember:
 - **`heap` value operations stay atomic.** Keep payload and tag writes together inside
   `internal/runtime/internal/heap` instead of exposing split mutators that can leave a `Value`
   half-written across the package boundary.
-- **Only `RealmPart` operations fill inline caches**, so that no cache keeps another realm alive.
+- **Only `RealmPart` operations fill inline caches**, so that caches do not directly store
+  foreign-realm shapes, foreign-realm or bound functions, or exotic/internal objects (same-realm
+  objects cached as prototypes or holders may still transitively retain values reachable through
+  their own properties, internal slots, or host data until pruned or evicted).
   `FuncProto` shortcut accessors (`Leaf`, `ReturnedProperty`, `SimpleCtor`, `ResolveSimpleCtor`,
   `ForwardCtor`, `SimpleNewWrapper`) and `Function.SyncedFields` self-sync against
   `Space.crossRealmProtoEpoch` (and under `-tags=ekumavalidate`, `Caches()`, `Globals()`, and

@@ -175,7 +175,10 @@ func ownCacheEntry(s *Shape, slot int32, epoch uint64) CacheEntry {
 }
 
 // isCacheableObject reports whether o itself (ignoring its prototype chain) may be referenced
-// from an inline cache belonging to r without transitively retaining a foreign realm.
+// from an inline cache belonging to r. It rejects foreign-realm shapes, foreign-realm or bound
+// functions (including foreign scriptRealm), and exotic or internal object classes; same-realm
+// objects cached as prototypes or holders may still transitively retain values reachable through
+// their own properties, internal slots, or host data until pruned or evicted.
 func (r *RealmPart) isCacheableObject(o *Object) bool {
 	if o.shape != nil && o.shape.realm != nil && o.shape.realm != r {
 		return false
@@ -212,8 +215,9 @@ func (r *RealmPart) isCacheableObject(o *Object) bool {
 		ClassIntl,
 		ClassModuleSource:
 		// Ordinary or index-only exotic classes whose named property and prototype
-		// lookups obey shape invariants and whose own state does not retain a foreign
-		// realm independently of its shape (functions are checked below).
+		// lookups obey shape invariants (functions are checked below). Same-realm
+		// objects of these classes may still transitively retain values through their
+		// own properties, internal slots, or host data while cached.
 	case ClassProxy,
 		ClassGlobalProxyHandler,
 		ClassForIn,

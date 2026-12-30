@@ -72,9 +72,12 @@
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale.
 - Property inline caches on live functions may retain a small bounded number of the most recently
-  observed object shapes and prototypes in the same realm. Stale or newly cross-realm entries are
-  pruned lazily on subsequent execution after prototype or slot-storage epoch changes, or cleared
-  when dynamic code caches are swept across GC cycles.
+  observed object shapes, prototypes, and holders in the same realm. Inline caches reject directly
+  caching foreign-realm shapes, foreign-realm or bound functions, and exotic or internal objects,
+  but same-realm objects retained as prototypes or holders may still transitively retain values
+  reachable through their own properties, internal slots, or host data until pruned or evicted.
+  Stale or newly cross-realm entries are pruned lazily on subsequent execution after prototype or
+  slot-storage epoch changes, or cleared when dynamic code caches are swept across GC cycles.
 - Internal weak tables and caches (including shape transition tables, interned string tables,
   compiled dynamic code caches, and `WeakMap`/`WeakSet` metadata) are pruned lazily on later
   operations once Go GC cycles have elapsed rather than reclaimed deterministically on every
