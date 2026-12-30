@@ -398,9 +398,10 @@ func TestAtomicsWaitAsyncTimeoutsAmongWaiters(t *testing.T) {
 }
 
 // linearTimeDeadline returns a deadline that linear handling meets by far and quadratic handling
-// misses. It allows more time on wasm, where execution is slower.
+// misses. It allows more time on wasm and under race detection or bytecode validation, where
+// execution is slower.
 func linearTimeDeadline() time.Duration {
-	if runtime.GOARCH == "wasm" {
+	if runtime.GOARCH == "wasm" || raceEnabled || validateEnabled {
 		return 30 * time.Second
 	}
 	return 5 * time.Second
