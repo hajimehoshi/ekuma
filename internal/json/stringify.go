@@ -551,14 +551,13 @@ func (w *writer) newline(n int) {
 	need := w.newlineLen(n)
 	w.reserve(need)
 	if len(w.indent) == 0 {
-		w.indent = append(w.indent, '\n')
+		w.indent = poll.Append(w.cx, w.indent, '\n')
 	}
 	for w.indentDepth < n {
 		if w.gapJoins && w.indentDepth > 0 {
 			w.indent = wtf8.AppendJoinedPair(w.cx, w.indent, w.gap)
 		} else {
-			//ekuma:bounded-alloc at most 30 bytes per gap times MaxJSONDepth plus one newline, with output reserved
-			w.indent = append(w.indent, w.gap...)
+			w.indent = poll.AppendString(w.cx, w.indent, w.gap)
 		}
 		w.indentDepth++
 	}

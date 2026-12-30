@@ -1428,3 +1428,95 @@ func TestStringifyDeepSurrogateJoiningIndent(t *testing.T) {
 		t.Errorf("got %s, want true", value.DisplayString(v))
 	}
 }
+
+func TestStringifyIndentAllocPolling(t *testing.T) {
+	t.Parallel()
+
+	sentinel := errors.New("indent-alloc-interrupted")
+
+	runInterrupted := func(fn func()) (interrupted bool) {
+		defer func() {
+			if r := recover(); r != nil {
+				if sig, ok := r.(*value.InterruptSignal); ok && sig.Cause == sentinel {
+					interrupted = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		fn()
+		return false
+	}
+
+	t.Run("IndentGrowthChargesDebt", func(t *testing.T) {
+		t.Parallel()
+		cx, host := engine.NewExecutionContext(nil)
+		var s json.Stringifier
+
+		// Pre-warm s.out above the nested output size while keeping s.indent empty so
+		// neither w.buf growth nor w.pollOutput() triggers before the leaf is reached.
+		warmup := cx.NewString(wtf8.String(strings.Repeat("a", 100<<10)))
+		_ = s.Stringify(cx, warmup, value.Undefined, value.Undefined)
+
+		leafReached := false
+		leaf := cx.NewOrdinaryObject()
+		cx.Define(leaf, cx.Intern("toJSON"), cx.NewFunction("toJSON", func(*engine.ExecutionContext, value.Value, []value.Value) value.Value {
+			leafReached = true
+			return value.Number(0)
+		}), value.FlagsData)
+
+		cur := value.ObjectValue(leaf)
+		for range 40 {
+			cur = value.ObjectValue(cx.NewArray([]value.Value{cur}))
+		}
+
+		space := cx.NewString(wtf8.String(strings.Repeat("\u3042", 10)))
+		cx.Poll()
+		cx.ChargeAlloc(poll.Interval - 64)
+		host.Interrupt(sentinel)
+
+		if !runInterrupted(func() {
+			_ = s.Stringify(cx, cur, value.Undefined, space)
+		}) {
+			t.Errorf("Stringify did not interrupt during indentation buffer growth")
+		}
+		if leafReached {
+			t.Errorf("Stringify reached leaf toJSON before indentation growth triggered poll")
+		}
+	})
+
+	t.Run("DeepNestedNonJoiningSpaceInterrupts", func(t *testing.T) {
+		t.Parallel()
+		spaces := []struct {
+			name string
+			gap  wtf8.String
+		}{
+			{
+				name: "ascii_10",
+				gap:  wtf8.String(strings.Repeat(" ", 10)),
+			},
+			{
+				name: "bmp_10",
+				gap:  wtf8.String(strings.Repeat("\u3042", 10)),
+			},
+		}
+		for _, tc := range spaces {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				cx, host := engine.NewExecutionContext(nil)
+				cur := value.Number(0)
+				for range 3500 {
+					cur = value.ObjectValue(cx.NewArray([]value.Value{cur}))
+				}
+				space := cx.NewString(tc.gap)
+				host.Interrupt(sentinel)
+				var s json.Stringifier
+				if !runInterrupted(func() {
+					_ = s.Stringify(cx, cur, value.Undefined, space)
+				}) {
+					t.Errorf("Stringify with %s space did not interrupt", tc.name)
+				}
+			})
+		}
+	})
+}
