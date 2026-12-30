@@ -215,6 +215,10 @@ func (g *generator) closeUpvals(from int) {
 func newGenerator(cx *ExecutionContext, f *heap.Object, this heap.Value, args []heap.Value) *generator {
 	fp := heap.ObjectFn(f).Code()
 	fp.Prepare()
+	// An async arrow function resolves this lexically via upvalues and never reads g.this.
+	if fp.IsArrow {
+		this = heap.Undefined
+	}
 	g := &generator{
 		f:    f,
 		fp:   fp,

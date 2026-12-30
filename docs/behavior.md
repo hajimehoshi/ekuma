@@ -79,6 +79,9 @@
   compiled dynamic code caches, and `WeakMap`/`WeakSet` metadata) are pruned lazily on later
   operations once Go GC cycles have elapsed rather than reclaimed deterministically on every
   deletion or GC cycle.
+- Suspended non-arrow generators, `async` functions, and `async` generators retain their `this`
+  receiver until completion (for `Error.stack` receiver formatting), while `async` arrow functions
+  do not retain the call's `this` argument.
 - Iterative prototype walks (`for-in`, `Object.prototype.isPrototypeOf`, `instanceof`,
   `Object.prototype.__lookupGetter__`, and `Object.prototype.__lookupSetter__`) cap the number of
   `Proxy` hops at the engine depth limit (`MaxEngineDepth`, 400 on non-Wasm targets and 300 on

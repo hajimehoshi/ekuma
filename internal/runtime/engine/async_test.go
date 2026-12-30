@@ -148,3 +148,97 @@ func TestAsyncGeneratorReleasesConsumedRequestValue(t *testing.T) {
 		runtime.KeepAlive(cx)
 	})
 }
+
+func TestAsyncArrowDoesNotRetainCallReceiver(t *testing.T) {
+	cases := []struct {
+		name string
+		call string
+	}{
+		{
+			name: "MethodCall",
+			call: `
+				let recv = { big: new Array(1024), fn: arrow };
+				const p = recv.fn();
+				var out = recv;
+				recv = null;
+			`,
+		},
+		{
+			name: "FunctionPrototypeCall",
+			call: `
+				let recv = { big: new Array(1024) };
+				const p = arrow.call(recv);
+				var out = recv;
+				recv = null;
+			`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			var wp weak.Pointer[heap.Object]
+			func() {
+				v := evalHelperTestScript(t, cx, "async-arrow-this.js", `
+					const gate = Promise.withResolvers();
+					const lexicalThis = { tag: "lexical" };
+					function makeArrow() {
+						return async () => {
+							await gate.promise;
+							const directThis = this;
+							const evalThis = eval("this");
+							const stack = new Error("boom").stack;
+							return directThis === lexicalThis && evalThis === lexicalThis && typeof stack === "string" && stack.length > 0;
+						};
+					}
+					const arrow = makeArrow.call(lexicalThis);
+					`+tc.call+`
+					globalThis.pending = p;
+					globalThis.gate = gate;
+					out
+				`)
+				wp = weak.Make(v.Object())
+				evalHelperTestScript(t, cx, "clear.js", "out = null")
+			}()
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ran {
+					break
+				}
+			}
+			for range 10 {
+				runtime.GC()
+				if wp.Value() == nil {
+					break
+				}
+			}
+			if wp.Value() != nil {
+				t.Errorf("suspended async arrow (%s) retained call receiver across await", tc.name)
+			}
+
+			// Verify lexical this, nested direct eval("this"), and Error.stack after resuming.
+			evalHelperTestScript(t, cx, "resume.js", `
+				globalThis.result = undefined;
+				globalThis.pending.then(v => { globalThis.result = v; });
+				globalThis.gate.resolve();
+			`)
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if !ran {
+					break
+				}
+			}
+			got := evalHelperTestScript(t, cx, "check.js", "globalThis.result")
+			if !got.IsBool() || !heap.ToBoolean(got) {
+				t.Errorf("resumed async arrow (%s) result = %v, want true", tc.name, got)
+			}
+			runtime.KeepAlive(cx)
+		})
+	}
+}
