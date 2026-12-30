@@ -140,7 +140,7 @@ func chargeWork(p Poller, bytes int) {
 		checkBoundedWork(bytes)
 		return
 	}
-	if bytes >= Interval {
+	if bytes > Interval {
 		p.Poll()
 		return
 	}
@@ -449,12 +449,17 @@ func equalStringSlow[S ~string](poller Poller, a, b S) bool {
 		chargeWork(poller, len(a))
 		return a == b
 	}
+	polled := false
 	for len(a) > Interval {
 		if a[:Interval] != b[:Interval] {
+			if !polled {
+				chargeWork(poller, Interval)
+			}
 			return false
 		}
 		a, b = a[Interval:], b[Interval:]
 		poller.Poll()
+		polled = true
 	}
 	return a == b
 }

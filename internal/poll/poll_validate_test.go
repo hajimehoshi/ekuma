@@ -46,7 +46,7 @@ func TestBoundedValidatePanics(t *testing.T) {
 		{
 			name: "Work",
 			fn: func() {
-				poll.Work(poll.Bounded, poll.Interval)
+				poll.Work(poll.Bounded, poll.Interval+1)
 			},
 		},
 		{

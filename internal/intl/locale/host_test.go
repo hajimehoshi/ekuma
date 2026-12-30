@@ -6,10 +6,19 @@
 package locale_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 )
+
+func TestFromHostOversizedTag(t *testing.T) {
+	t.Parallel()
+	oversized := strings.Repeat("a-", 2000) + "a"
+	if got, ok := locale.FromHost(oversized); ok || got != "" {
+		t.Errorf("FromHost(oversized) = (%q, %t), want (\"\", false)", got, ok)
+	}
+}
 
 func TestHostLocaleEnvironment(t *testing.T) {
 	t.Setenv("LC_ALL", "ja_JP.UTF-8")

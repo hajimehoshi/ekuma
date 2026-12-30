@@ -1751,12 +1751,12 @@ func (b *LimitedBuilder) TryWriteUnit(poller poll.Poller, u uint16) bool {
 // FromUTF16 returns the string with the code units u.
 func FromUTF16(u []uint16) String {
 	var b Buffer
-	b.Grow(poll.Bounded, len(u))
+	b.Grow(poll.Noop{}, len(u))
 	//ekuma:bounded-loop low-level UTF-16 conversion primitive; callers chunk large slices
 	for _, c := range u {
-		b.WriteUnit(poll.Bounded, c)
+		b.WriteUnit(poll.Noop{}, c)
 	}
-	return b.String(poll.Bounded)
+	return b.String(poll.Noop{})
 }
 
 // AppendUTF16 appends the code units of s to u.

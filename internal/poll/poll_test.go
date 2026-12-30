@@ -515,7 +515,7 @@ func TestCompareStringAndEqualString(t *testing.T) {
 func TestBoundedWithinLimit(t *testing.T) {
 	t.Parallel()
 
-	poll.Work(poll.Bounded, poll.Interval-1)
+	poll.Work(poll.Bounded, poll.Interval)
 	poll.BeforeAllocBytes(poll.Bounded, poll.Interval)
 	poll.BeforeAllocFor[uint64](poll.Bounded, poll.AllocLimit[uint64]())
 

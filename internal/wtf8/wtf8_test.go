@@ -1413,3 +1413,35 @@ func TestDisplayUTF8InvalidBytes(t *testing.T) {
 		}
 	})
 }
+
+func TestBoundedValidateBoundaryCases(t *testing.T) {
+	t.Parallel()
+
+	// 49,152 B of valid 3-byte Hangul (16,384 0xED bytes) fits within a single poll.Interval.
+	hangul := wtf8.String(strings.Repeat("가", 16384))
+	if !wtf8.IsWellFormed(poll.Bounded, hangul) {
+		t.Error("IsWellFormed(Bounded, hangul) = false, want true")
+	}
+
+	// Slice with an exact 65,536-byte middle section and split surrogate endpoints.
+	var sb strings.Builder
+	sb.WriteString("\U0001F600")
+	sb.WriteString(strings.Repeat("a", poll.Interval))
+	sb.WriteString("\U0001F600")
+	s := wtf8.String(sb.String())
+	a := wtf8.Pos{Unit: 1, Byte: 0, Low: true}
+	b := wtf8.Pos{Unit: 2 + poll.Interval + 1, Byte: 4 + poll.Interval, Low: true}
+	got, ok := wtf8.Slice(poll.Noop{}, s, a, b)
+	if !ok || len(got) != 3+poll.Interval+3 {
+		t.Errorf("Slice(64 KiB mid) = (len %d, %t), want (len %d, true)", len(got), ok, 3+poll.Interval+3)
+	}
+
+	// FromUTF16 with > 65,536 code units must not panic under -tags=ekumavalidate.
+	units := make([]uint16, poll.Interval+10)
+	for i := range units {
+		units[i] = 'a'
+	}
+	if out := wtf8.FromUTF16(units); len(out) != len(units) {
+		t.Errorf("FromUTF16 len = %d, want %d", len(out), len(units))
+	}
+}

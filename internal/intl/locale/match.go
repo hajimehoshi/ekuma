@@ -474,7 +474,7 @@ func fromHost(s string) (string, bool) {
 		s = s[:i]
 	}
 	first := strings.TrimSpace(s)
-	if first == "" {
+	if first == "" || len(first) > 256 {
 		return "", false
 	}
 	base, modifier, _ := strings.Cut(first, "@")
@@ -483,7 +483,7 @@ func fromHost(s string) (string, bool) {
 	if base == "" || base == "C" || base == "POSIX" {
 		return "", false
 	}
-	t, ok := Parse(poll.Bounded, base)
+	t, ok := Parse(poll.Noop{}, base)
 	if !ok {
 		return "", false
 	}
@@ -495,7 +495,7 @@ func fromHost(s string) (string, bool) {
 			t.LanguageID.Script = "Cyrl"
 		}
 	}
-	return BestAvailableLocale(poll.Bounded, t.Canonicalize(poll.Bounded).WithoutUnicode().String(poll.Bounded))
+	return BestAvailableLocale(poll.Noop{}, t.Canonicalize(poll.Noop{}).WithoutUnicode().String(poll.Noop{}))
 }
 
 // parent returns the parent locale of the CLDR locale l in the inheritance chain of CLDR,

@@ -142,7 +142,7 @@ func loneSurrogateIndex(p poll.Poller, s String) int {
 		}
 		i++
 		hits++
-		if p != nil && (hits&(pollHits-1) == 0 || i-lastPoll >= pollChunk) {
+		if p != nil && len(s) > pollChunk && (hits&(pollHits-1) == 0 || i-lastPoll >= pollChunk) {
 			p.Poll()
 			lastPoll = i
 		}

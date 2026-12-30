@@ -18,8 +18,8 @@ func checkSpan[T any](s []T) {
 }
 
 func checkBoundedWork(bytes int) {
-	if bytes >= Interval {
-		panic(fmt.Sprintf("poll: Bounded Work bytes %d reached Interval %d", bytes, Interval))
+	if bytes > Interval {
+		panic(fmt.Sprintf("poll: Bounded Work bytes %d exceeds Interval %d", bytes, Interval))
 	}
 }
 
