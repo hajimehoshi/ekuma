@@ -48,21 +48,30 @@ func CanContinueAt(code []Instr, pc, to int) bool {
 	return false
 }
 
+// SkippedReadReg returns the register index named by ops.Reads that in does not read, and
+// whether in has such a register.
+func SkippedReadReg(in Instr) (int32, bool) {
+	meta := opcodes[in.Op].meta
+	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 {
+		return in.B + 2, true
+	}
+	if meta&metaSkipRegExpArgA != 0 && in.A == in.C+2 {
+		return in.A, true
+	}
+	return 0, false
+}
+
 // MayRead reports whether the instruction at pc of code, which must be valid, may read the
 // register r.
 func MayRead(code []Instr, pc, r int) bool {
 	in, x, ops := instrAt(code, pc)
-	meta := opcodes[in.Op].meta
-	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 && r == int(in.B)+2 {
-		return false
-	}
-	if meta&metaSkipRegExpArgA != 0 && in.A == in.C+2 && r == int(in.A) {
+	if skip, ok := SkippedReadReg(in); ok && r == int(skip) {
 		return false
 	}
 	if ops.covers(in, x, ops.Reads, r) {
 		return true
 	}
-	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
+	if opcodes[in.Op].meta&metaCheckPrefixStrings != 0 && in.C > 0 {
 		return r >= int(in.A-in.C) && r < int(in.A)
 	}
 	return false
@@ -634,18 +643,10 @@ func (ops *operands) regMask(in, x Instr, rs []Regs, limit int) uint64 {
 
 func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 	mask := ops.regMask(in, x, ops.Reads, limit)
-	meta := opcodes[in.Op].meta
-	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 {
-		if reg := int(in.B) + 2; reg >= 0 && reg < limit {
-			mask &^= 1 << uint(reg)
-		}
+	if skip, ok := SkippedReadReg(in); ok && skip >= 0 && int(skip) < limit {
+		mask &^= 1 << uint(skip)
 	}
-	if meta&metaSkipRegExpArgA != 0 && in.A == in.C+2 {
-		if reg := int(in.A); reg >= 0 && reg < limit {
-			mask &^= 1 << uint(reg)
-		}
-	}
-	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
+	if opcodes[in.Op].meta&metaCheckPrefixStrings != 0 && in.C > 0 {
 		//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 		for reg := max(int(in.A-in.C), 0); reg < min(int(in.A), limit); reg++ {
 			mask |= 1 << uint(reg)
@@ -658,15 +659,12 @@ func (ops *operands) readMask(in, x Instr, limit int) uint64 {
 // dst must have length at least (limit+63)/64.
 func MarkReads(code []Instr, pc int, dst []uint64, limit int) {
 	in, x, ops := instrAt(code, pc)
-	meta := opcodes[in.Op].meta
 	skipReg := -1
-	if meta&metaSkipSuperSpreadArg != 0 && in.C == 1 {
-		skipReg = int(in.B) + 2
-	} else if meta&metaSkipRegExpArgA != 0 && in.A == in.C+2 {
-		skipReg = int(in.A)
+	if skip, ok := SkippedReadReg(in); ok {
+		skipReg = int(skip)
 	}
 	ops.markRegs(in, x, ops.Reads, dst, limit, skipReg)
-	if meta&metaCheckPrefixStrings != 0 && in.C > 0 {
+	if opcodes[in.Op].meta&metaCheckPrefixStrings != 0 && in.C > 0 {
 		//ekuma:bounded-loop operand-flow analysis over fixed instruction operand descriptors (<= 4 operands)
 		for reg := max(int(in.A-in.C), 0); reg < min(int(in.A), limit); reg++ {
 			dst[reg/64] |= 1 << uint(reg%64)

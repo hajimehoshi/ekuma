@@ -754,7 +754,8 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		return m
 	}
 	escapeMask := func(pc int, extra bool, countMask uint8, reads []bytecode.Regs) uint64 {
-		op := code[pc].Op
+		in := code[pc]
+		op := in.Op
 		switch {
 		case op == bytecode.OpCloseUpvals:
 			return 0
@@ -769,6 +770,9 @@ func (f *fn) exclusiveReads(regs []int32, bigint bool) (refused uint64, seals []
 		//ekuma:bounded-loop regs slice is capped at 64 entries and operand descriptors are fixed small per-opcode tables; CFG worklist loop polls
 		for _, w := range reads {
 			m |= runMask(pc, extra, countMask, w)
+		}
+		if skip, ok := bytecode.SkippedReadReg(in); ok {
+			m &^= bitOf(skip)
 		}
 		return m
 	}

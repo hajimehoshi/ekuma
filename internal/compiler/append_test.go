@@ -1168,3 +1168,64 @@ func TestExclusiveReadsSuperInstructions(t *testing.T) {
 		})
 	}
 }
+
+func TestExclusiveReadsSkippedOperands(t *testing.T) {
+	tests := []struct {
+		name      string
+		code      []bytecode.Instr
+		candidate int32
+	}{
+		{
+			name: "OpRegExpArg_slot_marker_not_read",
+			code: []bytecode.Instr{
+				{
+					Op: bytecode.OpAppendK,
+					A:  3,
+					B:  0,
+					C:  0,
+				},
+				{
+					Op: bytecode.OpRegExpArg,
+					A:  3,
+					B:  0,
+					C:  1,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  3,
+				},
+			},
+			candidate: 3,
+		},
+		{
+			name: "OpSuperSpread_c1_skips_b_plus_2",
+			code: []bytecode.Instr{
+				{
+					Op: bytecode.OpAppendK,
+					A:  4,
+					B:  0,
+					C:  0,
+				},
+				{
+					Op: bytecode.OpSuperSpread,
+					A:  0,
+					B:  2,
+					C:  1,
+				},
+				{
+					Op: bytecode.OpReturn,
+					A:  0,
+				},
+			},
+			candidate: 4,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, seals := compiler.ExclusiveReadsForTest(tc.code, []int32{tc.candidate}, false)
+			if len(seals) > 1 && seals[1]&1 != 0 {
+				t.Errorf("unexpected OpSeal emitted before instruction 1 (%s) for skipped operand r%d", tc.code[1].Op, tc.candidate)
+			}
+		})
+	}
+}
