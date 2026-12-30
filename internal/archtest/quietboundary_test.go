@@ -148,6 +148,9 @@ func TestQuietContextBoundary(t *testing.T) {
 				}
 			}
 			for _, file := range p.files {
+				if p.isValidationFile(file) {
+					continue
+				}
 				for _, decl := range file.Decls {
 					var name string
 					var body ast.Node

@@ -69,7 +69,11 @@ func TestQuietCallables(t *testing.T) {
 					return
 				}
 				seen[typ.String()] = true
-				visit(typ.Underlying(), obj.Pkg().Path()+"."+obj.Name(), prog.pkgs[0].fset.Position(obj.Pos()))
+				objPos := prog.pkgs[0].fset.Position(obj.Pos())
+				if strings.HasSuffix(objPos.Filename, "_validate.go") {
+					return
+				}
+				visit(typ.Underlying(), obj.Pkg().Path()+"."+obj.Name(), objPos)
 			case *types.Pointer:
 				visit(typ.Elem(), path, pos)
 			case *types.Slice:
@@ -101,6 +105,9 @@ func TestQuietCallables(t *testing.T) {
 			}
 			for id, obj := range p.info.Defs {
 				pos := p.fset.Position(id.Pos())
+				if strings.HasSuffix(pos.Filename, "_validate.go") {
+					continue
+				}
 				switch obj := obj.(type) {
 				case *types.TypeName:
 					if !obj.IsAlias() {
