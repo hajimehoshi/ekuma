@@ -105,6 +105,44 @@ func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list 
 	if maxParts == 0 {
 		return ErrTooManyParts
 	}
+	rem := dst.Limit - dst.Len()
+	checkLen := func(s wtf8.String) bool {
+		add := len(s)
+		if add >= 3 && s[0] == 0xED {
+			// A lone low surrogate can merge with a preceding lone high surrogate, saving 2 bytes.
+			add -= 2
+		}
+		if add > rem {
+			return false
+		}
+		rem -= add
+		return true
+	}
+	checkParts := 0
+	checkLit := func(s string) error {
+		if s == "" {
+			return nil
+		}
+		checkParts++
+		if checkParts > maxParts {
+			return ErrTooManyParts
+		}
+		//ekuma:bounded-wtf8 valid UTF-8 CLDR list literal
+		if !checkLen(wtf8.String(s)) {
+			return ErrOutputTooLong
+		}
+		return nil
+	}
+	checkElem := func(s wtf8.String) error {
+		checkParts++
+		if checkParts > maxParts {
+			return ErrTooManyParts
+		}
+		if !checkLen(s) {
+			return ErrOutputTooLong
+		}
+		return nil
+	}
 	parts := 0
 	writeLit := func(s string) error {
 		if s == "" {
@@ -136,6 +174,21 @@ func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list 
 	case 2:
 		p, sp := f.contextualSplit(f.pair, f.pairSplit, list[1])
 		if sp.ok {
+			if err := checkLit(sp.pre); err != nil {
+				return err
+			}
+			if err := checkElem(list[0]); err != nil {
+				return err
+			}
+			if err := checkLit(sp.mid); err != nil {
+				return err
+			}
+			if err := checkElem(list[1]); err != nil {
+				return err
+			}
+			if err := checkLit(sp.post); err != nil {
+				return err
+			}
 			if err := writeLit(sp.pre); err != nil {
 				return err
 			}
@@ -168,6 +221,12 @@ func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list 
 		}
 		//ekuma:bounded-loop deconstructed 2-element CLDR pattern has at most a handful of parts
 		for _, pt := range deconstructed {
+			if !checkLen(pt.Value) {
+				return ErrOutputTooLong
+			}
+		}
+		//ekuma:bounded-loop deconstructed 2-element CLDR pattern has at most a handful of parts
+		for _, pt := range deconstructed {
 			if !dst.TryWriteString(poller, pt.Value) {
 				return ErrOutputTooLong
 			}
@@ -184,6 +243,45 @@ func (f *Formatter) FormatTo(poller poll.Poller, dst *wtf8.LimitedBuilder, list 
 	var pacer poll.Pacer
 	defer pacer.Flush(poller)
 	last := len(list) - 1
+	// Pre-check part count and minimum byte length so oversized lists fail without allocating.
+	for i := range last {
+		pacer.Steps(poller, listPollWeight)
+		var sp splitPat
+		switch {
+		case i == 0:
+			sp = f.startSplit
+		case i < last-1:
+			sp = f.middleSplit
+		default:
+			sp = endSp
+		}
+		if err := checkLit(sp.pre); err != nil {
+			return err
+		}
+		if err := checkElem(list[i]); err != nil {
+			return err
+		}
+		if err := checkLit(sp.mid); err != nil {
+			return err
+		}
+	}
+	if err := checkElem(list[last]); err != nil {
+		return err
+	}
+	if err := checkLit(endSp.post); err != nil {
+		return err
+	}
+	if f.middleSplit.post != "" {
+		for range len(list) - 3 {
+			pacer.Steps(poller, listPollWeight)
+			if err := checkLit(f.middleSplit.post); err != nil {
+				return err
+			}
+		}
+	}
+	if err := checkLit(f.startSplit.post); err != nil {
+		return err
+	}
 	for i := range last {
 		pacer.Steps(poller, listPollWeight)
 		var sp splitPat

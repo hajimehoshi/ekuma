@@ -4,6 +4,8 @@
 /*---
 description: "RegExp backtracking stack overflow throws RangeError in the callee's realm and preserves native stack frames across quiet shortcuts"
 includes: [realm-assertions.js]
+flags: [noStrict, noRepeat]
+noRepeatReason: "each evaluation overflows the 2M-frame RegExp backtracking stack 16 times"
 ---*/
 
 const other = $262.createRealm();

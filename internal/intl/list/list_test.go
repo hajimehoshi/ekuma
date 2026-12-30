@@ -175,6 +175,24 @@ func TestFormatTo(t *testing.T) {
 	if err := fm.FormatTo(nil, &dst, in, 7); !errors.Is(err, list.ErrOutputTooLong) {
 		t.Errorf("FormatTo(Limit=13) error = %v, want %v", err, list.ErrOutputTooLong)
 	}
+	if dst.Cap() != 0 {
+		t.Errorf("FormatTo(Limit=13) allocated dst.Cap() = %d, want 0", dst.Cap())
+	}
+
+	// Merging a trailing high surrogate with a leading low surrogate shrinks the WTF-8 byte count
+	// by 2 bytes; the pre-check must not falsely reject an output that fits after merging.
+	narrow := list.NewFormatter(unicodeversion.Default(), "ja-JP", "unit", "narrow")
+	pair := []wtf8.String{
+		wtf8.FromUTF16([]uint16{0xD83D}),
+		wtf8.FromUTF16([]uint16{0xDE00}),
+	}
+	dst = wtf8.LimitedBuilder{Limit: 4}
+	if err := narrow.FormatTo(nil, &dst, pair, 2); err != nil {
+		t.Errorf("FormatTo surrogate merge at exact limit error = %v", err)
+	}
+	if got, want := dst.String(), wtf8.String("\U0001F600"); got != want {
+		t.Errorf("FormatTo surrogate merge = %q, want %q", got, want)
+	}
 
 	var polled bool
 	large := make([]wtf8.String, 10000)
