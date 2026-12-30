@@ -2615,3 +2615,172 @@ func TestRegExpAllocCharging(t *testing.T) {
 		}
 	})
 }
+
+type cancelAllocPoller struct {
+	allocChargePoller
+	maxPolls int
+	sentinel any
+}
+
+func (p *cancelAllocPoller) Poll() {
+	p.polls++
+	if p.maxPolls > 0 && p.polls >= p.maxPolls {
+		panic(p.sentinel)
+	}
+}
+
+func (p *cancelAllocPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+	p.totalCharged += bytes
+	for p.charged >= poll.Interval {
+		p.charged -= poll.Interval
+		p.Poll()
+	}
+}
+
+func TestClassSetUnionCloneAndMergeAllocAndCancel(t *testing.T) {
+	n := 4096
+	if limits.SmallAddressSpace {
+		n = 2048
+	}
+	buildDisj := func(prefix byte, count int) string {
+		var sb strings.Builder
+		sb.WriteString(`\q{`)
+		for i := range count {
+			if i > 0 {
+				sb.WriteByte('|')
+			}
+			sb.WriteByte(prefix)
+			sb.WriteByte(byte('a' + (i>>12)&0xf))
+			sb.WriteByte(byte('a' + (i>>8)&0xf))
+			sb.WriteByte(byte('a' + (i>>4)&0xf))
+			sb.WriteByte(byte('a' + i&0xf))
+		}
+		sb.WriteByte('}')
+		return sb.String()
+	}
+
+	left := buildDisj('x', n)
+	right := buildDisj('y', n)
+	unionPat := wtf8.String("[" + left + right + "]")
+	propUnionPat := wtf8.String(`[\p{RGI_Emoji}` + right + "]")
+
+	for _, tc := range []struct {
+		name  string
+		pat   wtf8.String
+		match wtf8.String
+	}{
+		{
+			name:  "two_q_disjunctions",
+			pat:   unionPat,
+			match: "yaaaa",
+		},
+		{
+			name:  "string_property_and_q",
+			pat:   propUnionPat,
+			match: "yaaaa",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var p allocChargePoller
+			re, err := regexp.Compile(&p, unicodeversion.Default(), tc.pat, regexp.FlagUnicodeSets)
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			if p.polls < 2 {
+				t.Errorf("polls = %d, want >= 2", p.polls)
+			}
+			if p.totalCharged < poll.Interval {
+				t.Errorf("totalCharged = %d, want >= %d", p.totalCharged, poll.Interval)
+			}
+			var m regexp.Matcher
+			if got := mustMatch(t, re, nil, &m, tc.match, 0); got == nil {
+				t.Errorf("expected match for %q, got nil", tc.match)
+			}
+
+			sentinel := struct{}{}
+			cp := cancelAllocPoller{
+				maxPolls: 2,
+				sentinel: sentinel,
+			}
+			var canceled bool
+			func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if r == sentinel {
+							canceled = true
+							return
+						}
+						panic(r)
+					}
+				}()
+				_, _ = regexp.Compile(&cp, unicodeversion.Default(), tc.pat, regexp.FlagUnicodeSets)
+			}()
+			if !canceled {
+				t.Errorf("Compile did not cancel after %d polls (polls=%d)", cp.maxPolls, cp.polls)
+			}
+		})
+	}
+}
+
+func TestClassSetDiscardedStringsEnforceMaxRegExpNodes(t *testing.T) {
+	t.Run("q_disjunction_intersect_empty", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString(`[\q{`)
+		for i := range limits.MaxRegExpNodes + 1 {
+			if i > 0 {
+				sb.WriteByte('|')
+			}
+			sb.WriteString("aa")
+		}
+		sb.WriteString(`}&&[]]`)
+		pat := wtf8.String(sb.String())
+
+		if err := regexp.Validate(nil, unicodeversion.Default(), pat, "v"); err == nil {
+			t.Error("Validate: expected error exceeding MaxRegExpNodes, got nil")
+		}
+		if _, err := regexp.Compile(nil, unicodeversion.Default(), pat, regexp.FlagUnicodeSets); err == nil {
+			t.Error("Compile: expected error exceeding MaxRegExpNodes, got nil")
+		}
+	})
+
+	t.Run("negated_class_with_discarded_q_disjunction", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString(`[^[\q{`)
+		for i := range limits.MaxRegExpNodes + 1 {
+			if i > 0 {
+				sb.WriteByte('|')
+			}
+			sb.WriteString("aa")
+		}
+		sb.WriteString(`}&&[]]]`)
+		pat := wtf8.String(sb.String())
+
+		if err := regexp.Validate(nil, unicodeversion.Default(), pat, "v"); err == nil {
+			t.Error("Validate: expected error exceeding MaxRegExpNodes, got nil")
+		}
+		if _, err := regexp.Compile(nil, unicodeversion.Default(), pat, regexp.FlagUnicodeSets); err == nil {
+			t.Error("Compile: expected error exceeding MaxRegExpNodes, got nil")
+		}
+	})
+
+	t.Run("q_disjunction_subtract_self", func(t *testing.T) {
+		var sb strings.Builder
+		sb.WriteString(`[\q{`)
+		for i := range limits.MaxRegExpNodes + 1 {
+			if i > 0 {
+				sb.WriteByte('|')
+			}
+			sb.WriteString("aa")
+		}
+		sb.WriteString(`}--\q{aa}]`)
+		pat := wtf8.String(sb.String())
+
+		if err := regexp.Validate(nil, unicodeversion.Default(), pat, "v"); err == nil {
+			t.Error("Validate: expected error exceeding MaxRegExpNodes, got nil")
+		}
+		if _, err := regexp.Compile(nil, unicodeversion.Default(), pat, regexp.FlagUnicodeSets); err == nil {
+			t.Error("Compile: expected error exceeding MaxRegExpNodes, got nil")
+		}
+	})
+}

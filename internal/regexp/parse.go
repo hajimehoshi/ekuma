@@ -5,7 +5,6 @@ package regexp
 
 import (
 	"cmp"
-	"maps"
 	"math"
 	"slices"
 
@@ -1705,6 +1704,7 @@ type classValue struct {
 	strs              map[string][]rune
 	mayContainStrings bool
 	hasSet            bool
+	eagerNodes        int
 }
 
 func strKey(s []rune, poller poll.Poller) string {
@@ -1719,6 +1719,11 @@ func strKey(s []rune, poller poll.Poller) string {
 	return string(b)
 }
 
+type strMapEntry struct {
+	k string
+	v []rune
+}
+
 func (v *classValue) addString(s []rune, poller poll.Poller) {
 	if len(s) == 1 {
 		v.set = appendCharged(poller, v.set, s[0])
@@ -1728,11 +1733,36 @@ func (v *classValue) addString(s []rune, poller poll.Poller) {
 	if v.strs == nil {
 		v.strs = map[string][]rune{}
 	}
-	poll.BeforeAllocFor[struct {
-		k string
-		v []rune
-	}](poller, 1)
-	v.strs[strKey(s, poller)] = s
+	k := strKey(s, poller)
+	if _, ok := v.strs[k]; !ok {
+		poll.BeforeAllocFor[strMapEntry](poller, 1)
+	}
+	v.strs[k] = s
+}
+
+func (p *parser) cloneStrMap(src map[string][]rune) map[string][]rune {
+	precharged := min(len(src), poll.AllocLimit[strMapEntry]())
+	dst := poll.MakeMap[string, []rune](p.poller, precharged)
+	i := 0
+	for k, s := range src {
+		p.step(1)
+		if i >= precharged {
+			poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+		}
+		dst[k] = s
+		i++
+	}
+	return dst
+}
+
+func (p *parser) mergeStrMap(dst, src map[string][]rune) {
+	for k, s := range src {
+		p.step(1)
+		if _, ok := dst[k]; !ok {
+			poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+		}
+		dst[k] = s
+	}
 }
 
 func (p *parser) fold() bool {
@@ -1779,11 +1809,10 @@ func (p *parser) parseClassSetExpression() classValue {
 	// Clone acc.strs lazily only if another operand also contributes strings.
 	acc := first
 	strsCloned := false
-	if !p.validateOnly {
-		p.step(len(acc.set) + 1)
-		poll.BeforeAllocFor[rune](p.poller, len(acc.set))
-		//ekuma:bounded-stdlib clones character class set/strings after calling p.step
-		acc.set = slices.Clone(acc.set)
+	if !p.validateOnly && len(acc.set) > 0 {
+		dst := poll.MakeSlice[rune](p.poller, len(acc.set))
+		poll.Copy(p.poller, dst, acc.set)
+		acc.set = dst
 	}
 	var scratch []charRange
 	compactAt := max(charSetCompactThreshold, len(acc.set)*2)
@@ -1798,6 +1827,7 @@ func (p *parser) parseClassSetExpression() classValue {
 		b, _ := p.classSetOperandOrRange()
 		acc.mayContainStrings = acc.mayContainStrings || b.mayContainStrings
 		acc.hasSet = acc.hasSet || b.hasSet
+		acc.eagerNodes += b.eagerNodes
 		if !p.validateOnly {
 			p.step(len(b.set) + 1)
 			if len(acc.set)+len(b.set) > cap(acc.set) {
@@ -1811,21 +1841,14 @@ func (p *parser) parseClassSetExpression() classValue {
 		}
 		if len(b.strs) > 0 {
 			if acc.strs == nil {
-				acc.strs = poll.MakeMap[string, []rune](p.poller, len(b.strs))
-				strsCloned = true
-			} else if !strsCloned {
-				p.step(len(acc.strs) + 1)
-				poll.BeforeAllocFor[struct {
-					k string
-					v []rune
-				}](p.poller, len(acc.strs))
-				//ekuma:bounded-stdlib clones character class set/strings after calling p.step
-				acc.strs = maps.Clone(acc.strs)
-				strsCloned = true
-			}
-			for k, s := range b.strs {
-				p.step(1)
-				acc.strs[k] = s
+				acc.strs = b.strs
+				strsCloned = false
+			} else {
+				if !strsCloned {
+					acc.strs = p.cloneStrMap(acc.strs)
+					strsCloned = true
+				}
+				p.mergeStrMap(acc.strs, b.strs)
 			}
 		}
 	}
@@ -1872,6 +1895,7 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 			}
 		}
 	}
+	out.eagerNodes = min(len(out.strs), max(a.eagerNodes, b.eagerNodes))
 	return out
 }
 
@@ -1903,6 +1927,7 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 			}
 		}
 	}
+	out.eagerNodes = min(len(out.strs), a.eagerNodes)
 	return out
 }
 
@@ -2041,6 +2066,8 @@ func (p *parser) classStringDisjunction() classValue {
 	p.pos++
 	var v classValue
 	var cur []rune
+	var scratch []charRange
+	compactAt := charSetCompactThreshold
 	for {
 		p.step(1)
 		if p.eof() {
@@ -2051,12 +2078,16 @@ func (p *parser) classStringDisjunction() classValue {
 			p.pos++
 			p.addClassString(&v, cur)
 			if !p.validateOnly {
-				v.set = v.set.normalize(p.poller)
+				v.set = v.set.normalizeInto(p.poller, &scratch)
 			}
 			return v
 		case '|':
 			p.pos++
 			p.addClassString(&v, cur)
+			if !p.validateOnly && len(v.set) >= compactAt {
+				v.set = v.set.normalizeInto(p.poller, &scratch)
+				compactAt = max(charSetCompactThreshold, len(v.set)*2)
+			}
 			cur = nil
 			continue
 		}
@@ -2072,6 +2103,8 @@ func (p *parser) classStringDisjunction() classValue {
 func (p *parser) addClassString(v *classValue, s []rune) {
 	if len(s) != 1 {
 		v.mayContainStrings = true
+		p.charge(1, 0)
+		v.eagerNodes++
 	} else {
 		v.hasSet = true
 		if p.validateOnly {
@@ -2185,14 +2218,15 @@ func (p *parser) chargeStringPropData(data *stringPropData) {
 	p.charge(nodes, insts)
 }
 
-// chargeClassValue charges the AST nodes and instructions for a v-flag class value.
+// chargeClassValue charges the remaining AST nodes and instructions for a v-flag class value.
+// String alternatives from \q{...} are charged eagerly in addClassString and tracked in v.eagerNodes.
 func (p *parser) chargeClassValue(v classValue) {
 	if len(v.strs) == 0 {
 		p.charge(1, 1)
 		return
 	}
 	subs := 0
-	nodes := 2 // opGroup + opAlt
+	nodes := 2 + max(0, len(v.strs)-v.eagerNodes) // opGroup + opAlt + uncharged strings
 	insts := 0
 	hasEmpty := false
 	for _, s := range v.strs {
@@ -2202,11 +2236,9 @@ func (p *parser) chargeClassValue(v classValue) {
 			hasEmpty = true
 		case 1:
 			subs++
-			nodes++
 			insts++
 		default:
 			subs++
-			nodes++
 			insts += p.litInsts(s)
 		}
 	}
@@ -2217,7 +2249,6 @@ func (p *parser) chargeClassValue(v classValue) {
 	}
 	if hasEmpty {
 		subs++
-		nodes++
 	}
 	if subs > 1 {
 		insts += 2 * (subs - 1)
