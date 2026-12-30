@@ -568,6 +568,85 @@ func TestScriptErrorReentryInPureCallback(t *testing.T) {
 	}
 }
 
+func TestInstanceOfBoundaryOrder(t *testing.T) {
+	t.Run("PureCallbackWithForeignTarget", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		v := vm1.Global()
+		foreignCtor, err := vm2.Global().Get(t.Context(), "Object")
+		if err != nil {
+			t.Fatal(err)
+		}
+		vm1.SetClock(func() time.Time {
+			_, _ = v.InstanceOf(t.Context(), foreignCtor)
+			return time.Time{}
+		})
+		if got := recoverHostPanic(func() { evalScript(t.Context(), &vm1, "Date.now()") }); got != "ekuma: SetClock or SetRandomSource callback cannot call into VM" {
+			t.Errorf("panic = %v, want reentry panic", got)
+		}
+		checkUnusable(t, func() { vm1.Global() })
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("ForeignTargetHostOrder", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		v := vm1.Global()
+		foreignTarget := vm2.ValueOf("foreign-target")
+		if got := recoverHostPanic(func() { _, _ = v.InstanceOf(t.Context(), foreignTarget) }); got != "ekuma: value belongs to another VM: foreign-target" {
+			t.Errorf("panic = %v, want foreign target panic", got)
+		}
+		assertVMUsable(t, &vm1)
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("NestedStopChecksReceiverFirst", func(t *testing.T) {
+		var vm1, vm2 ekuma.VM
+		v := vm1.Global()
+		foreignCtor, err := vm2.Global().Get(t.Context(), "Object")
+		if err != nil {
+			t.Fatal(err)
+		}
+		child, cancel := context.WithCancel(t.Context())
+		cancel()
+		var instErr error
+		trigger := vm1.FuncOf("trigger", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			if _, err := v.Get(child, "x"); !errors.Is(err, context.Canceled) {
+				t.Fatalf("nested Get err = %v, want context.Canceled", err)
+			}
+			_, instErr = v.InstanceOf(ctx, foreignCtor)
+			return nil, nil
+		})
+		if _, err := trigger.Invoke(t.Context()); !errors.Is(err, context.Canceled) {
+			t.Errorf("Invoke err = %v, want context.Canceled", err)
+		}
+		if !errors.Is(instErr, context.Canceled) {
+			t.Errorf("InstanceOf err = %v, want context.Canceled", instErr)
+		}
+		assertVMUsable(t, &vm2)
+	})
+
+	t.Run("PrimitiveReceiver", func(t *testing.T) {
+		var vm ekuma.VM
+		ctx := t.Context()
+		ctor, err := vm.Global().Get(ctx, "Object")
+		if err != nil {
+			t.Fatal(err)
+		}
+		customCtor, err := runScript(ctx, &vm, "has-instance.js", `({ [Symbol.hasInstance](x) { return x === undefined; } })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := vm.ValueOf(1).InstanceOf(ctx, ctor); err != nil || ok {
+			t.Errorf("1 instanceof Object = (%v, %v), want (false, nil)", ok, err)
+		}
+		if ok, err := ekuma.Undefined().InstanceOf(ctx, ctor); err != nil || ok {
+			t.Errorf("undefined instanceof Object = (%v, %v), want (false, nil)", ok, err)
+		}
+		if ok, err := ekuma.Undefined().InstanceOf(ctx, customCtor); err != nil || !ok {
+			t.Errorf("undefined instanceof customCtor = (%v, %v), want (true, nil)", ok, err)
+		}
+	})
+}
+
 func TestForeignOwnerInPureCallback(t *testing.T) {
 	var owner, other ekuma.VM
 	obj := owner.Global()
@@ -1259,6 +1338,16 @@ func TestShadowRealmHostAPIIsolation(t *testing.T) {
 				name: "Value.InstanceOf",
 				call: func(_ *ekuma.VM, _ *ekuma.Realm, outerObj, _, _, shadowCtor ekuma.Value) {
 					_, _ = outerObj.InstanceOf(ctx, shadowCtor)
+				},
+			},
+			{
+				name: "Value.InstanceOf shadow receiver",
+				call: func(vm *ekuma.VM, _ *ekuma.Realm, _, shadowObj, _, _ ekuma.Value) {
+					outerCtor, err := vm.Global().Get(ctx, "Object")
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, _ = shadowObj.InstanceOf(ctx, outerCtor)
 				},
 			},
 			{

@@ -305,6 +305,7 @@ type valueReceiverKind uint8
 const (
 	valueReceiverProperty valueReceiverKind = iota
 	valueReceiverFunction
+	valueReceiverInstanceOf
 )
 
 // resultContext returns v's creation realm context for operations on v, or fallback when v has none.
@@ -513,10 +514,10 @@ func (v Value) invoke(ctx context.Context, method string, construct bool, this V
 // belongs to a different VM from t.
 func (v Value) InstanceOf(ctx context.Context, t Value) (bool, error) {
 	r, err := enterContext(ctx, entrySpec{
-		receiver:    t,
-		direct:      v,
+		receiver:    v,
+		direct:      t,
 		valueMethod: "Value.InstanceOf",
-		valueKind:   valueReceiverProperty,
+		valueKind:   valueReceiverInstanceOf,
 	}, func(_ *VM, cx *engine.ExecutionContext) (value.Value, error) {
 		return cx.HostInstanceOf(v.value, t.value)
 	})

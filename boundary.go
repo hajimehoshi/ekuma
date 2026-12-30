@@ -196,7 +196,14 @@ func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engin
 		}
 	}
 	if spec.valueMethod != "" {
-		if spec.receiver.owner() == nil || spec.receiver.value.IsSymbol() || (spec.valueKind == valueReceiverFunction && spec.receiver.Type() != TypeFunction) {
+		if spec.valueKind == valueReceiverInstanceOf {
+			if spec.direct.owner() == nil || spec.direct.value.IsSymbol() {
+				return Value{}, &ValueError{
+					Method: spec.valueMethod,
+					Type:   spec.direct.Type(),
+				}
+			}
+		} else if spec.receiver.owner() == nil || spec.receiver.value.IsSymbol() || (spec.valueKind == valueReceiverFunction && spec.receiver.Type() != TypeFunction) {
 			return Value{}, &ValueError{
 				Method: spec.valueMethod,
 				Type:   spec.receiver.Type(),
@@ -213,9 +220,12 @@ func enterContext(ctx context.Context, spec entrySpec, fn func(vm *VM, cx *engin
 	}
 	cx := spec.cx
 	if cx == nil {
-		if spec.valueMethod != "" {
+		switch {
+		case spec.valueKind == valueReceiverInstanceOf:
+			cx = spec.direct.resultContext(vm.hostContext())
+		case spec.valueMethod != "":
 			cx = spec.receiver.resultContext(vm.hostContext())
-		} else {
+		default:
 			cx = vm.hostContext()
 		}
 	}
@@ -327,6 +337,7 @@ func (vm *VM) checkEntryShadowRealm(cx *engine.ExecutionContext, spec entrySpec)
 	if cx == nil {
 		return
 	}
+	vm.acceptValue(cx, spec.receiver)
 	vm.acceptValue(cx, spec.direct)
 	if spec.hasSingleArg {
 		if v, ok := spec.singleArg.(Value); ok {
