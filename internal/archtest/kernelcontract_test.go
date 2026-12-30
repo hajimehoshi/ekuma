@@ -332,6 +332,7 @@ func analyzeNoPollRoots(t *testing.T, prog *program, roots []*types.Func, cfg no
 			"Append",
 			"AppendCap",
 			"AppendSlice",
+			"AppendString",
 			"ShrinkSlice",
 			"ShrinkMap",
 			"Copy",

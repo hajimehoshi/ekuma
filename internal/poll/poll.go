@@ -240,6 +240,14 @@ func AppendSlice[T any](p Poller, s []T, elems ...T) []T {
 	return append(s, elems...)
 }
 
+// AppendString appends str to s, polling before reallocation growth.
+func AppendString[S ~string](p Poller, s []byte, str S) []byte {
+	if len(str) > cap(s)-len(s) {
+		BeforeAllocFor[byte](p, max(len(s)+len(str), cap(s)*2))
+	}
+	return append(s, str...)
+}
+
 //go:noinline
 func growSlice[T any](p Poller, s []T, maxCap int) []T {
 	var newCap int

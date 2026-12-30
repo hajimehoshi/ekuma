@@ -451,6 +451,22 @@ func TestAppendAllocPolling(t *testing.T) {
 			t.Errorf("polls = 0, want > 0")
 		}
 	})
+
+	t.Run("AppendString", func(t *testing.T) {
+		dp := &debtPoller{}
+		var s []byte
+		const chunk = "abcd"
+		want := poll.Interval + len(chunk)
+		for len(s) < want {
+			s = poll.AppendString(dp, s, chunk)
+		}
+		if len(s) < want {
+			t.Errorf("len(s) = %d, want >= %d", len(s), want)
+		}
+		if dp.polls == 0 {
+			t.Errorf("polls = 0, want > 0")
+		}
+	})
 }
 
 func TestCompareStringAndEqualString(t *testing.T) {
