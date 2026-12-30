@@ -8,7 +8,9 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 )
 
@@ -144,5 +146,32 @@ func TestWeakWatcherListHysteresisSweepAndDrain(t *testing.T) {
 		t.Errorf("after Drain: len=%d cap=%d, want 0, 0", n, c)
 	}
 	runtime.KeepAlive(first)
+	runtime.KeepAlive(kept)
+}
+
+func TestWeakWatcherListAddAllocCharging(t *testing.T) {
+	t.Parallel()
+
+	type watcher struct {
+		id int
+	}
+
+	var polls int
+	p := poll.Func(func() {
+		polls++
+	})
+
+	var list engine.TestWeakWatcherList[watcher]
+	n := poll.AllocLimit[weak.Pointer[watcher]]() + 2
+	kept := make([]*watcher, n)
+	for i := range n {
+		kept[i] = &watcher{
+			id: i,
+		}
+		list.Add(p, kept[i])
+	}
+	if polls == 0 {
+		t.Errorf("polls = 0 after adding %d live watchers (> AllocLimit), want > 0", n)
+	}
 	runtime.KeepAlive(kept)
 }

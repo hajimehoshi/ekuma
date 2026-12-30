@@ -39,7 +39,7 @@ func (l *weakWatcherList[T]) add(p poll.Poller, v *T) {
 			l.swept = len(l.rest)/2 + minWeakWatcherSweep
 		}
 	}
-	l.rest = append(l.rest, weak.Make(v))
+	l.rest = poll.Append(p, l.rest, weak.Make(v))
 }
 
 func (l *weakWatcherList[T]) sweep(p poll.Poller, epoch uint32) {
