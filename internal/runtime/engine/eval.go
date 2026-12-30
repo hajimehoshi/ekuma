@@ -886,7 +886,8 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 				}
 			}
 			cx.FinishPollAt(int64(len(args) - 1))
-			params = b.String()
+			//ekuma:bounded-wtf8 canonical WTF-8 from LimitedBuilder.BackedString
+			params = wtf8.String(b.BackedString(cx).Str)
 			body = cx.ToString(args[len(args)-1])
 		}
 	}

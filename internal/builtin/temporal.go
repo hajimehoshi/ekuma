@@ -232,7 +232,7 @@ func matchTemporalOption(cx *engine.ExecutionContext, name string, values []stri
 	if i := slices.Index(values, string(raw)); i >= 0 {
 		return i
 	}
-	cx.ThrowRangeError(cx.DisplayString(cx.NewString(raw)) + " is not a valid value for " + name)
+	cx.ThrowRangeError(wtf8.DisplayUTF8(raw) + " is not a valid value for " + name)
 	return 0
 }
 
@@ -314,7 +314,7 @@ func getUnitOption(cx *engine.ExecutionContext, opts *value.Object, key string, 
 	raw := cx.ToString(v)
 	u, ok := temporal.UnitFromString(string(raw))
 	if !ok {
-		cx.ThrowRangeError(cx.DisplayString(cx.NewString(raw)) + " is not a valid value for " + key)
+		cx.ThrowRangeError(wtf8.DisplayUTF8(raw) + " is not a valid value for " + key)
 	}
 	return u
 }
@@ -471,8 +471,7 @@ func parseCalendarString(cx *engine.ExecutionContext, s string) string {
 		return r.Calendar
 	}
 	if !temporal.IsAnnotationValue(cx, s) {
-		//ekuma:bounded-wtf8 valid UTF-8 from requireString (ToValidUTF8Poll)
-		cx.ThrowRangeError("invalid calendar: " + cx.DisplayString(cx.NewString(wtf8.String(s))))
+		cx.ThrowRangeError("invalid calendar: " + wtf8.DisplayUTF8(s))
 	}
 	return s
 }

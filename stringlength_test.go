@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/hajimehoshi/ekuma"
 	"github.com/hajimehoshi/ekuma/internal/limits"
@@ -617,4 +618,176 @@ func TestStringConcatApplyLengthLimitAndEmptyParity(t *testing.T) {
 			t.Errorf("got %q, want %q", got, "ok")
 		}
 	})
+}
+
+func TestDateStringInvalidUTF8TimeZoneUnderTightLimit(t *testing.T) {
+	var vm ekuma.VM
+	// Eight consecutive invalid UTF-8 bytes collapse to one 3-byte U+FFFD on repair.
+	vm.SetTimeZone(time.FixedZone("\xff\xff\xff\xff\xff\xff\xff\xff", 0))
+
+	fullDate, err := runScript(t.Context(), &vm, "date-full.js", `new Date(0).toString()`)
+	if err != nil {
+		t.Fatalf("toString baseline: %v", err)
+	}
+	fullTime, err := runScript(t.Context(), &vm, "time-full.js", `new Date(0).toTimeString()`)
+	if err != nil {
+		t.Fatalf("toTimeString baseline: %v", err)
+	}
+
+	for _, tc := range []struct {
+		name string
+		expr string
+		want string
+	}{
+		{
+			name: "toString",
+			expr: `new Date(0).toString()`,
+			want: fullDate.String(),
+		},
+		{
+			name: "toTimeString",
+			expr: `new Date(0).toTimeString()`,
+			want: fullTime.String(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// Exact repaired byte length is strictly less than the unrepaired raw length.
+			prev := limits.SetStringLength(len(tc.want))
+			defer limits.SetStringLength(prev)
+
+			v, err := runScript(t.Context(), &vm, tc.name+".js", tc.expr)
+			if err != nil {
+				t.Fatalf("%s failed at exact repaired length %d: %v", tc.name, len(tc.want), err)
+			}
+			if got := v.String(); got != tc.want {
+				t.Errorf("%s = %q, want %q", tc.name, got, tc.want)
+			}
+
+			limits.SetStringLength(len(tc.want) - 1)
+			v, err = runScript(t.Context(), &vm, tc.name+"-overflow.js", `(() => {
+				try {
+					`+tc.expr+`;
+					return "no-throw";
+				} catch (e) {
+					return e instanceof RangeError ? "RangeError" : String(e);
+				}
+			})()`)
+			if err != nil {
+				t.Fatalf("%s overflow: %v", tc.name, err)
+			}
+			if got := v.String(); got != "RangeError" {
+				t.Errorf("%s at limit-1 = %q, want RangeError", tc.name, got)
+			}
+		})
+	}
+}
+
+func TestDiagnosticDisplayUnderShrunkStringLength(t *testing.T) {
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "setup-diag.js", `
+		var longBad = "x".repeat(40);
+		var longBadCal = "bad_cal_".repeat(6);
+		var longBadVar = "abc_".repeat(10);
+		var longNonASCII = "é".repeat(20);
+	`); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	prev := limits.SetStringLength(16)
+	defer limits.SetStringLength(prev)
+
+	v, err := runScript(t.Context(), &vm, "diag-shrunk.js", `(() => {
+		const cases = [
+			["temporal-option", () => Temporal.PlainDate.from({ year: 2020, month: 1, day: 1 }, { overflow: longBad })],
+			["temporal-unit", () => Temporal.PlainDate.from("2020-01-01").since("2020-01-02", { largestUnit: longBad })],
+			["temporal-calendar", () => Temporal.PlainDate.from({ year: 2020, month: 1, day: 1, calendar: longBadCal })],
+			["dtf-type-option", () => new Intl.DateTimeFormat("en", { calendar: longBad })],
+			["nf-currency", () => new Intl.NumberFormat("en", { style: "currency", currency: longBad })],
+			["nf-unit", () => new Intl.NumberFormat("en", { style: "unit", unit: longBad })],
+			["locale-tag", () => new Intl.Locale(longBad)],
+			["locale-subtag", () => new Intl.Locale("en", { language: longBad })],
+			["locale-variants-nonascii", () => new Intl.Locale("en", { variants: longNonASCII })],
+			["locale-variants-invalid", () => new Intl.Locale("en", { variants: longBadVar })],
+			["locale-type-option", () => new Intl.Locale("en", { calendar: longBad })],
+		];
+		for (const [label, fn] of cases) {
+			try {
+				fn();
+				return "no-throw:" + label;
+			} catch (e) {
+				if (!(e instanceof RangeError)) {
+					return "bad-type:" + label + ":" + e.name;
+				}
+				if (e.message === "invalid string length") {
+					return "masked:" + label;
+				}
+			}
+		}
+		return "ok";
+	})()`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := v.String(); got != "ok" {
+		t.Errorf("got %q, want %q", got, "ok")
+	}
+}
+
+func TestExistingStringOperationsUnderShrunkStringLength(t *testing.T) {
+	var vm ekuma.VM
+	if _, err := runScript(t.Context(), &vm, "setup-existing.js", `
+		var longPat = "a".repeat(30);
+		var re = new RegExp(longPat, "g");
+		var segStr = "hello world ".repeat(4);
+		var largeSegStr = "hello world ".repeat(400);
+		var repStr = "b".repeat(24);
+	`); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	prev := limits.SetStringLength(16)
+	defer limits.SetStringLength(prev)
+
+	v, err := runScript(t.Context(), &vm, "existing-shrunk.js", `(() => {
+		// F-19: RegExp constructor and compile from existing RegExp.
+		const re2 = new RegExp(re);
+		if (!re2.test(longPat)) return "regexp-clone-test";
+		const re3 = new RegExp(re, "i");
+		if (!re3.test(longPat)) return "regexp-clone-flags-test";
+		const target = /x/;
+		target.compile(re);
+		if (!target.test(longPat)) return "regexp-compile-test";
+
+		// F-20: Intl.Segmenter on existing small and large strings.
+		const seg = new Intl.Segmenter("en", { granularity: "word" });
+		const smallSegs = seg.segment(segStr);
+		const firstSmall = smallSegs.containing(0);
+		if (!firstSmall || firstSmall.segment !== "hello") return "segment-small-containing";
+		const largeSegs = seg.segment(largeSegStr);
+		const firstLarge = largeSegs.containing(0);
+		if (!firstLarge || firstLarge.segment !== "hello") return "segment-large-containing";
+
+		// F-21: String.prototype.repeat(1) on existing string longer than shrunk limit.
+		if (repStr.repeat(1) !== repStr) return "repeat-1";
+		if (repStr.repeat(0) !== "") return "repeat-0";
+		try {
+			repStr.repeat(2);
+			return "repeat-2-no-throw";
+		} catch (e) {
+			if (!(e instanceof RangeError)) return "repeat-2-bad-err";
+		}
+		try {
+			repStr.repeat(-1);
+			return "repeat-neg-no-throw";
+		} catch (e) {
+			if (!(e instanceof RangeError)) return "repeat-neg-bad-err";
+		}
+		return "ok";
+	})()`)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got := v.String(); got != "ok" {
+		t.Errorf("got %q, want %q", got, "ok")
+	}
 }

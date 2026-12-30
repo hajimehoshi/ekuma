@@ -128,8 +128,7 @@ func subtagOption(cx *engine.ExecutionContext, options *value.Object, name strin
 	}
 	l, ok := asciiLower(cx, s)
 	if !ok || !valid(l.Str) {
-		//ekuma:bounded-wtf8 ASCII option values validated by getOption
-		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
+		cx.ThrowRangeError(wtf8.DisplayUTF8(s) + " is not a valid value for " + name)
 	}
 	return l.Str
 }
@@ -212,8 +211,7 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	}
 	t, ok := locale.Parse(cx, tag)
 	if !ok {
-		//ekuma:bounded-wtf8 ASCII option values validated by getOption
-		cx.ThrowRangeError("invalid language tag: " + cx.DisplayString(cx.NewString(wtf8.String(tag))))
+		cx.ThrowRangeError("invalid language tag: " + wtf8.DisplayUTF8(tag))
 	}
 	t = t.Canonicalize(cx)
 
@@ -229,13 +227,11 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	if s, ok := getOption(cx, options, "variants"); ok {
 		l, ok := asciiLower(cx, s)
 		if !ok {
-			//ekuma:bounded-wtf8 ASCII option values validated by getOption
-			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
+			cx.ThrowRangeError(wtf8.DisplayUTF8(s) + " is not a valid value for variants")
 		}
 		vs, ok := parseVariants(cx, l.Str)
 		if !ok {
-			//ekuma:bounded-wtf8 ASCII option values validated by getOption
-			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for variants")
+			cx.ThrowRangeError(wtf8.DisplayUTF8(s) + " is not a valid value for variants")
 		}
 		t.Variants = vs
 	}
@@ -252,9 +248,8 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 		}
 		l, ok := asciiLower(cx, s)
 		if !ok || !localetag.IsType(cx, l.Str) {
-			//ekuma:bounded-wtf8 ASCII option values validated by getOption
 			//ekuma:bounded-alloc name is a static Intl.Locale option name
-			cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
+			cx.ThrowRangeError(wtf8.DisplayUTF8(s) + " is not a valid value for " + name)
 		}
 		kws = append(kws, locale.Keyword{
 			Key:   key,

@@ -16,6 +16,8 @@ import (
 // backedStringStrAllow lists functions audited to read wtf8.BackedString.Str directly outside
 // len/comparison/WriteString contexts.
 var backedStringStrAllow = map[string]string{
+	"builtin.formatDateString":                                "repaired timezone name is copied into formatted date string and not retained",
+	"builtin.regExpReplace":                                   "replacement text from LimitedBuilder.BackedString is copied into outer LimitedBuilder",
 	"builtin/intl.displayNamesData.of":                        "reads calendar code for lookup; passes BackedString to newBackedString",
 	"builtin/intl.newLocale":                                  "parses variants and keywords re-serialized by newLocaleData",
 	"builtin/intl.subtagOption":                               "validates bounded BCP 47 subtag option",
@@ -49,6 +51,7 @@ var backedStringStrAllow = map[string]string{
 	"numconv.FormatBigInt":                                    "string-returning wrapper around FormatBigIntBacked",
 	"runtime/engine.ExecutionContext.AffixString":             "string-returning helper for small error/format affixes",
 	"runtime/engine.ExecutionContext.BigIntToString":          "string-returning wrapper around BigIntToStringBacked",
+	"runtime/engine.ExecutionContext.CreateDynamicFunction":   "joined parameter list from LimitedBuilder.BackedString is parsed and not retained as a JS string",
 	"runtime/engine.ExecutionContext.HostString":              "clones small strings <= MinDetachBackingBytes before wrapping",
 	"runtime/engine.ExecutionContext.HostStringUnpolled":      "clones small strings <= MinDetachBackingBytes before wrapping",
 	"runtime/engine.ExecutionContext.compileEval":             "extracts eval source text slice",

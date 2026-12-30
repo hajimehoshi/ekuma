@@ -69,8 +69,17 @@ func (cx *ExecutionContext) RegExpInitialize(o *heap.Object, pattern, flags heap
 	if !flags.IsUndefined() {
 		r.Flags = cx.ToString(flags)
 	}
+	return cx.RegExpInitializeFromStrings(o, r.Pattern, r.Flags)
+}
+
+// RegExpInitializeFromStrings implements RegExpInitialize using existing source and flags
+// strings without re-checking the dynamic string length limit.
+func (cx *ExecutionContext) RegExpInitializeFromStrings(o *heap.Object, pattern, flags wtf8.String) *heap.Object {
 	st := heap.ObjectExtState(o).(*heap.RegExpState)
-	heap.ObjectSetExtState(o, cx.newRegExpState(r, st.Legacy(), st.Realm()))
+	heap.ObjectSetExtState(o, cx.newRegExpState(bytecode.RegExp{
+		Pattern: pattern,
+		Flags:   flags,
+	}, st.Legacy(), st.Realm()))
 	cx.Set(o, heap.NamedKey(cx.Key(heap.KeyLastIndex)), heap.Number(0))
 	return o
 }

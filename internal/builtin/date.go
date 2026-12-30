@@ -5,9 +5,11 @@ package builtin
 
 import (
 	"math"
+	"unicode/utf8"
 
 	"github.com/hajimehoshi/ekuma/internal/datetime"
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
@@ -69,6 +71,50 @@ func dateStringOffset(cx *engine.ExecutionContext, tz datetime.TimeZone, tv floa
 	return offset, name
 }
 
+func repairDateTimeZoneName(cx *engine.ExecutionContext, name string, maxBytes int) (wtf8.BackedString, bool) {
+	if maxBytes < 0 {
+		return wtf8.BackedString{}, false
+	}
+	var b poll.StringBuilder
+	var pacer poll.Pacer
+	var invalid bool
+	for i := 0; i < len(name); {
+		pacer.Step(cx)
+		if name[i] < utf8.RuneSelf {
+			if b.Len()+1 > maxBytes {
+				pacer.Flush(cx)
+				return wtf8.BackedString{}, false
+			}
+			b.AppendByte(cx, name[i])
+			invalid = false
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(name[i:])
+		if r == utf8.RuneError && size == 1 {
+			if !invalid {
+				if b.Len()+len("\uFFFD") > maxBytes {
+					pacer.Flush(cx)
+					return wtf8.BackedString{}, false
+				}
+				b.WriteString(cx, "\uFFFD")
+				invalid = true
+			}
+			i++
+			continue
+		}
+		if b.Len()+size > maxBytes {
+			pacer.Flush(cx)
+			return wtf8.BackedString{}, false
+		}
+		b.WriteString(cx, name[i:i+size])
+		invalid = false
+		i += size
+	}
+	pacer.Flush(cx)
+	return wtf8.FromStringBuilder(cx, &b), true
+}
+
 func formatDateString(cx *engine.ExecutionContext, method string, tv float64) value.Value {
 	tz := cx.DefaultTimeZone()
 	var s string
@@ -80,10 +126,17 @@ func formatDateString(cx *engine.ExecutionContext, method string, tv float64) va
 			format = datetime.TimeString
 		}
 		// Measure the fixed fields and parentheses before copying a long zone name.
+		// Repair invalid UTF-8 runs first when the raw name exceeds the remaining room,
+		// since collapsing invalid byte runs to U+FFFD can shorten the final string.
 		maxLen := limits.StringLength()
 		if len(name) > 0 && name[0] != '+' && name[0] != '-' && len(name) > max(0, maxLen-64) {
-			if len(name) > maxLen-len(format(cx, tv, offset, ""))-len(" ()") {
-				cx.ThrowRangeError("invalid string length")
+			avail := maxLen - len(format(cx, tv, offset, "")) - len(" ()")
+			if len(name) > avail {
+				repaired, ok := repairDateTimeZoneName(cx, name, avail)
+				if !ok {
+					cx.ThrowRangeError("invalid string length")
+				}
+				name = repaired.Str
 			}
 		}
 		s = format(cx, tv, offset, name)

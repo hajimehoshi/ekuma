@@ -247,8 +247,7 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts rtvalue.Value
 			cx.ThrowTypeError("currency is required with the currency style")
 		}
 	} else if !isWellFormedCurrencyCode(currency) {
-		//ekuma:bounded-wtf8 ASCII option values validated by getOption
-		cx.ThrowRangeError("invalid currency code: " + cx.DisplayString(cx.NewString(wtf8.String(currency))))
+		cx.ThrowRangeError("invalid currency code: " + wtf8.DisplayUTF8(currency))
 	}
 	currencyDisplay := getStringOption(cx, options, "currencyDisplay", "symbol", "code", "symbol", "narrowSymbol", "name")
 	currencySign := getStringOption(cx, options, "currencySign", "standard", "standard", "accounting")
@@ -258,8 +257,7 @@ func createNumberFormat(cx *engine.ExecutionContext, locales, opts rtvalue.Value
 			cx.ThrowTypeError("unit is required with the unit style")
 		}
 	} else if !isWellFormedUnitIdentifier(unit) {
-		//ekuma:bounded-wtf8 ASCII option values validated by getOption
-		cx.ThrowRangeError("invalid unit: " + cx.DisplayString(cx.NewString(wtf8.String(unit))))
+		cx.ThrowRangeError("invalid unit: " + wtf8.DisplayUTF8(unit))
 	}
 	unitDisplay := getStringOption(cx, options, "unitDisplay", "short", "short", "narrow", "long")
 	if o.Style == "currency" {

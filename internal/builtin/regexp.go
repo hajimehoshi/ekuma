@@ -581,12 +581,11 @@ func regExpConstructor(cx *engine.ExecutionContext, this value.Value, args []val
 	switch {
 	case pattern.IsObject() && pattern.Object().IsRegExpObject():
 		src, fl := pattern.Object().RegExpOriginal()
-		p = cx.NewString(src)
-		if flags.IsUndefined() {
-			f = cx.NewString(fl)
-		} else {
-			f = flags
+		o := cx.RegExpAlloc(nt)
+		if !flags.IsUndefined() {
+			fl = cx.ToString(flags)
 		}
+		return value.ObjectValue(cx.RegExpInitializeFromStrings(o, src, fl))
 	case patternIsRegExp:
 		p = cx.GetV(pattern, cx.Key(value.KeySource))
 		if flags.IsUndefined() {
@@ -656,7 +655,7 @@ func regExpCompile(cx *engine.ExecutionContext, this value.Value, args []value.V
 			cx.ThrowTypeError("cannot supply flags when constructing one RegExp from another")
 		}
 		src, fl := pattern.Object().RegExpOriginal()
-		p, f = cx.NewString(src), cx.NewString(fl)
+		return value.ObjectValue(cx.RegExpInitializeFromStrings(o, src, fl))
 	}
 	return value.ObjectValue(cx.RegExpInitialize(o, p, f))
 }
@@ -1106,7 +1105,8 @@ func regExpReplace(cx *engine.ExecutionContext, rx *value.Object, s value.Value,
 			if !named.IsUndefined() && hasDollar {
 				rb := wtf8.LimitedBuilder{Limit: limits.StringLength()}
 				subst.write(cx, &rb, matched, position, end, subCaptures, named)
-				replacement := rb.String()
+				//ekuma:bounded-wtf8 canonical WTF-8 from LimitedBuilder.BackedString
+				replacement := wtf8.String(rb.BackedString(cx).Str)
 				if !trySyncBuilderLimit(&b) || !b.TryWriteString(cx, s.Substring(cx, next, position)) || !b.TryWriteString(cx, replacement) {
 					next = -1
 				} else {

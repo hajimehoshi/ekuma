@@ -477,12 +477,12 @@ func stringRepeat(cx *engine.ExecutionContext, this value.Value, args []value.Va
 	if byteLength == 0 {
 		return cx.NewString("")
 	}
+	if n == 1 {
+		return s
+	}
 	maxLen := limits.StringLength()
 	if n > float64(maxLen) {
 		cx.ThrowRangeError("invalid string length")
-	}
-	if n == 1 {
-		return s
 	}
 	if repeated, ok := cx.RepeatShort(s, int(n)); ok {
 		return repeated

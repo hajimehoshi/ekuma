@@ -85,8 +85,7 @@ func typeOption(cx *engine.ExecutionContext, options *value.Object, name string)
 	}
 	c, okASCII := asciiLower(cx, s)
 	if !okASCII || !localetag.IsType(cx, c.Str) {
-		//ekuma:bounded-wtf8 ASCII option values validated by getOption
-		cx.ThrowRangeError(cx.DisplayString(cx.NewString(wtf8.String(s))) + " is not a valid value for " + name)
+		cx.ThrowRangeError(wtf8.DisplayUTF8(s) + " is not a valid value for " + name)
 	}
 	return c.Str, true
 }
