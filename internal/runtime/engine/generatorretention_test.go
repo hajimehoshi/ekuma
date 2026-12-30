@@ -1545,3 +1545,162 @@ func TestGeneratorCloseValueClearedOnCaughtFinallyThrow(t *testing.T) {
 		if (!end.done || end.value !== "done") throw new Error("unexpected completion: " + end.value);
 	`)
 }
+
+func TestSuspendedReleasesExitedBlockIteratorsAndEvalDefs(t *testing.T) {
+	for _, padRegs := range []int{0, 70} {
+		t.Run(fmt.Sprintf("NumRegsPad%d", padRegs), func(t *testing.T) {
+			cx := newTestContext(t)
+			var tracked []weak.Pointer[heap.Object]
+			defineTrackAll(cx, &tracked)
+
+			var pad strings.Builder
+			for i := range padRegs {
+				fmt.Fprintf(&pad, "let pad%d = %d;\n", i, i)
+			}
+
+			// 1. Generator: exited block, completed for-of, for-in, and pair-destructuring for-of.
+			evalHelperTestScript(t, cx, "gen-tighten.js", fmt.Sprintf(`
+				function* gen() {
+					%s
+					let sum = 0;
+					{
+						let dead = track({ v: 1 });
+						sum += dead.v;
+					}
+					for (const item of [track({ v: 2 })]) {
+						sum += item.v;
+					}
+					const obj = track({ a: 3 });
+					for (const k in obj) {
+						sum += obj[k];
+					}
+					const m = new Map([[track({ v: 4 }), track({ v: 5 })]]);
+					for (const [k, v] of m) {
+						sum += k.v + v.v;
+					}
+					yield sum;
+					return sum + 1;
+				}
+				var g = gen();
+				var r1 = g.next();
+				if (r1.value !== 15 || r1.done) throw new Error("unexpected first yield: " + r1.value);
+			`, pad.String()))
+
+			waitForAllWeakNil(t, tracked, "generator dead locals and iterators across yield")
+
+			evalHelperTestScript(t, cx, "gen-tighten2.js", `
+				var r2 = g.next();
+				if (r2.value !== 16 || !r2.done) throw new Error("unexpected return: " + r2.value);
+			`)
+
+			// 2. Generator: dead exited-block register reused as OpCallEval / OpCallEvalSpread destination.
+			tracked = nil
+			evalHelperTestScript(t, cx, "gen-evaldef.js", fmt.Sprintf(`
+				function* genEval() {
+					%s
+					let sum = 0;
+					{
+						let dead1 = track({ v: 1 });
+						let dead2 = track({ v: 2 });
+						sum += dead1.v + dead2.v;
+					}
+					yield sum;
+					const args = ["20"];
+					return sum + eval("10") + eval(...args);
+				}
+				var ge = genEval();
+				var re1 = ge.next();
+				if (re1.value !== 3 || re1.done) throw new Error("unexpected eval yield: " + re1.value);
+			`, pad.String()))
+
+			waitForAllWeakNil(t, tracked, "generator dead locals before OpCallEval/OpCallEvalSpread")
+
+			evalHelperTestScript(t, cx, "gen-evaldef2.js", `
+				var re2 = ge.next();
+				if (re2.value !== 33 || !re2.done) throw new Error("unexpected eval return: " + re2.value);
+			`)
+
+			// 3. Async function: exited block, completed iterators, and OpCallEval/OpCallEvalSpread across await.
+			tracked = nil
+			evalHelperTestScript(t, cx, "async-tighten.js", fmt.Sprintf(`
+				var resolveP;
+				var pending = new Promise(r => { resolveP = r; });
+				async function run() {
+					%s
+					let sum = 0;
+					{
+						let dead = track({ v: 1 });
+						sum += dead.v;
+					}
+					for (const item of [track({ v: 2 })]) {
+						sum += item.v;
+					}
+					const obj = track({ a: 3 });
+					for (const k in obj) {
+						sum += obj[k];
+					}
+					const m = new Map([[track({ v: 4 }), track({ v: 5 })]]);
+					for (const [k, v] of m) {
+						sum += k.v + v.v;
+					}
+					let awaited = await pending;
+					return sum + awaited;
+				}
+				var out = run();
+			`, pad.String()))
+			if _, err := cx.RunJobs(); err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+
+			waitForAllWeakNil(t, tracked, "async function dead locals and iterators across await")
+
+			evalHelperTestScript(t, cx, "async-tighten2.js", `
+				var asyncRes = 0;
+				out.then(v => { asyncRes = v; });
+				resolveP(100);
+			`)
+			if _, err := cx.RunJobs(); err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+			evalHelperTestScript(t, cx, "async-tighten3.js", `
+				if (asyncRes !== 115) throw new Error("unexpected async result: " + asyncRes);
+			`)
+
+			tracked = nil
+			evalHelperTestScript(t, cx, "async-evaldef.js", fmt.Sprintf(`
+				var resolveP2;
+				var pending2 = new Promise(r => { resolveP2 = r; });
+				async function runEval() {
+					%s
+					let sum = 0;
+					{
+						let dead1 = track({ v: 1 });
+						let dead2 = track({ v: 2 });
+						sum += dead1.v + dead2.v;
+					}
+					let awaited = await pending2;
+					const args = ["20"];
+					return sum + awaited + eval("10") + eval(...args);
+				}
+				var out2 = runEval();
+			`, pad.String()))
+			if _, err := cx.RunJobs(); err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+
+			waitForAllWeakNil(t, tracked, "async function dead locals before OpCallEval/OpCallEvalSpread")
+
+			evalHelperTestScript(t, cx, "async-evaldef2.js", `
+				var asyncEvalRes = 0;
+				out2.then(v => { asyncEvalRes = v; });
+				resolveP2(100);
+			`)
+			if _, err := cx.RunJobs(); err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+			evalHelperTestScript(t, cx, "async-evaldef3.js", `
+				if (asyncEvalRes !== 133) throw new Error("unexpected async eval result: " + asyncEvalRes);
+			`)
+		})
+	}
+}

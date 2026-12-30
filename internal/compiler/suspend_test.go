@@ -183,3 +183,155 @@ function* g() {
 		t.Errorf("OpYield ceiling C = %d, want <= 2 (NumRegs=%d)", yieldC, gen.NumRegs)
 	}
 }
+
+func TestOpenUpvalsPropagateAcrossTryDirectEval(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "OpCallEvalAtEndOfTry",
+			src: `
+function* g() {
+	let captured = 1;
+	try {
+		eval("(() => captured); throw 1;");
+	} catch (e) {
+		yield 0;
+	}
+}
+`,
+		},
+		{
+			name: "OpCallEvalSpreadAtEndOfTry",
+			src: `
+function* g() {
+	let captured = 1;
+	try {
+		const args = ["(() => captured); throw 1;"];
+		eval(...args);
+	} catch (e) {
+		yield 0;
+	}
+}
+`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := parser.ParseScript(wtf8.String(tc.src), parser.Options{})
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			fn, err := compiler.CompileScript(nil, prog, "eval-try.js")
+			if err != nil {
+				t.Fatalf("CompileScript: %v", err)
+			}
+			gen := fn.Protos[0]
+			if err := gen.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if len(gen.EvalScopes) == 0 {
+				t.Fatal("expected EvalScopes in compiled generator")
+			}
+			capturedReg := -1
+			for _, v := range gen.EvalScopes[0].Vars {
+				if v.Name == "captured" && v.Local {
+					capturedReg = int(v.Index)
+					break
+				}
+			}
+			for node := gen.EvalScopes[0].Bindings; capturedReg < 0 && node != nil; node = node.Parent {
+				for _, v := range node.Vars {
+					if v.Name == "captured" && v.Local {
+						capturedReg = int(v.Index)
+						break
+					}
+				}
+			}
+			if capturedReg < 0 {
+				t.Fatal("captured register not found in EvalScopes[0]")
+			}
+			var checked bool
+			for pc, in := range gen.Code {
+				if in.Op != bytecode.OpYield {
+					continue
+				}
+				checked = true
+				mask := gen.SuspendLiveMask(pc)
+				if mask == nil {
+					t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
+				}
+				if mask[capturedReg/64]&(1<<uint(capturedReg%64)) == 0 {
+					t.Errorf("OpYield at pc %d omitted captured register %d from SuspendLiveMask (mask=%#x)", pc, capturedReg, mask[capturedReg/64])
+				}
+			}
+			if !checked {
+				t.Fatal("expected OpYield in compiled generator")
+			}
+		})
+	}
+}
+
+func TestSuspendLivenessKillsIteratorsAndEvalDefs(t *testing.T) {
+	// Verify that dead registers from exited blocks, completed for-of/for-in/pair-destructuring
+	// loops, and eval destination overwrites are not retained in SuspendLiveMask for both
+	// NumRegs <= 64 and NumRegs > 64.
+	for _, padRegs := range []int{0, 70} {
+		name := fmt.Sprintf("pad%d", padRegs)
+		t.Run(name, func(t *testing.T) {
+			var b strings.Builder
+			b.WriteString("function* g(arr, obj, map) {\n")
+			for i := range padRegs {
+				fmt.Fprintf(&b, "let p%d = %d;\n", i, i)
+			}
+			b.WriteString(`
+	let sum = 0;
+	{
+		let dead = { v: 1 };
+		sum += dead.v;
+	}
+	for (const x of arr) { sum += x.v; }
+	for (const k in obj) { sum += k.length; }
+	for (const [k, v] of map) { sum += k.v + v.v; }
+	yield sum;
+	let r = eval("1");
+	return sum + r;
+}
+`)
+			prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			fn, err := compiler.CompileScript(nil, prog, "liveness.js")
+			if err != nil {
+				t.Fatalf("CompileScript: %v", err)
+			}
+			gen := fn.Protos[0]
+			if err := gen.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			if padRegs > 64 && gen.NumRegs <= 64 {
+				t.Fatalf("expected NumRegs > 64, got %d", gen.NumRegs)
+			}
+			var checked bool
+			for pc, in := range gen.Code {
+				if in.Op != bytecode.OpYield {
+					continue
+				}
+				checked = true
+				mask := gen.SuspendLiveMask(pc)
+				if mask == nil {
+					t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
+				}
+				// Registers above the emission watermark (such as the exited block and loop
+				// temporaries) must not inflate in.C past the live outer variables.
+				if int(in.C) > padRegs+10 || int(in.C) >= gen.NumRegs-5 {
+					t.Errorf("OpYield ceiling C = %d, want <= %d and < %d (NumRegs=%d)", in.C, padRegs+10, gen.NumRegs-5, gen.NumRegs)
+				}
+			}
+			if !checked {
+				t.Fatal("expected OpYield in compiled generator")
+			}
+		})
+	}
+}

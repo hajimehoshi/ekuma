@@ -240,9 +240,15 @@ func (f *fn) clearDeadAtSuspensions() {
 			in := code[pc]
 			poll.Clear(f.c.poll, outBuf)
 			extraOut := false
+			next := -1
 			if flow := in.Op.Flow(); flow != bytecode.FlowEnd {
-				if next := bytecode.NextPC(code, pc); next < len(code) {
+				if n := bytecode.NextPC(code, pc); n < len(code) {
+					next = n
 					orBits(f.c, outBuf, live[next*words:(next+1)*words])
+					if (in.Op == bytecode.OpForInNext || in.Op == bytecode.OpIterNext) &&
+						in.A >= 0 && int(in.A) < numRegs {
+						outBuf[in.A/64] &^= 1 << uint(in.A%64)
+					}
 					if b.NeedsExtra && extraLive[next] {
 						extraOut = true
 					}
@@ -274,7 +280,22 @@ func (f *fn) clearDeadAtSuspensions() {
 					t = int(code[pc+1].B)
 				}
 				if t >= 0 && t < len(code) {
-					orBits(f.c, outBuf, live[t*words:(t+1)*words])
+					switch {
+					case in.Op == bytecode.OpIterNext && t == next:
+						// When OpIterNext jumps to the next instruction, it also clears in.A;
+						// live[next] without in.A is already in outBuf.
+					case in.Op == bytecode.OpIterNextPair:
+						poll.Copy(f.c.poll, skipBuf, live[t*words:(t+1)*words])
+						if in.A >= 0 && int(in.A) < numRegs {
+							skipBuf[in.A/64] &^= 1 << uint(in.A%64)
+						}
+						if xa := int(code[pc+1].A); xa >= 0 && xa < numRegs {
+							skipBuf[xa/64] &^= 1 << uint(xa%64)
+						}
+						orBits(f.c, outBuf, skipBuf)
+					default:
+						orBits(f.c, outBuf, live[t*words:(t+1)*words])
+					}
 					if b.NeedsExtra && extraLive[t] {
 						extraOut = true
 					}
@@ -389,6 +410,7 @@ func (f *fn) clearDeadAtSuspensions() {
 			suspendPCs[si] = int32(pc)
 			poll.Copy(f.c.poll, suspendLive[si*words:(si+1)*words], outBuf)
 		case bytecode.OpYield, bytecode.OpAwait:
+			origC := int(in.C)
 			if b.NeedsExtra && !pinAllRegs {
 				extraNeeded := hasHandlers && activeExtraCount > 0
 				if next := bytecode.NextPC(code, pc); next < len(code) && extraLive[next] {
@@ -409,6 +431,9 @@ func (f *fn) clearDeadAtSuspensions() {
 				orBits(f.c, outBuf, activeMask)
 			}
 			orBits(f.c, outBuf, pinned)
+			if origC >= 0 && origC < numRegs {
+				clearRangeBitsFrom(f.c, outBuf, origC, numRegs)
+			}
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
 			}
@@ -671,12 +696,20 @@ func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int) ([]uint64, bool) {
 				clearRangeBitsFrom(f.c, afterBuf, int(in.A), numRegs)
 			case isDirectEvalOp(in.Op):
 				markEvalScopeRegs(f.c, &b.EvalScopes[code[pc+1].A], afterBuf, numRegs)
+				if len(active) > 0 {
+					top := active[len(active)-1]
+					orBits(f.c, hOpen[int(top)*words:(int(top)+1)*words], afterBuf)
+				}
 			case in.Op == bytecode.OpEvalEnv:
 				for _, r := range b.EvalEnvs[in.B].Regs {
 					f.c.step()
 					if r >= 0 && int(r) < numRegs {
 						afterBuf[r/64] |= 1 << uint(r%64)
 					}
+				}
+				if len(active) > 0 {
+					top := active[len(active)-1]
+					orBits(f.c, hOpen[int(top)*words:(int(top)+1)*words], afterBuf)
 				}
 			}
 

@@ -1682,13 +1682,13 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpCallEval",
 		operands: callEvalOperands,
 		flow:     flowNext,
-		meta:     metaDynamicScope,
+		meta:     metaUnconditionalDefA | metaDynamicScope,
 	},
 	OpCallEvalSpread: {
 		name:     "OpCallEvalSpread",
 		operands: callEvalSpreadOperands,
 		flow:     flowNext,
-		meta:     metaDynamicScope,
+		meta:     metaUnconditionalDefA | metaDynamicScope,
 	},
 	OpSpreadArgs: {
 		name:     "OpSpreadArgs",
@@ -2288,7 +2288,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regA,
 		},
 		flow: flowNext,
-		meta: metaDynamicScope,
+		meta: metaUnconditionalDefA | metaDynamicScope,
 	},
 	OpExtra: {
 		name: "OpExtra",

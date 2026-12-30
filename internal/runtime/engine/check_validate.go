@@ -549,6 +549,9 @@ func (ag *agent) checkSuspend(g *generator, fp *heap.FuncProto, regs []heap.Valu
 	}
 	if in.Op == bytecode.OpYield || in.Op == bytecode.OpAwait {
 		for r := int(in.C); r < nregs; r++ {
+			if g.hasOpenUpval(r) {
+				panic(validationFailure(fp, suspendPC, fmt.Sprintf("open-upvalue register %d above live ceiling %d at suspension", r, in.C)))
+			}
 			if !regs[r].IsUndefined() {
 				panic(validationFailure(fp, suspendPC, fmt.Sprintf("register %d above live ceiling %d was not cleared at suspension", r, in.C)))
 			}

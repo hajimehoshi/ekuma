@@ -118,6 +118,38 @@ func (g *generator) hasOpenUpval(index int) bool {
 	return ok
 }
 
+// clearDeadTail clears registers in regs[from:] while preserving any register referenced by an
+// open upvalue.
+func (g *generator) clearDeadTail(ag *agent, regs []heap.Value, from int) {
+	if from >= len(regs) {
+		return
+	}
+	if len(g.openUpvals) == 0 || g.openUpvals[len(g.openUpvals)-1].Index() < from {
+		poll.Clear(ag, regs[from:])
+		return
+	}
+	i, _ := slices.BinarySearchFunc(g.openUpvals, from, func(u *heap.Upvalue, idx int) int {
+		return cmp.Compare(u.Index(), idx)
+	})
+	pos := from
+	var pacer poll.Pacer
+	for ; i < len(g.openUpvals); i++ {
+		pacer.Step(ag)
+		idx := g.openUpvals[i].Index()
+		if idx >= len(regs) {
+			break
+		}
+		if pos < idx {
+			poll.Clear(ag, regs[pos:idx])
+		}
+		pos = idx + 1
+	}
+	pacer.Flush(ag)
+	if pos < len(regs) {
+		poll.Clear(ag, regs[pos:])
+	}
+}
+
 // suspend clears dead registers and extra arguments for the suspension at suspendPC and records
 // the resumption PC and optional resume register.
 func (g *generator) suspend(ag *agent, fp *heap.FuncProto, regs []heap.Value, suspendPC, nextPC, resumeReg, liveCeiling int) {
@@ -131,9 +163,7 @@ func (g *generator) suspend(ag *agent, fp *heap.FuncProto, regs []heap.Value, su
 	}
 	if mask := fp.SuspendLiveMask(suspendPC); mask != nil {
 		limit := min(liveCeiling, nregs)
-		if limit < len(regs) {
-			poll.Clear(ag, regs[limit:])
-		}
+		g.clearDeadTail(ag, regs, limit)
 		var pacer poll.Pacer
 		for w := range mask {
 			pacer.Step(ag)
@@ -156,8 +186,8 @@ func (g *generator) suspend(ag *agent, fp *heap.FuncProto, regs []heap.Value, su
 			}
 		}
 		pacer.Flush(ag)
-	} else if liveCeiling < len(regs) {
-		poll.Clear(ag, regs[liveCeiling:])
+	} else {
+		g.clearDeadTail(ag, regs, liveCeiling)
 	}
 	g.pc = nextPC
 	if resumeReg >= 0 {
