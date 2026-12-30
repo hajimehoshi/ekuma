@@ -671,3 +671,73 @@ func TestScriptErrorConcurrentVMReuseAndCache(t *testing.T) {
 		t.Errorf("cached ScriptError.Error() allocs = %v, want 0", allocs)
 	}
 }
+
+func TestScriptErrorConcurrentPureCallbacks(t *testing.T) {
+	var vm ekuma.VM
+	ctx := t.Context()
+
+	_, err := runScript(ctx, &vm, "throw.js", `throw new Error("boom")`)
+	se, ok := errors.AsType[*ekuma.ScriptError](err)
+	if !ok {
+		t.Fatalf("got %T (%v), want *ekuma.ScriptError", err, err)
+	}
+
+	sentinel := errors.New("sentinel host error")
+	fail := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+		return nil, sentinel
+	})
+	_, err = fail.Invoke(ctx)
+	goSE, ok := errors.AsType[*ekuma.ScriptError](err)
+	if !ok {
+		t.Fatalf("got %T (%v), want *ekuma.ScriptError", err, err)
+	}
+
+	vm.SetClock(func() time.Time {
+		return time.Unix(1_700_000_000, 0)
+	})
+	vm.SetRandomSource(funcRandSource(func() uint64 {
+		return 0x123456789abcdef0
+	}))
+
+	const goroutines = 4
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for range goroutines {
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 200 {
+				if se.Error() == "" {
+					t.Error("se.Error() returned empty string")
+					return
+				}
+				if se.Unwrap() != nil {
+					t.Errorf("se.Unwrap() = %v, want nil", se.Unwrap())
+					return
+				}
+				if goSE.Error() == "" {
+					t.Error("goSE.Error() returned empty string")
+					return
+				}
+				if !errors.Is(goSE, sentinel) || goSE.Unwrap() != sentinel {
+					t.Errorf("goSE.Unwrap() = %v, want %v", goSE.Unwrap(), sentinel)
+					return
+				}
+			}
+		}()
+	}
+
+	close(start)
+	if _, err := runScript(ctx, &vm, "pure-loop.js", `
+		let acc = 0;
+		for (let i = 0; i < 500; i++) {
+			acc += Date.now() + Math.random();
+		}
+		acc;
+	`); err != nil {
+		t.Errorf("pure-loop.js failed: %v", err)
+	}
+	wg.Wait()
+	assertVMUsable(t, &vm)
+}

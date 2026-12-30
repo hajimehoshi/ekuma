@@ -145,10 +145,10 @@ func (e *ScriptError) Error() string {
 	if e == nil {
 		return "<nil>"
 	}
-	e.Value.owner().checkReentry()
 	if e.err != nil && value.SameBits(e.Value.value, e.orig) {
 		return e.err.Error()
 	}
+	e.Value.owner().checkReentry()
 	return engine.ThrownMessage(e.Value.value)
 }
 
@@ -157,11 +157,11 @@ func (e *ScriptError) Unwrap() error {
 	if e == nil {
 		return nil
 	}
-	e.Value.owner().checkReentry()
 	var goErr error
 	if e.err != nil && value.SameBits(e.Value.value, e.orig) {
 		goErr = e.err.GoError()
 	} else {
+		e.Value.owner().checkReentry()
 		goErr = value.GoError(e.Value.value)
 	}
 	if ie, ok := goErr.(*xerrors.InternalError); ok {

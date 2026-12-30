@@ -502,41 +502,68 @@ func TestOwnerlessReceiverInPureCallback(t *testing.T) {
 }
 
 func TestScriptErrorReentryInPureCallback(t *testing.T) {
-	for _, hook := range []string{"SetClock", "SetRandomSource"} {
-		for _, method := range []string{"Error", "Unwrap"} {
-			t.Run(hook+"/"+method, func(t *testing.T) {
-				var vm ekuma.VM
-				_, err := runScript(t.Context(), &vm, "throw.js", `throw new Error("boom")`)
-				se, ok := errors.AsType[*ekuma.ScriptError](err)
-				if !ok {
-					t.Fatalf("got %T, want *ekuma.ScriptError", err)
-				}
-				call := func() {
-					if method == "Error" {
-						_ = se.Error()
-					} else {
-						_ = se.Unwrap()
-					}
-				}
-				var expr string
-				if hook == "SetClock" {
-					vm.SetClock(func() time.Time {
-						call()
-						return time.Time{}
+	sentinel := errors.New("host boom")
+	for _, kind := range []string{"Unsnapshotted", "Snapshotted"} {
+		for _, hook := range []string{"SetClock", "SetRandomSource"} {
+			for _, method := range []string{"Error", "Unwrap"} {
+				t.Run(kind+"/"+hook+"/"+method, func(t *testing.T) {
+					var vm ekuma.VM
+					fail := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+						return nil, sentinel
 					})
-					expr = "Date.now()"
-				} else {
-					vm.SetRandomSource(funcRandSource(func() uint64 {
-						call()
-						return 0
-					}))
-					expr = "Math.random()"
-				}
-				if got := recoverHostPanic(func() { evalScript(t.Context(), &vm, expr) }); got != "ekuma: SetClock or SetRandomSource callback cannot call into VM" {
-					t.Errorf("panic = %v, want reentry panic", got)
-				}
-				checkUnusable(t, func() { vm.Global() })
-			})
+					_, err := fail.Invoke(t.Context())
+					snapshotted, ok := errors.AsType[*ekuma.ScriptError](err)
+					if !ok {
+						t.Fatalf("got %T, want *ekuma.ScriptError", err)
+					}
+					se := snapshotted
+					if kind == "Unsnapshotted" {
+						se = &ekuma.ScriptError{
+							Value: snapshotted.Value,
+						}
+					}
+					var gotMsg string
+					var gotUnwrap error
+					call := func() {
+						if method == "Error" {
+							gotMsg = se.Error()
+						} else {
+							gotUnwrap = se.Unwrap()
+						}
+					}
+					var expr string
+					if hook == "SetClock" {
+						vm.SetClock(func() time.Time {
+							call()
+							return time.Time{}
+						})
+						expr = "Date.now()"
+					} else {
+						vm.SetRandomSource(funcRandSource(func() uint64 {
+							call()
+							return 0
+						}))
+						expr = "Math.random()"
+					}
+					if kind == "Unsnapshotted" {
+						if got := recoverHostPanic(func() { evalScript(t.Context(), &vm, expr) }); got != "ekuma: SetClock or SetRandomSource callback cannot call into VM" {
+							t.Errorf("panic = %v, want reentry panic", got)
+						}
+						checkUnusable(t, func() { vm.Global() })
+						return
+					}
+					if _, err := evalScript(t.Context(), &vm, expr); err != nil {
+						t.Errorf("snapshotted ScriptError.%s in %s failed: %v", method, hook, err)
+					}
+					if method == "Error" && gotMsg == "" {
+						t.Error("snapshotted ScriptError.Error() returned empty string")
+					}
+					if method == "Unwrap" && !errors.Is(gotUnwrap, sentinel) {
+						t.Errorf("snapshotted ScriptError.Unwrap() = %v, want %v", gotUnwrap, sentinel)
+					}
+					assertVMUsable(t, &vm)
+				})
+			}
 		}
 	}
 }
