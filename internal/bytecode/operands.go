@@ -542,6 +542,9 @@ const (
 
 	// metaSkipRegExpArgA says the opcode does not read register a when a == c+2.
 	metaSkipRegExpArgA
+
+	// metaFallthroughDefA says the opcode always overwrites register a on its fallthrough path.
+	metaFallthroughDefA
 )
 
 // SupportsStrict reports whether op accepts [FlagStrict].
@@ -588,4 +591,9 @@ func (op Opcode) HasDynamicScope() bool {
 // UsesForwardedArgs reports whether op reads the running function's forwarded arguments.
 func (op Opcode) UsesForwardedArgs() bool {
 	return int(op) < len(opcodes) && opcodes[op].meta&metaUsesForwardedArgs != 0
+}
+
+// FallthroughDefA reports whether op always overwrites register a on its fallthrough path.
+func (op Opcode) FallthroughDefA() bool {
+	return int(op) < len(opcodes) && opcodes[op].meta&metaFallthroughDefA != 0
 }

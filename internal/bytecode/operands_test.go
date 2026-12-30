@@ -254,5 +254,16 @@ func TestOpcodeMetadataConsistency(t *testing.T) {
 		if got := op.UsesForwardedArgs(); got != wantForwardedArgs {
 			t.Errorf("%s: UsesForwardedArgs() = %t, want %t", name, got, wantForwardedArgs)
 		}
+
+		// Conditional branch instructions that write register a on the fallthrough path must
+		// declare FallthroughDefA so liveness passes do not hardcode an opcode list.
+		hasTarget := ops.TargetMask() != 0 && op.Flow() != bytecode.FlowEnd
+		if op.FallthroughDefA() {
+			if !writesA(ops) || op.UnconditionalDefA() || !hasTarget {
+				t.Errorf("%s: FallthroughDefA() = true requires conditional write of a with fallthrough and branch target", name)
+			}
+		} else if writesA(ops) && !op.UnconditionalDefA() && hasTarget && name != "OpIterNextPair" {
+			t.Errorf("%s: conditional branch writing a must set FallthroughDefA or UnconditionalDefA", name)
+		}
 	}
 }

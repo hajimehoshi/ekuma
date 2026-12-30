@@ -34,6 +34,7 @@ type Spec struct {
 	UsesForwardedArgs      bool
 	UnconditionalWritesAll bool
 	SkipRegExpArgA         bool
+	FallthroughDefA        bool
 }
 
 // Generate returns the formatted Go source for internal/bytecode/zopcodes.go.
@@ -187,6 +188,9 @@ func formatMeta(s Spec) string {
 	}
 	if s.SkipRegExpArgA {
 		flags = append(flags, "metaSkipRegExpArgA")
+	}
+	if s.FallthroughDefA {
+		flags = append(flags, "metaFallthroughDefA")
 	}
 	return strings.Join(flags, " | ")
 }

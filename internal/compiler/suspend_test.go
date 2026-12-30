@@ -335,3 +335,88 @@ func TestSuspendLivenessKillsIteratorsAndEvalDefs(t *testing.T) {
 		})
 	}
 }
+
+func TestSuspendLivenessClearsFallthroughDefA(t *testing.T) {
+	tests := []struct {
+		name      string
+		src       string
+		checkOp   bytecode.Opcode
+		suspendOp bytecode.Opcode
+	}{
+		{
+			name: "for_await_OpIterResultValue",
+			src: `
+async function f(iter) {
+	let out = 0;
+	for await (const x of iter) {
+		out += x.v;
+	}
+	return out;
+}
+`,
+			checkOp:   bytecode.OpIterResultValue,
+			suspendOp: bytecode.OpAwait,
+		},
+		{
+			name: "yield_star_OpYieldDelegateResult",
+			src: `
+function* g(iter) {
+	let r = yield* iter;
+	return r;
+}
+`,
+			checkOp:   bytecode.OpYieldDelegateResult,
+			suspendOp: bytecode.OpYield,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := parser.ParseScript(wtf8.String(tc.src), parser.Options{})
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			fn, err := compiler.CompileScript(nil, prog, tc.name+".js")
+			if err != nil {
+				t.Fatalf("CompileScript: %v", err)
+			}
+			gen := fn.Protos[0]
+			if err := gen.Validate(); err != nil {
+				t.Fatalf("Validate: %v", err)
+			}
+			defReg := int32(-1)
+			checkPC := -1
+			for pc, in := range gen.Code {
+				if in.Op == tc.checkOp {
+					defReg = in.A
+					checkPC = pc
+					break
+				}
+			}
+			if defReg < 0 {
+				t.Fatalf("compiled function missing %s", tc.checkOp)
+			}
+			// Check the loop suspension preceding checkOp (for await) or inside the delegation
+			// loop (yield*), not an unrelated handler await that reuses the same register slot.
+			var foundSuspend bool
+			for pc, in := range gen.Code {
+				if in.Op != tc.suspendOp {
+					continue
+				}
+				if tc.checkOp == bytecode.OpIterResultValue && pc > checkPC {
+					continue
+				}
+				foundSuspend = true
+				mask := gen.SuspendLiveMask(pc)
+				if mask == nil {
+					t.Fatalf("%s at pc %d has nil SuspendLiveMask", tc.suspendOp, pc)
+				}
+				if mask[defReg/64]&(1<<uint(defReg%64)) != 0 {
+					t.Errorf("%s at pc %d keeps fallthrough-defined register r%d (from %s at pc %d) live in SuspendLiveMask", tc.suspendOp, pc, defReg, tc.checkOp, checkPC)
+				}
+			}
+			if !foundSuspend {
+				t.Fatalf("compiled function missing %s", tc.suspendOp)
+			}
+		})
+	}
+}

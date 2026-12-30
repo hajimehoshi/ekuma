@@ -2933,3 +2933,141 @@ func TestRealmFuncOfCrossRealmICRetention(t *testing.T) {
 	runtime.KeepAlive(parent)
 	runtime.KeepAlive(warmup)
 }
+
+func TestSuspendDeadObjectGC(t *testing.T) {
+	t.Run("RegExpArgAcrossAwait", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var wp weak.Pointer[byte]
+		var resolve ekuma.Value
+
+		func() {
+			big := strings.Repeat("a", 256*1024)
+			wp = weak.Make(unsafe.StringData(big))
+			if err := vm.Global().Set(ctx, "bigPayload", big); err != nil {
+				t.Fatal(err)
+			}
+			res, err := runScript(ctx, &vm, "regexp_arg_await.js", `
+				let resolve;
+				const p = new Promise(r => { resolve = r; });
+				async function run() {
+					let s = "";
+					for (let i = 0; i < 4; i++) {
+						s += "a";
+					}
+					{
+						let dead = bigPayload;
+						bigPayload = null;
+						if (dead.length === 0) return "";
+					}
+					const replaced = s.replace(/a/, "b");
+					await p;
+					return replaced;
+				}
+				globalThis.pending = run();
+				resolve;
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolve = res
+		}()
+
+		waitWeakCollected(t, wp, "dead payload retained across await after OpRegExpArg")
+		if _, err := resolve.Invoke(ctx); err != nil {
+			t.Fatal(err)
+		}
+		runtime.KeepAlive(&vm)
+	})
+
+	t.Run("ForAwaitDeadValue", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var wp weak.Pointer[byte]
+		var resolveNext ekuma.Value
+
+		func() {
+			big := strings.Repeat("b", 256*1024)
+			wp = weak.Make(unsafe.StringData(big))
+			if err := vm.Global().Set(ctx, "bigItem", big); err != nil {
+				t.Fatal(err)
+			}
+			res, err := runScript(ctx, &vm, "for_await_dead.js", `
+				let resolveSecond;
+				let step = 0;
+				const iter = {
+					[Symbol.asyncIterator]() { return this; },
+					next() {
+						step++;
+						if (step === 1) {
+							const v = bigItem;
+							bigItem = null;
+							return Promise.resolve({ value: v, done: false });
+						}
+						return new Promise(r => { resolveSecond = r; });
+					}
+				};
+				async function run() {
+					let len = 0;
+					for await (const x of iter) {
+						len += x.length;
+					}
+					return len;
+				}
+				globalThis.pending = run();
+				resolveSecond;
+			`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resolveNext, err = runScript(ctx, &vm, "get_resolve.js", `resolveSecond`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = res
+		}()
+
+		waitWeakCollected(t, wp, "previous for-await iteration value retained across next await")
+		if _, err := runScript(ctx, &vm, "finish_for_await.js", `resolveSecond({ value: undefined, done: true });`); err != nil {
+			t.Fatal(err)
+		}
+		runtime.KeepAlive(&vm)
+		runtime.KeepAlive(resolveNext)
+	})
+
+	t.Run("YieldStarDeadValue", func(t *testing.T) {
+		ctx := t.Context()
+		var vm ekuma.VM
+		var wp weak.Pointer[byte]
+
+		func() {
+			big := strings.Repeat("c", 256*1024)
+			wp = weak.Make(unsafe.StringData(big))
+			if err := vm.Global().Set(ctx, "bigYield", big); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := runScript(ctx, &vm, "yield_star_dead.js", `
+				function* inner() {
+					yield 1;
+					const v = bigYield;
+					bigYield = null;
+					return v;
+				}
+				function* outer() {
+					let r = yield* inner();
+					const n = r.length;
+					r = yield* inner();
+					return n + r.length;
+				}
+				globalThis.gen = outer();
+				gen.next();
+				gen.next();
+			`); err != nil {
+				t.Fatal(err)
+			}
+		}()
+
+		waitWeakCollected(t, wp, "previous yield* result retained across next yield* suspension")
+		runtime.KeepAlive(&vm)
+	})
+}

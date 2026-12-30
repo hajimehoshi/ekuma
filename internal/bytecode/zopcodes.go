@@ -423,7 +423,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: regPairA,
 		},
 		flow: flowNext,
-		meta: metaCoupledHead,
+		meta: metaCoupledHead | metaFallthroughDefA,
 	},
 	OpGetUpval: {
 		name: "OpGetUpval",
@@ -1179,7 +1179,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}},
 		},
 		flow: flowNext,
-		meta: metaInExecQuiet,
+		meta: metaInExecQuiet | metaFallthroughDefA,
 	},
 	OpGetIterator: {
 		name: "OpGetIterator",
@@ -1203,7 +1203,7 @@ var opcodes = [NumOpcodes]struct {
 			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldB, Len: 2}},
 		},
 		flow: flowNext,
-		meta: metaInExecQuiet,
+		meta: metaInExecQuiet | metaFallthroughDefA,
 	},
 	OpIterElision: {
 		name: "OpIterElision",
@@ -1830,6 +1830,7 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpYieldDelegateResult",
 		operands: valueOrJumpOperands,
 		flow:     flowNext,
+		meta:     metaFallthroughDefA,
 	},
 	OpGenResumeMode: {
 		name:     "OpGenResumeMode",
@@ -2141,6 +2142,7 @@ var opcodes = [NumOpcodes]struct {
 		name:     "OpIterResultValue",
 		operands: valueOrJumpOperands,
 		flow:     flowNext,
+		meta:     metaFallthroughDefA,
 	},
 	OpIterNextPair: {
 		name: "OpIterNextPair",

@@ -245,8 +245,7 @@ func (f *fn) clearDeadAtSuspensions() {
 				if n := bytecode.NextPC(code, pc); n < len(code) {
 					next = n
 					orBits(f.c, outBuf, live[next*words:(next+1)*words])
-					if (in.Op == bytecode.OpForInNext || in.Op == bytecode.OpIterNext) &&
-						in.A >= 0 && int(in.A) < numRegs {
+					if in.Op.FallthroughDefA() && in.A >= 0 && int(in.A) < numRegs {
 						outBuf[in.A/64] &^= 1 << uint(in.A%64)
 					}
 					if b.NeedsExtra && extraLive[next] {
