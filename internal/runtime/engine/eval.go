@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/parser"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -167,6 +168,21 @@ func (cx *ExecutionContext) getCodeCache(k codeCacheKey, script *scriptOrModule)
 	return fp
 }
 
+func funcShortcutsSize(sc *bytecode.FuncShortcuts) int64 {
+	total := int64(48)
+	if sc.Leaf != nil {
+		total += 160
+	}
+	total += int64(len(sc.SimpleCtor)) * 24
+	if sc.ForwardCtor != nil {
+		total += 48
+	}
+	if sc.SimpleNewWrapper != nil {
+		total += 48 + int64(len(sc.SimpleNewWrapper.Params))*4
+	}
+	return total
+}
+
 // codeCacheEntrySize returns an estimated byte footprint for caching k and bc,
 // capped at maxCodeCacheGenBytes+1 as soon as the budget is exceeded.
 func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, script *scriptOrModule) int {
@@ -177,6 +193,7 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 	var pacer poll.Pacer
 	defer pacer.Flush(poller)
 	var seenBindings map[*bytecode.EvalBindings]struct{}
+	var seenLines map[*srcpos.Table]struct{}
 	work := []*bytecode.Func{bc}
 	for len(work) > 0 {
 		pacer.Step(poller)
@@ -190,13 +207,36 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 			int64(len(f.HandlerSpans))*16 +
 			int64(len(f.Upvals))*16 +
 			int64(len(f.Protos))*8 +
+			int64(len(f.SuspendPCs))*4 +
+			int64(len(f.SuspendLive))*8 +
 			int64(len(f.Keys))*16 +
+			int64(len(f.Templates))*72 +
 			int64(len(f.ObjectLits))*24 +
 			int64(len(f.RegExps))*32 +
 			int64(len(f.EvalScopes))*64 +
 			int64(len(f.EvalEnvs))*32 +
 			int64(len(f.Positions))*8 +
 			int64(len(f.ShadowedParams))
+		if f.File != script.file {
+			total += int64(len(f.File))
+		}
+		if f.Lines != nil {
+			if _, ok := seenLines[f.Lines]; !ok {
+				if seenLines == nil {
+					seenLines = make(map[*srcpos.Table]struct{})
+				}
+				seenLines[f.Lines] = struct{}{}
+				// For eval, bc.Lines shares its backing string with k.body; Function
+				// constructors and detached sub-tables hold distinct source buffers.
+				includeSrc := k.kind == codeCacheDynamicFunc || f.Lines != bc.Lines
+				total += f.Lines.MemoryBytes(includeSrc)
+			}
+		} else if len(f.Source) > 0 && !(f == bc && k.kind != codeCacheDynamicFunc && len(f.Source) == len(k.body)) {
+			total += int64(len(f.Source))
+		}
+		if f.Shortcuts != nil {
+			total += funcShortcutsSize(f.Shortcuts)
+		}
 		if total > maxCodeCacheGenBytes {
 			return maxCodeCacheGenBytes + 1
 		}
@@ -212,6 +252,28 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 			total += int64(len(key))
 			if total > maxCodeCacheGenBytes {
 				return maxCodeCacheGenBytes + 1
+			}
+		}
+		for i := range f.Templates {
+			pacer.Step(poller)
+			tmpl := &f.Templates[i]
+			total += int64(len(tmpl.Cooked))*16 + int64(len(tmpl.HasCooked)) + int64(len(tmpl.Raw))*16
+			if total > maxCodeCacheGenBytes {
+				return maxCodeCacheGenBytes + 1
+			}
+			for _, s := range tmpl.Cooked {
+				pacer.Step(poller)
+				total += int64(len(s))
+				if total > maxCodeCacheGenBytes {
+					return maxCodeCacheGenBytes + 1
+				}
+			}
+			for _, s := range tmpl.Raw {
+				pacer.Step(poller)
+				total += int64(len(s))
+				if total > maxCodeCacheGenBytes {
+					return maxCodeCacheGenBytes + 1
+				}
 			}
 		}
 		for _, lit := range f.ObjectLits {

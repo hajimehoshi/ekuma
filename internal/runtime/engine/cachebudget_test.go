@@ -537,3 +537,30 @@ func TestAgentCodeCacheCompiledBytecodeBudget(t *testing.T) {
 		t.Errorf("large-bytecode entries altered cache: len=%d bytes=%d, want len=%d bytes=%d", gotLen, gotBytes, wantLen, wantBytes)
 	}
 }
+
+func TestAgentCodeCacheSuspendAndSourceAccounting(t *testing.T) {
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
+	cx := newTestContext(t)
+
+	// Dynamic Function with a large source buffer and many suspension points (populating
+	// SuspendPCs, SuspendLive, Lines, and distinct concatenated Source) must be bounded by
+	// maxCodeCacheGenBytes across repeated distinct inserts.
+	evalHelperTestScript(t, cx, "suspend-cache-budget.js", `
+		const Gen = (function*() {}).constructor;
+		const yields = "yield 1;\n".repeat(400);
+		for (let i = 0; i < 40; i++) {
+			new Gen("/* " + i + " */" + yields);
+		}
+	`)
+
+	const maxTwoGenBytes = 2 * (160 << 10)
+	if got := engine.CodeCacheBytes(cx); got == 0 || got > maxTwoGenBytes {
+		t.Errorf("CodeCacheBytes = %d, want in (0, %d]", got, maxTwoGenBytes)
+	}
+	if got := engine.CodeCacheLen(cx); got >= 40 {
+		t.Errorf("CodeCacheLen = %d, want < 40 (expected byte-budget rotation/eviction)", got)
+	}
+}

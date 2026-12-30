@@ -128,6 +128,25 @@ func (t *Table) SourceLen() int {
 	return len(t.src)
 }
 
+// MemoryBytes returns the approximate byte footprint of t and its populated index tables.
+// When includeSource is true, the length of t's source text is included.
+func (t *Table) MemoryBytes(includeSource bool) int64 {
+	if t == nil {
+		return 0
+	}
+	total := int64(96)
+	if includeSource {
+		total += int64(len(t.src))
+	}
+	if t.linesDone.Load() {
+		total += int64(cap(t.lineStarts)) * 4
+	}
+	if t.codePointsDone.Load() {
+		total += int64(cap(t.codePoints))*4 + int64(cap(t.utf16Units))*4
+	}
+	return total
+}
+
 // Slice returns the substring of t's source covering the parent byte range [start, end).
 func (t *Table) Slice(poller poll.Poller, start, end int32) wtf8.BackedString {
 	s := t.clamp(start)
