@@ -230,10 +230,17 @@ func (t *Table) CopyFrom(poller poll.Poller, src *Table) {
 	t.copyFrom(poller, src)
 }
 
-// WeakPrevGenRemoved returns a weak pointer to the first element of t.prevGen.removed,
-// or a zero weak pointer if prevGen or its removed slice is absent.
+func prevGenUnchecked(t *Table) *generation {
+	if t.gen == nil {
+		return nil
+	}
+	return t.gen.prevGenForClear()
+}
+
+// WeakPrevGenRemoved returns a weak pointer to the first element of t's preceding generation's
+// removed slice, or a zero weak pointer if absent.
 func WeakPrevGenRemoved(t *Table) weak.Pointer[int32] {
-	prev := t.prevGen.Value()
+	prev := prevGenUnchecked(t)
 	if prev == nil || len(prev.removed) == 0 {
 		return weak.Pointer[int32]{}
 	}
@@ -248,23 +255,33 @@ func WeakCursorStorage(t *Table) (active, length, capacity int) {
 	return t.gen.weakCursors.Storage()
 }
 
-// PrevGenWeakCursorStorage returns the active count, length, and capacity of t.prevGen.weakCursors.
+// CursorGenWeakCursorStorage returns the active count, length, and capacity of c.gen.weakCursors.
+func CursorGenWeakCursorStorage(c *Cursor) (active, length, capacity int) {
+	if c == nil || c.gen == nil {
+		return 0, 0, 0
+	}
+	return c.gen.weakCursors.Storage()
+}
+
+// PrevGenWeakCursorStorage returns the active count, length, and capacity of t's preceding
+// generation's weakCursors.
 func PrevGenWeakCursorStorage(t *Table) (active, length, capacity int) {
-	prev := t.prevGen.Value()
+	prev := prevGenUnchecked(t)
 	if prev == nil {
 		return 0, 0, 0
 	}
 	return prev.weakCursors.Storage()
 }
 
-// HasGeneration reports whether t currently retains a generation or previous generation reference.
+// HasGeneration reports whether t currently retains a generation.
 func HasGeneration(t *Table) bool {
-	return t.gen != nil || t.prevGen != (weak.Pointer[generation]{})
+	return t.gen != nil
 }
 
-// PrevGenRemovedBacking returns the backing-array pointer, length, and capacity of t.prevGen.removed.
+// PrevGenRemovedBacking returns the backing-array pointer, length, and capacity of t's preceding
+// generation's removed slice.
 func PrevGenRemovedBacking(t *Table) (*int32, int, int) {
-	prev := t.prevGen.Value()
+	prev := prevGenUnchecked(t)
 	if prev == nil || len(prev.removed) == 0 {
 		return nil, 0, 0
 	}
