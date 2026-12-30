@@ -683,3 +683,15 @@ func PropCacheSecondForTest(c *PropCache) CacheEntry {
 func PropCacheHasOverflowForTest(c *PropCache) bool {
 	return c.overflow() != nil
 }
+
+// ForwardCtorEntriesForTest returns the applyEpoch and per-entry epochs and root shapes
+// currently stored in fc.
+func ForwardCtorEntriesForTest(fc *forwardCtor) (applyEpoch uint64, epochs []uint64, roots []*Shape) {
+	epochs = make([]uint64, fc.entryCount)
+	roots = make([]*Shape, fc.entryCount)
+	for i := range fc.entryCount {
+		epochs[i] = fc.entries[i].epoch
+		roots[i] = fc.entries[i].root
+	}
+	return fc.applyEpoch, epochs, roots
+}

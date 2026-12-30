@@ -193,4 +193,25 @@ func (p *FuncProto) checkShortcutCaches(retProp *PropCache, leaf *LeafInfo, nw *
 			p.realm.CheckGlobalCache(nw.global)
 		}
 	}
+	if fc := p.forwardCtor; fc != nil {
+		if fc.entryCount == 0 {
+			if fc.applyEpoch != 0 || fc.applyRef != nil {
+				panic("storage: empty forwardCtor retains applyEpoch or applyRef")
+			}
+		} else {
+			if fc.applyEpoch != p.realm.protoEpoch {
+				panic("storage: forwardCtor retains entries from stale protoEpoch")
+			}
+			for i := range fc.entryCount {
+				if fc.entries[i].epoch != fc.applyEpoch {
+					panic("storage: forwardCtor entry epoch does not match applyEpoch")
+				}
+			}
+		}
+		for i := fc.entryCount; i < len(fc.entries); i++ {
+			if fc.entries[i] != (forwardCtorEntry{}) {
+				panic("storage: forwardCtor retains non-zero entry beyond entryCount")
+			}
+		}
+	}
 }

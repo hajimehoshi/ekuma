@@ -1134,3 +1134,111 @@ func TestPruneInlineCachesPreservesLiveSameRealmGlobalCache(t *testing.T) {
 	runtime.KeepAlive(global)
 	runtime.KeepAlive(globalLex)
 }
+
+func TestForwardCtorProtoEpochAdvanceDuringResolveSlow(t *testing.T) {
+	r, _ := heap.NewTestTwoRealms()
+	sp := r.Space
+
+	applyKey := r.Intern("apply")
+	initKey := r.Intern("init")
+	applyFn := r.NewObjectFromProperties(nil, nil)
+
+	// Install apply on Function.prototype so forwardCtor.resolveTarget finds it on targetFn.
+	fnProto := heap.RealmIntrinsic(r, heap.IntrinsicFunctionPrototype)
+	heap.SpaceAdd(sp, fnProto, applyKey, heap.ObjectValue(applyFn), heap.FlagsData)
+
+	// targetFP is a SimpleCtor that assigns this.name = arg0. Resolving it against a prototype
+	// chain containing an unmaterialized function materializes that function and bumps protoEpoch.
+	nameKey := r.Key(heap.KeyName)
+	targetBF := &bytecode.Func{
+		NumParams:     1,
+		NumRegs:       3,
+		IsConstructor: true,
+		NumCaches:     1,
+		Keys:          []wtf8.String{"name"},
+		Code: []bytecode.Instr{
+			{Op: bytecode.OpLoadThis, A: 1},
+			{Op: bytecode.OpSetProp, A: 1, B: 0, C: 0},
+			{Op: bytecode.OpReturnUndef},
+		},
+	}
+	targetBF.AnalyzeShortcuts(nil)
+	targetFP := heap.NewFuncProto(poll.Noop{}, targetBF, r)
+	copy(targetFP.Keys(), []*heap.Object{nameKey})
+	targetFP.Prepare()
+	if targetFP.SimpleCtor() == nil {
+		t.Fatal("expected targetFP to have a SimpleCtor shortcut")
+	}
+	lazyProto := heap.NewLazyNativeFuncForTest(r, "lazy", 0)
+	targetFn := heap.NewScriptFunction(heap.ObjectShape(lazyProto), targetFP, nil, nil)
+
+	// fwdFP is a ForwardCtor: this.init.apply(this, arguments); return this;
+	fwdBF := &bytecode.Func{
+		NumParams:     1,
+		NumRegs:       5,
+		IsConstructor: true,
+		NumCaches:     2,
+		Keys:          []wtf8.String{"init", "apply"},
+		Code: []bytecode.Instr{
+			{Op: bytecode.OpLoadThis, A: 1},
+			{Op: bytecode.OpGetProp, A: 3, B: 1, C: 0},
+			{Op: bytecode.OpGetMethod, A: 4, B: 3, C: 1},
+			{Op: bytecode.OpApplyFwd, A: 4, B: 4, C: 1},
+			{Op: bytecode.OpExtra, A: 2},
+			{Op: bytecode.OpReturn, A: 1},
+		},
+	}
+	fwdBF.AnalyzeShortcuts(nil)
+	fwdFP := heap.NewFuncProto(poll.Noop{}, fwdBF, r)
+	copy(fwdFP.Keys(), []*heap.Object{initKey, applyKey})
+	fwdFP.Prepare()
+	fc := fwdFP.ForwardCtor()
+	if fc == nil {
+		t.Fatal("expected fwdFP to have a ForwardCtor shortcut")
+	}
+
+	// First prototype caches root1 at epoch0.
+	proto1 := r.NewObjectFromProperties(
+		[]heap.PropKey{heap.NamedKey(initKey)},
+		[]heap.Value{heap.ObjectValue(targetFn)},
+	)
+	root1 := heap.RealmShapeFor(r, proto1)
+
+	// Second prototype inherits from an unmaterialized non-constructor function so looking up
+	// "name" during ResolveSimpleCtor materializes lazyProto and advances protoEpoch.
+	proto2 := heap.NewObject(heap.RealmShapeFor(r, lazyProto))
+	heap.SpaceAdd(sp, proto2, initKey, heap.ObjectValue(targetFn), heap.FlagsData)
+	root2 := heap.RealmShapeFor(r, proto2)
+
+	epoch0 := heap.SpaceProtoEpoch(sp)
+	if got, _ := fc.Resolve(root1, proto1, applyFn, epoch0); got != targetFn {
+		t.Fatalf("first Resolve = %p, want %p", got, targetFn)
+	}
+	if heap.SpaceProtoEpoch(sp) != epoch0 {
+		t.Fatalf("protoEpoch changed during first Resolve: got %d, want %d", heap.SpaceProtoEpoch(sp), epoch0)
+	}
+
+	// Resolve root2 with epoch0; ResolveSimpleCtor materializes lazyProto and advances protoEpoch.
+	if got, _ := fc.Resolve(root2, proto2, applyFn, epoch0); got != targetFn {
+		t.Fatalf("second Resolve = %p, want %p", got, targetFn)
+	}
+	epoch1 := heap.SpaceProtoEpoch(sp)
+	if epoch1 <= epoch0 {
+		t.Fatalf("expected protoEpoch to advance during resolveSlow: before=%d after=%d", epoch0, epoch1)
+	}
+
+	fwdFP.PruneInlineCaches()
+
+	applyEpoch, epochs, roots := heap.ForwardCtorEntriesForTest(fc)
+	if applyEpoch != epoch1 {
+		t.Errorf("applyEpoch = %d, want %d", applyEpoch, epoch1)
+	}
+	if len(roots) != 1 || roots[0] != root2 {
+		t.Errorf("cached roots = %v, want [%p] (stale root1=%p must be evicted)", roots, root2, root1)
+	}
+	for i, ep := range epochs {
+		if ep != epoch1 {
+			t.Errorf("entry[%d].epoch = %d, want %d", i, ep, epoch1)
+		}
+	}
+}

@@ -1485,7 +1485,7 @@ func (fc *forwardCtor) clearStale(r *RealmPart, epoch uint64) {
 	}
 	for i := fc.entryCount - 1; i >= 0; i-- {
 		e := &fc.entries[i]
-		if !r.canCacheObject(&r.Poller, e.target) || !r.canCacheShape(&r.Poller, e.root) || !r.canCacheShape(&r.Poller, e.final) {
+		if e.epoch != epoch || !r.canCacheObject(&r.Poller, e.target) || !r.canCacheShape(&r.Poller, e.root) || !r.canCacheShape(&r.Poller, e.final) {
 			fc.removeSlot(i)
 		}
 	}
@@ -1543,7 +1543,9 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 	}
 	m, methodRef, applyRef := fc.resolveTarget(r, proto, applyFn)
 	if m == nil || m.fn.code.realm != r {
-		if slot >= 0 {
+		if fc.entryCount > 0 && fc.applyEpoch != r.protoEpoch {
+			fc.clearAll()
+		} else if slot >= 0 {
 			fc.removeSlot(slot)
 		}
 		if fc.owner != nil {
@@ -1569,6 +1571,11 @@ func (fc *forwardCtor) resolveSlow(root *Shape, proto, applyFn *Object, epoch ui
 }
 
 func (fc *forwardCtor) cache(r *RealmPart, slot int, root, finalShape *Shape, proto, m, applyFn *Object, methodRef, applyRef *Value, epoch uint64) {
+	// Maintain the invariant that every entry in fc.entries[:fc.entryCount] shares fc.applyEpoch.
+	if fc.entryCount > 0 && fc.applyEpoch != epoch {
+		fc.clearAll()
+		slot = -1
+	}
 	if m.shape != r.shapes.function || !r.canCacheObject(&r.Poller, m) || !r.canCacheShape(&r.Poller, root) || !r.canCacheObject(&r.Poller, proto) || !r.canCacheObject(&r.Poller, applyFn) || !r.canCacheShape(&r.Poller, finalShape) {
 		if slot >= 0 {
 			fc.removeSlot(slot)
