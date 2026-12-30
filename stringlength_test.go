@@ -503,3 +503,118 @@ func TestBoundedValidateBoundaries(t *testing.T) {
 		t.Errorf("bounded boundaries: got %q, want %q", got, "ok")
 	}
 }
+
+func TestStringConcatApplyLengthLimitAndEmptyParity(t *testing.T) {
+	t.Run("concat apply exceeds limit across size classes", func(t *testing.T) {
+		var vm ekuma.VM
+
+		// Pre-build strings larger than the shrunk limit before reducing limits.StringLength().
+		if _, err := runScript(t.Context(), &vm, "setup.js", `
+			var long300 = "a".repeat(300);
+			var tail = "aaaaaaaa";
+			for (let i = 0; i < 6; i++) {
+				tail += "bb";
+			}
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(16)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "concat-apply-limit.js", `(function() {
+			function mustThrowRange(fn, label) {
+				try {
+					fn();
+					return "no-throw:" + label;
+				} catch (e) {
+					return e instanceof RangeError ? "" : "bad-err:" + label + ":" + String(e);
+				}
+			}
+			const cases = [
+				["short", () => String.prototype.concat.apply("12345678", ["12345678", "9"])],
+				["inline", () => String.prototype.concat.apply("aaaaaaaaaa", ["bbbbbbbbbb"])],
+				["builder", () => String.prototype.concat.apply("aaaaaaaaaa", [long300])],
+				["tail", () => String.prototype.concat.apply(tail, ["x"])],
+			];
+			for (const [label, fn] of cases) {
+				// Exercise both cold (exec) and hot (execQuiet) paths.
+				for (let i = 0; i < 8; i++) {
+					const r = mustThrowRange(fn, label + "#" + i);
+					if (r) return r;
+				}
+			}
+			return "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+
+	t.Run("existing string longer than shrunk limit with empty operands", func(t *testing.T) {
+		var vm ekuma.VM
+
+		if _, err := runScript(t.Context(), &vm, "setup-empty.js", `
+			var s20 = "a".repeat(20);
+			var s300 = "b".repeat(300);
+			var sNonASCII = "あ".repeat(10);
+		`); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+
+		prev := limits.SetStringLength(16)
+		defer limits.SetStringLength(prev)
+
+		v, err := runScript(t.Context(), &vm, "concat-empty-parity.js", `(function() {
+			function check(s, name) {
+				for (let i = 0; i < 8; i++) {
+					if (s.concat() !== s) return name + ":concat()";
+					if (s.concat("") !== s) return name + ":concat('')";
+					if (s.concat("", "") !== s) return name + ":concat('','')";
+					if ("".concat(s) !== s) return name + ":''.concat(s)";
+					if ("".concat(s, "") !== s) return name + ":''.concat(s,'')";
+					if (String.prototype.concat.apply(s, []) !== s) return name + ":apply([])";
+					if (String.prototype.concat.apply(s, [""]) !== s) return name + ":apply([''])";
+					if (String.prototype.concat.apply(s, ["", ""]) !== s) return name + ":apply(['',''])";
+					if (String.prototype.concat.apply("", [s]) !== s) return name + ":apply('',[s])";
+					if (String.prototype.concat.apply("", [s, ""]) !== s) return name + ":apply('',[s,''])";
+					if (s + "" !== s) return name + ":s+''";
+					if ("" + s !== s) return name + ":''+s";
+					if (s + "" + "" !== s) return name + ":s+''+''";
+					if ("" + s + "" !== s) return name + ":''+s+''";
+					if (`+"`${s}`"+` !== s) return name + ":template";
+
+					const mustThrow = [
+						() => s.concat("a"),
+						() => s.concat("", "a"),
+						() => "".concat(s, "a"),
+						() => String.prototype.concat.apply(s, ["a"]),
+						() => String.prototype.concat.apply(s, ["", "a"]),
+						() => s + "a",
+						() => s + "" + "a",
+						() => `+"`${s}a`"+`,
+					];
+					for (let j = 0; j < mustThrow.length; j++) {
+						try {
+							mustThrow[j]();
+							return name + ":no-throw#" + j;
+						} catch (e) {
+							if (!(e instanceof RangeError)) return name + ":bad-err#" + j;
+						}
+					}
+				}
+				return "";
+			}
+			return check(s20, "s20") || check(s300, "s300") || check(sNonASCII, "sNonASCII") || "ok";
+		})()`)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got := v.String(); got != "ok" {
+			t.Errorf("got %q, want %q", got, "ok")
+		}
+	})
+}

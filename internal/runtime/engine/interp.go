@@ -2482,7 +2482,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 				if validateExec && (isNew || newTarget != nil) {
 					panic("engine: construction in a call of a native function")
 				}
-				if argc == 2 && f == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicFunctionPrototypeApply) && !callThis.IsUndefined() && heap.ValueRawObject(callThis) == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicStringPrototypeConcat) {
+				if !ag.disableQuietKernels && argc == 2 && f == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicFunctionPrototypeApply) && !callThis.IsUndefined() && heap.ValueRawObject(callThis) == heap.RealmIntrinsic(&ag.active.realm.realmPart, heap.IntrinsicStringPrototypeConcat) {
 					arg0, arg1 := ag.stack[argBase], ag.stack[argBase+1]
 					if arg0.IsString() && arg1.IsObject() && heap.ObjectElemCount(heap.ValueRawObject(arg1)) <= MaxCallArgs {
 						if v, ok := heap.RealmConcatASCIIStringsFromArray(ag.active.realmPart, arg0, heap.ValueRawObject(arg1)); ok {

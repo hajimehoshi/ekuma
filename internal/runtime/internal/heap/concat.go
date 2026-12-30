@@ -618,14 +618,22 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	maxLen := limits.StringLength()
 	var buf [256]byte
 	var written int
+	var nonEmpty int
+	var onlyNonEmpty Value
 	overflowIdx := -1
 	if hasFirst {
-		m, ok := appendASCIIPartToBuf(&buf, &written, first)
-		if !ok {
-			if m < 0 {
-				return Value{}, false
+		if first.o == nil || first.o.kind != KindString {
+			return Value{}, false
+		}
+		if len(elems) == 0 {
+			return first, true
+		}
+		if len(ObjectRawString(first.o)) > 0 {
+			nonEmpty = 1
+			onlyNonEmpty = first
+			if _, ok := appendASCIIPartToBuf(&buf, &written, first); !ok {
+				overflowIdx = -2
 			}
-			overflowIdx = -2
 		}
 	}
 	if overflowIdx == -1 {
@@ -659,6 +667,8 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 					copy(buf[written:], b[:m])
 				}
 				written += m
+				nonEmpty++
+				onlyNonEmpty = e
 				continue
 			}
 			if o.flags&(objASCIIKnown|objASCII) != objASCIIKnown|objASCII {
@@ -671,9 +681,23 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 			}
 			copy(buf[written:], ObjectRawString(o))
 			written += m
+			nonEmpty++
+			onlyNonEmpty = e
 		}
 		if overflowIdx == -1 {
 			PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
+			switch nonEmpty {
+			case 0:
+				if hasFirst {
+					return first, true
+				}
+				return EmptyString(), true
+			case 1:
+				if hasFirst || written <= maxLen {
+					return onlyNonEmpty, true
+				}
+				return Value{}, false
+			}
 			if written > maxLen {
 				return Value{}, false
 			}
@@ -685,22 +709,49 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 	total := int64(written)
 	startIdx := overflowIdx
 	if overflowIdx == -2 {
-		total += int64(len(ObjectRawString(first.o)))
+		total = int64(len(ObjectRawString(first.o)))
 		startIdx = 0
 	}
 	for i, e := range elems[startIdx:] {
 		PollerPollAtIndex(&r.Space.Poller, int64(i))
+		o := e.o
+		if o == nil || o.kind != KindString {
+			PollerFinishPollAt(&r.Space.Poller, int64(i+1))
+			return Value{}, false
+		}
+		m := len(ObjectRawString(o))
+		if m == 0 {
+			continue
+		}
+		if nonEmpty == 1 && overflowIdx == -2 && !flatASCIIString(first) {
+			PollerFinishPollAt(&r.Space.Poller, int64(i+1))
+			return Value{}, false
+		}
 		if !flatASCIIString(e) {
 			PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 			return Value{}, false
 		}
-		total += int64(len(ObjectRawString(e.o)))
-		if total > int64(maxLen) {
+		nonEmpty++
+		onlyNonEmpty = e
+		total += int64(m)
+		if nonEmpty >= 2 && total > int64(maxLen) {
 			PollerFinishPollAt(&r.Space.Poller, int64(i+1))
 			return Value{}, false
 		}
 	}
 	PollerFinishPollAt(&r.Space.Poller, int64(len(elems)-startIdx))
+	switch nonEmpty {
+	case 0:
+		if hasFirst {
+			return first, true
+		}
+		return EmptyString(), true
+	case 1:
+		if hasFirst || total <= int64(maxLen) {
+			return onlyNonEmpty, true
+		}
+		return Value{}, false
+	}
 	out := poll.MakeSlice[byte](r, total)
 	pos := copy(out, buf[:written])
 	var pace poll.Pacer

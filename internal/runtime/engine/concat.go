@@ -535,7 +535,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			}
 			return cx.realmPart.NewBuilderString(&b.Builder)
 		}
-		if nbytes > maxLen-n {
+		if nonEmpty > 0 && (n > maxLen || nbytes > maxLen-n) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		n += nbytes
@@ -652,21 +652,25 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 // checkConcatLength throws a RangeError if concatenating parts exceeds the active string length limit.
 func (cx *ExecutionContext) checkConcatLength(parts []heap.Value) {
 	maxLen := limits.StringLength()
-	var n int
+	var n, nonEmpty int
 	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 	for _, p := range parts {
 		nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p)))
-		if nbytes > maxLen-n {
+		if nbytes == 0 {
+			continue
+		}
+		if nonEmpty > 0 && (n > maxLen || nbytes > maxLen-n) {
 			cx.checkConcatLengthSlow(parts)
 			return
 		}
 		n += nbytes
+		nonEmpty++
 	}
 }
 
 func (cx *ExecutionContext) checkConcatLengthSlow(parts []heap.Value) {
 	maxLen := limits.StringLength()
-	var n, previousBytes int
+	var n, nonEmpty, previousBytes int
 	last := -1
 	//ekuma:bounded-loop len(parts) bounded by maxConcatParts (64)
 	for i, p := range parts {
@@ -679,12 +683,13 @@ func (cx *ExecutionContext) checkConcatLengthSlow(parts []heap.Value) {
 		if previousBytes >= 3 && nbytes >= 3 && wtf8.JoinsPair(parts[last].String(), p.String()) {
 			n -= 2
 		}
-		if nbytes > maxLen-n {
+		if nonEmpty > 0 && (n > maxLen || nbytes > maxLen-n) {
 			cx.ThrowRangeError("invalid string length")
 		}
 		n += nbytes
 		last = i
 		previousBytes = nbytes
+		nonEmpty++
 	}
 }
 

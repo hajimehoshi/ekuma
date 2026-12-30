@@ -174,7 +174,7 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 		return heap.Value{}, false
 	}
 	if cx.disableQuietKernels || !info.Native().HasFast() {
-		if len(args) == 2 && f == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && heap.ValueRawObject(this) == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicStringPrototypeConcat) {
+		if !cx.disableQuietKernels && len(args) == 2 && f == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicFunctionPrototypeApply) && !this.IsUndefined() && heap.ValueRawObject(this) == heap.RealmIntrinsic(&cx.realm.realmPart, heap.IntrinsicStringPrototypeConcat) {
 			arg0, arg1 := args[0], args[1]
 			if arg0.IsString() && arg1.IsObject() && heap.ObjectElemCount(heap.ValueRawObject(arg1)) <= MaxCallArgs {
 				fr.pc = pc

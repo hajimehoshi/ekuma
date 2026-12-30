@@ -1334,3 +1334,67 @@ func TestFastPathPollParity(t *testing.T) {
 		})
 	}
 }
+
+func TestFastPathStringConcatApplyAndEmptyParity(t *testing.T) {
+	assertFastPathContractDiff(t, "StringConcatApplyAndEmptyParity", `
+		const long20 = "a".repeat(20);
+		const long300 = "b".repeat(300);
+		let tail = "aaaaaaaa";
+		for (let i = 0; i < 6; i++) {
+			tail += "bb";
+		}
+		const nonASCII = "あ".repeat(10);
+
+		shrinkLimit();
+
+		const out = [];
+		function checkThrow(fn, name) {
+			try {
+				fn();
+				out.push(name + ":ok");
+			} catch (e) {
+				out.push(name + ":" + (e instanceof RangeError ? "RangeError" : String(e)));
+			}
+		}
+		for (let i = 0; i < 4; i++) {
+			checkThrow(() => String.prototype.concat.apply("12345678", ["12345678", "9"]), "short");
+			checkThrow(() => String.prototype.concat.apply("aaaaaaaaaa", ["bbbbbbbbbb"]), "inline");
+			checkThrow(() => String.prototype.concat.apply("aaaaaaaaaa", [long300]), "builder");
+			checkThrow(() => String.prototype.concat.apply(tail, ["x"]), "tail");
+			for (const s of [long20, long300, nonASCII]) {
+				out.push(
+					s.concat() === s,
+					s.concat("") === s,
+					s.concat("", "") === s,
+					"".concat(s) === s,
+					"".concat(s, "") === s,
+					String.prototype.concat.apply(s, []) === s,
+					String.prototype.concat.apply(s, [""]) === s,
+					String.prototype.concat.apply(s, ["", ""]) === s,
+					String.prototype.concat.apply("", [s]) === s,
+					String.prototype.concat.apply("", [s, ""]) === s,
+					(s + "") === s,
+					("" + s) === s,
+					(s + "" + "") === s,
+					("" + s + "") === s,
+					`+"`${s}`"+` === s,
+				);
+				checkThrow(() => s.concat("a"), "s.concat(a)");
+				checkThrow(() => s.concat("", "a"), "s.concat('',a)");
+				checkThrow(() => String.prototype.concat.apply(s, ["a"]), "apply(s,[a])");
+				checkThrow(() => s + "" + "a", "s+''+a");
+			}
+		}
+		out.join(",");
+	`, func(cx *engine.ExecutionContext) func() {
+		prev := limits.StringLength()
+		fn := cx.NewFunction("shrinkLimit", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			limits.SetStringLength(16)
+			return heap.Undefined
+		})
+		cx.Set(heap.ValueRawObject(cx.GlobalObject()), heap.NamedKey(cx.Intern("shrinkLimit")), fn)
+		return func() {
+			limits.SetStringLength(prev)
+		}
+	})
+}

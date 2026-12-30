@@ -1284,14 +1284,23 @@ func appendStringPart(cx *engine.ExecutionContext, parts []value.Value, length i
 	if n == 0 {
 		return parts, length
 	}
+	if length == 0 {
+		if len(parts) == cap(parts) {
+			parts = parts[:0]
+		}
+		return append(parts, s), n
+	}
 	if len(parts) > 0 && n >= 3 && !s.IsASCII() {
 		prev := parts[len(parts)-1]
 		if prev.StringByteLength() >= 3 && !prev.IsASCII() && wtf8.JoinsPair(prev.String(), s.String()) {
 			length -= 2
 		}
 	}
+	maxLen := limits.StringLength()
+	if length > maxLen || n > maxLen-length {
+		cx.ThrowRangeError("invalid string length")
+	}
 	length += n
-	checkStringLength(cx, length)
 	if len(parts) == cap(parts) {
 		parts = append(parts[:0], cx.ConcatStrings(parts))
 	}

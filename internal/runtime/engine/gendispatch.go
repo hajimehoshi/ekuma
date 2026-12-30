@@ -2238,15 +2238,19 @@ regs[i.A] = cx.ConcatStrings(slices.Clip(regs)[i.B : i.B+i.C])`,
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpCheckConcat},
-			guard: `var n int
+			guard: `var n, nonEmpty int
 maxLen := limits.StringLength()
 //ekuma:bounded-loop OpCheckConcat operand count bounded by maxConcatParts (64)
 for _, p := range regs[i.B : i.B+i.C] {
 	nbytes := len(heap.ObjectRawString(heap.ValueRawObject(p)))
-	if nbytes > maxLen-n {
+	if nbytes == 0 {
+		continue
+	}
+	if nonEmpty > 0 && (n > maxLen || nbytes > maxLen-n) {
 		goto retry
 	}
 	n += nbytes
+	nonEmpty++
 }`,
 		},
 		{
