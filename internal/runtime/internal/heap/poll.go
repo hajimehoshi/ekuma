@@ -32,6 +32,9 @@ type Poller struct {
 	// Token lets *Poller satisfy poll.Mode without adding size (non-trailing zero-size field).
 	poll.Token
 
+	// validateHook is a non-trailing zero-size field in !ekumavalidate builds.
+	validateHook pollerValidateHook
+
 	// allocDebt tracks cumulative allocation bytes since the last poll.
 	// Owned exclusively by the single JS agent goroutine.
 	allocDebt int
@@ -120,6 +123,7 @@ func PollerRecordPollIfTracking(p *Poller) {
 
 // Poll resumes a raised interruption or raises a pending request.
 func (p *Poller) Poll() {
+	p.checkValidateHook()
 	p.allocDebt = 0
 	PollerPollYield(p)
 	if p.loadAttentionRaw() != 0 {
@@ -132,6 +136,7 @@ func (p *Poller) ChargeAlloc(bytes int) {
 	if p == nil || bytes <= 0 {
 		return
 	}
+	p.checkValidateHook()
 	if bytes >= poll.Interval-p.allocDebt {
 		p.pollOutOfLine()
 		return
@@ -159,6 +164,7 @@ func PollerChargeAlloc(p *Poller, bytes int) bool {
 	if bytes <= 0 {
 		return false
 	}
+	p.checkValidateHook()
 	if bytes >= poll.Interval-p.allocDebt {
 		return true
 	}

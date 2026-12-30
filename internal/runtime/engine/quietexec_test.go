@@ -7,6 +7,7 @@ import (
 	"math/bits"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 )
 
@@ -535,5 +536,139 @@ func TestQuietRetrySkipsExecFast(t *testing.T) {
 	}
 	if counts.Quiet < 32 {
 		t.Errorf("execQuiet steps: got %d, want >= 32 (counts=%+v)", counts.Quiet, counts)
+	}
+}
+
+func TestExecQuietPollerPCSync(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "OpNewObject_and_OpCopyProps",
+			src: `(function() {
+				const src = { a: 1, b: 2, c: 3 };
+				let sum = 0;
+				for (let i = 0; i < 16; i++) {
+					const empty = {};
+					const literal = { x: i, y: i + 1 };
+					const cloned = { ...src };
+					const copied = { z: 4, ...src };
+					sum += empty.x === undefined ? 1 : 0;
+					sum += literal.y + cloned.b + copied.c;
+				}
+				return String(sum);
+			})()`,
+			want: "232",
+		},
+		{
+			name: "OpGetLength_and_OpGetIndex_nonASCII",
+			src: `(function() {
+				const base = "あ".repeat(120);
+				let sum = 0;
+				for (let i = 0; i < 16; i++) {
+					const s = base.slice(i, i + 100);
+					sum += s.length;
+					sum += s[0].length + s[i].length;
+				}
+				return String(sum);
+			})()`,
+			want: "1632",
+		},
+		{
+			name: "OpAdd_and_OpConcatK_tail_builder",
+			src: `(function() {
+				let s = "aaaaaaaa";
+				for (let i = 0; i < 32; i++) {
+					s = s + "bbbbbbbb";
+					const t = "cccc";
+					s = s + t;
+				}
+				return String(s.length);
+			})()`,
+			want: "392",
+		},
+		{
+			name: "OpDeleteProp",
+			src: `(function() {
+				let count = 0;
+				for (let i = 0; i < 16; i++) {
+					const o = { a: 1, b: 2 };
+					const arr = [1, 2, 3, 4];
+					if (delete o.a) count++;
+					if (delete arr[2]) count++;
+				}
+				return String(count);
+			})()`,
+			want: "32",
+		},
+		{
+			name: "OpNewArrayK",
+			src: `(function() {
+				let sum = 0;
+				for (let i = 0; i < 16; i++) {
+					const a = [1, 2, 3, 4, 5, 6, 7, 8];
+					sum += a.length;
+				}
+				return String(sum);
+			})()`,
+			want: "128",
+		},
+		{
+			name: "OpIterRest_small_slice",
+			src: `(function() {
+				const src = [1, 2, 3, 4];
+				let sum = 0;
+				for (let i = 0; i < 16; i++) {
+					const [head, ...rest] = src;
+					sum += head + rest.length;
+				}
+				return String(sum);
+			})()`,
+			want: "64",
+		},
+		{
+			name: "OpRegExpMethod_and_OpRegExpArg",
+			src: `(function() {
+				let count = 0;
+				for (let i = 0; i < 16; i++) {
+					if (/abc/.test("xyzabc")) count++;
+					if ("abc".replace(/a/, "b") === "bbc") count++;
+				}
+				return String(count);
+			})()`,
+			want: "32",
+		},
+		{
+			name: "OpGetIterator",
+			src: `(function() {
+				const arr = [1, 2, 3, 4];
+				let sum = 0;
+				for (let i = 0; i < 8; i++) {
+					for (const x of arr) {
+						sum += x;
+					}
+				}
+				return String(sum);
+			})()`,
+			want: "80",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			engine.SetExecTier(cx, engine.ExecTierQuiet)
+			// Pre-charge allocDebt to the threshold so even a 1-byte ChargeAlloc triggers Poll.
+			engine.PollerOf(cx).ChargeAlloc(poll.Interval - 1)
+			v, err := runScript(cx, tc.name+".js", tc.src)
+			if err != nil {
+				t.Fatalf("runScript: %v", err)
+			}
+			if !v.IsString() || string(v.String()) != tc.want {
+				t.Errorf("got %v, want %q", v, tc.want)
+			}
+		})
 	}
 }

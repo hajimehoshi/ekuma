@@ -70,6 +70,17 @@ type execChecks struct {
 
 	// requests is the number of requests for room since the stack last moved.
 	requests int
+
+	// hookInstalled reports whether the Poller validation hook is registered on ag.space.Poller.
+	hookInstalled bool
+
+	// quietActive tracks the active instruction in execQuiet so any Poller.Poll or
+	// Poller.ChargeAlloc call verifies that curFr.pc was synced beforehand.
+	quietActive bool
+	quietDepth  int
+	quietFP     *heap.FuncProto
+	quietPC     int
+	quietNextPC int
 }
 
 func (c *execChecks) observeSteps(observe func(*heap.FuncProto, int)) {
@@ -97,14 +108,66 @@ type execStep struct {
 // enterChecks forgets the instructions of the running frame and of the frames after it, which
 // an interpreter loop that starts or resumes the running frame leaves unchecked.
 func (ag *agent) enterChecks() {
+	ag.checks.clearQuiet()
 	ag.checks.forget(ag.frames.len() - 1)
 }
 
 // leaveChecks forgets the instructions of the frames that have ended or been suspended when an
 // interpreter loop returns.
 func (ag *agent) leaveChecks() {
+	ag.checks.clearQuiet()
 	ag.checkAbandoned(ag.depth)
 	ag.checks.forget(ag.frames.len())
+}
+
+// clearQuietCheck clears active execQuiet PC verification when unwinding out of execQuiet.
+func (ag *agent) clearQuietCheck() {
+	ag.checks.clearQuiet()
+}
+
+func (c *execChecks) clearQuiet() {
+	c.quietActive = false
+	c.quietFP = nil
+}
+
+// checkQuietStep validates the step like checkStep and arms execQuiet PC verification for the
+// instruction at pc until the next step or tier exit.
+func (ag *agent) checkQuietStep(fp *heap.FuncProto, pc int, regs []heap.Value) {
+	ag.checkStep(fp, pc, regs)
+	c := &ag.checks
+	if !c.hookInstalled {
+		c.hookInstalled = true
+		heap.PollerSetValidateHook(&ag.space.Poller, ag.checkQuietPollPC)
+	}
+	code := fp.Code()
+	nextPC := pc + 1
+	switch code[pc].Op {
+	case bytecode.OpCallGlobal1, bytecode.OpMulAdd:
+		nextPC = pc + 2
+	case bytecode.OpGetMethod:
+		if pc+1 < len(code) && code[pc+1].Op == bytecode.OpCall && code[pc+1].B == code[pc].A {
+			nextPC = pc + 2
+		}
+	}
+	c.quietActive = true
+	c.quietDepth = ag.frames.len()
+	c.quietFP = fp
+	c.quietPC = pc
+	c.quietNextPC = nextPC
+}
+
+func (ag *agent) checkQuietPollPC() {
+	c := &ag.checks
+	if !c.quietActive || ag.frames.len() != c.quietDepth {
+		return
+	}
+	fr := ag.frames.top()
+	if fr.fp != c.quietFP {
+		return
+	}
+	if fr.pc != c.quietNextPC {
+		panic(validationFailure(fr.fp, c.quietPC, fmt.Sprintf("execQuiet polled or charged with stale frame pc %d, want %d", fr.pc, c.quietNextPC)))
+	}
 }
 
 // forget forgets the instructions of the frames from the index n on, without keeping their
@@ -125,6 +188,7 @@ func (c *execChecks) forget(n int) {
 // with the registers regs, and records the instruction at pc. fp is the code of the frame.
 func (ag *agent) checkStep(fp *heap.FuncProto, pc int, regs []heap.Value) {
 	c := &ag.checks
+	c.clearQuiet()
 	n := ag.frames.len() - 1
 	fr := ag.frames.at(n)
 	if want := fr.fp.Nregs() + 1; len(regs) != want {

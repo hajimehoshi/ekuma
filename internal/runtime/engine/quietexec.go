@@ -93,9 +93,7 @@ func (cx *ExecutionContext) quietIterRest(fr *frame, pc int, it, array heap.Valu
 	}
 	o := heap.ValueRawObject(array)
 	j := uint32(it.Number())
-	if uint64(heap.ObjectLength(o)) > uint64(j)+poll.Interval {
-		fr.pc = pc
-	}
+	fr.pc = pc
 	return heap.RealmNewArraySlice(cx.realmPart, o, j)
 }
 
@@ -224,11 +222,11 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 func (cx *ExecutionContext) concatPrimitive(x, y heap.Value, pc int) (heap.Value, bool) {
 	if x.IsString() {
 		if y.IsString() {
+			// Extending a tail builder can grow/detach via Poller, and Concat can throw or poll.
+			cx.frames.top().pc = pc
 			if v, ok := heap.RealmExtendTailASCII(cx.realmPart, heap.ValueRawObject(x), y, false); ok {
 				return v, true
 			}
-			// A concatenation that exceeds the string length limit throws at this instruction.
-			cx.frames.top().pc = pc
 			return cx.Concat(x, y), true
 		}
 		if y.IsNumber() && x.StringByteLength() == 0 {

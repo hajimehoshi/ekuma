@@ -36,6 +36,9 @@ const retCompoundAdd int32 = -1
 // exec is the interpreter loop. See run.
 func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 	defer func() {
+		if validateExec {
+			ag.clearQuietCheck()
+		}
 		if r := recover(); r != nil {
 			if r != any(errThrow) {
 				panic(r)

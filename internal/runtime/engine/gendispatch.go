@@ -1448,7 +1448,8 @@ func generateExecQuiet() ([]byte, error) {
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpNewObject},
-			body: `if i.FuseNext() && !heap.PollerInterrupted(&ag.space.Poller) {
+			body: `curFr.pc = pc
+if i.FuseNext() && !heap.PollerInterrupted(&ag.space.Poller) {
 	next := &code[pc]
 	if src := regs[next.B]; src.IsObject() {
 		if clone, ok := heap.RealmCloneOrdinaryObject(cx.realmPart, heap.ValueRawObject(src)); ok {
@@ -1467,7 +1468,11 @@ regs[i.A] = heap.RawObjectValue(heap.RealmNewEmptyObjectWithRoom(cx.realmPart, i
 		{
 			ops: []bytecode.Opcode{bytecode.OpCopyProps},
 			guard: `src := regs[i.B]
-if !src.IsObject() || !heap.ObjectTakeDataProperties(heap.ValueRawObject(regs[i.A]), heap.ValueRawObject(src)) {
+if !src.IsObject() {
+	goto retry
+}
+curFr.pc = pc
+if !heap.ObjectTakeDataProperties(heap.ValueRawObject(regs[i.A]), heap.ValueRawObject(src)) {
 	goto retry
 }`,
 		},
@@ -1491,6 +1496,7 @@ if i.Op == bytecode.OpGetLength {
 			n = float64(shortstrings.Len(heap.ValueShortStringBits(v), len(heap.ObjectRawString(o))))
 		} else {
 			quietOp = true
+			curFr.pc = pc
 			n = float64(heap.RealmStringLength(cx.realmPart, v))
 		}
 	default:
@@ -1641,10 +1647,13 @@ if v.IsString() {
 	if !heap.ObjectIsKnownASCII(heap.ValueRawObject(v)) {
 		quietOp = true
 	}
-	if j < 0 || j >= int64(heap.RealmStringLength(cx.realmPart, v)) {
+	if j < 0 {
 		goto retry
 	}
 	curFr.pc = pc
+	if j >= int64(heap.RealmStringLength(cx.realmPart, v)) {
+		goto retry
+	}
 	regs[i.A] = cx.UnitString(v.UnitAt(cx, int(j)))
 	continue
 }
@@ -1757,11 +1766,11 @@ goto retry`,
 			body: `x, suffix := regs[i.B], fp.Consts()[i.C]
 if x.IsString() {
 	quietOp = true
+	curFr.pc = pc
 	if v, ok := heap.RealmExtendTailASCII(cx.realmPart, heap.ValueRawObject(x), suffix, false); ok {
 		regs[i.A] = v
 		continue
 	}
-	curFr.pc = pc
 	regs[i.A] = cx.Concat(x, suffix)
 	continue
 }
@@ -2217,7 +2226,8 @@ regs[i.A] = result`,
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpDeleteProp},
-			guard: `result, ok := cx.quietDelete(regs[i.B], regs[i.C], i.Strict())
+			guard: `curFr.pc = pc
+result, ok := cx.quietDelete(regs[i.B], regs[i.C], i.Strict())
 if !ok {
 	goto retry
 }`,
@@ -2275,19 +2285,23 @@ quietOp = true`,
 }`,
 		},
 		{
-			ops:  []bytecode.Opcode{bytecode.OpNewArrayK},
-			body: `regs[i.A] = heap.RawObjectValue(heap.RealmNewArrayOfConstants(cx.realmPart, fp.Consts()[i.B:i.B+i.C]))`,
+			ops: []bytecode.Opcode{bytecode.OpNewArrayK},
+			body: `curFr.pc = pc
+regs[i.A] = heap.RawObjectValue(heap.RealmNewArrayOfConstants(cx.realmPart, fp.Consts()[i.B:i.B+i.C]))`,
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpGetIterator},
 			body: `if i.C == bytecode.IterSync {
-	if v := regs[i.B]; !v.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(v)) == heap.KindArray && heap.RealmArrayIterationPlain(cx.realmPart, heap.ValueRawObject(v)) {
-		if !heap.ObjectAllowsDirectElementChanges(heap.ValueRawObject(v)) || heap.RealmArrayIterValues(&cx.realm.realmPart) == nil {
-			quietOp = true
+	if v := regs[i.B]; !v.IsUndefined() && heap.ObjectKind(heap.ValueRawObject(v)) == heap.KindArray {
+		curFr.pc = pc
+		if heap.RealmArrayIterationPlain(cx.realmPart, heap.ValueRawObject(v)) {
+			if !heap.ObjectAllowsDirectElementChanges(heap.ValueRawObject(v)) || heap.RealmArrayIterValues(&cx.realm.realmPart) == nil {
+				quietOp = true
+			}
+			regs[i.A] = heap.Number(0)
+			regs[i.A+1] = v
+			continue
 		}
-		regs[i.A] = heap.Number(0)
-		regs[i.A+1] = v
-		continue
 	}
 }
 goto retry`,
@@ -2368,7 +2382,8 @@ regs[i.A] = heap.RawObjectValue(a)`,
 if site.State() == nil {
 	goto retry
 }`,
-			body: `cx.lendRegExpLiteral(slices.Clip(regs), i.A, i.C, site)`,
+			body: `curFr.pc = pc
+cx.lendRegExpLiteral(slices.Clip(regs), i.A, i.C, site)`,
 		},
 		{
 			ops: []bytecode.Opcode{bytecode.OpRegExpMethod},
@@ -2376,6 +2391,7 @@ if site.State() == nil {
 if site.State() == nil {
 	goto retry
 }
+curFr.pc = pc
 m, o, ok := cx.regExpLiteralMethodFast(site, fp.Keys()[i.C], &fp.Caches()[i.C])
 if !ok {
 	goto retry
@@ -2461,7 +2477,7 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 	// compiler from inlining property cache and element lookups here.
 	for {
 		if validateExec {
-			ag.checkStep(fp, pc, slices.Clip(regs))
+			ag.checkQuietStep(fp, pc, slices.Clip(regs))
 		}
 		i := &code[pc]
 		pc++

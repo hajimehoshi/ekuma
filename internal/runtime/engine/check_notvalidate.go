@@ -15,7 +15,11 @@ func (ag *agent) enterChecks() {}
 
 func (ag *agent) leaveChecks() {}
 
+func (ag *agent) clearQuietCheck() {}
+
 func (ag *agent) checkStep(fp *heap.FuncProto, pc int, regs []heap.Value) {}
+
+func (ag *agent) checkQuietStep(fp *heap.FuncProto, pc int, regs []heap.Value) {}
 
 func (ag *agent) checkSuspend(*generator, *heap.FuncProto, []heap.Value, int, int, int) {}
 
