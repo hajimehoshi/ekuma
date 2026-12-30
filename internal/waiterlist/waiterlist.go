@@ -5,6 +5,7 @@
 package waiterlist
 
 import (
+	"maps"
 	"runtime/metrics"
 	"sync"
 	"sync/atomic"
@@ -50,34 +51,196 @@ func currentGCEpochLocked() uint32 {
 	return ep
 }
 
+const (
+	// minFullSweep is half the smallest number of additions at which Add starts a sweep pass.
+	minFullSweep = 32
+
+	// minCompactPeak is the smallest peak map length at which compact shrinks a sparse map.
+	minCompactPeak = 64
+
+	// sweepStepBudget is the maximum number of nodes inspected per incremental sweep step.
+	sweepStepBudget = 64
+
+	// compactStepBudget is the maximum number of map entries migrated per incremental compact step.
+	compactStepBudget = 16
+)
+
 // Waiter is a waiter with the data of its user, which is in at most one list.
 type Waiter[T any] struct {
 	// Data is the data of the user.
 	Data T
 
-	// index is the index of the waiter list that the waiter is in or was last in.
-	index int
+	node *node[T]
+}
 
-	// listed reports whether the waiter is in its waiter list, and pos is its position there.
-	listed   bool
-	pos      int
+// node is an intrusive doubly-linked list entry referring weakly to a Waiter.
+// Each node belongs to both its per-index FIFO list and the global sweep list.
+type node[T any] struct {
+	w        weak.Pointer[Waiter[T]]
 	sequence uint64
+	index    int
+	list     *list[T]
+
+	prev    *node[T]
+	next    *node[T]
+	allPrev *node[T]
+	allNext *node[T]
+}
+
+// list is a FIFO doubly-linked list of waiter nodes for a single index.
+type list[T any] struct {
+	head  *node[T]
+	tail  *node[T]
+	count int
+}
+
+// indexMap maps byte indices to per-index waiter lists with incremental O(1) compaction.
+type indexMap[T any] struct {
+	cur  map[int]*list[T]
+	old  map[int]*list[T]
+	peak int
+}
+
+func (m *indexMap[T]) at(index int) *list[T] {
+	if l := m.cur[index]; l != nil {
+		return l
+	}
+	if m.old != nil {
+		if l := m.old[index]; l != nil {
+			delete(m.old, index)
+			if m.cur == nil {
+				m.cur = map[int]*list[T]{}
+			}
+			m.cur[index] = l
+			if len(m.old) == 0 {
+				m.old = nil
+				m.peak = len(m.cur)
+			}
+			return l
+		}
+	}
+	return nil
+}
+
+func (m *indexMap[T]) set(index int, l *list[T]) {
+	if m.old != nil {
+		delete(m.old, index)
+		if len(m.old) == 0 {
+			m.old = nil
+		}
+	}
+	if m.cur == nil {
+		m.cur = map[int]*list[T]{}
+	}
+	m.cur[index] = l
+	if n := m.len(); n > m.peak {
+		m.peak = n
+	}
+}
+
+func (m *indexMap[T]) delete(index int) {
+	delete(m.cur, index)
+	if m.old != nil {
+		delete(m.old, index)
+		if len(m.old) == 0 {
+			m.old = nil
+			m.peak = len(m.cur)
+		}
+	}
+}
+
+func (m *indexMap[T]) len() int {
+	return len(m.cur) + len(m.old)
+}
+
+func (m *indexMap[T]) allocated() bool {
+	return m.cur != nil || m.old != nil
+}
+
+func (m *indexMap[T]) compactStep(budget int) {
+	n := m.len()
+	if n == 0 {
+		m.cur = nil
+		m.old = nil
+		m.peak = 0
+		return
+	}
+	if m.old == nil {
+		if m.peak <= minCompactPeak || n > (m.peak-1)/4 {
+			return
+		}
+		if n <= minCompactPeak {
+			next := make(map[int]*list[T], n)
+			//ekuma:bounded-stdlib bounded by minCompactPeak (64)
+			maps.Copy(next, m.cur)
+			m.cur = next
+			m.peak = n
+			return
+		}
+		m.old = m.cur
+		m.cur = map[int]*list[T]{}
+	}
+	moved := 0
+	//ekuma:bounded-loop bounded by compactStepBudget
+	for k, v := range m.old {
+		delete(m.old, k)
+		m.cur[k] = v
+		moved++
+		if moved >= budget {
+			break
+		}
+	}
+	if len(m.old) == 0 {
+		m.old = nil
+		m.peak = len(m.cur)
+	}
+}
+
+func (m *indexMap[T]) compactAll() {
+	n := m.len()
+	if n == 0 {
+		m.cur = nil
+		m.old = nil
+		m.peak = 0
+		return
+	}
+	if m.old == nil && (m.peak <= minCompactPeak || n > (m.peak-1)/4) {
+		return
+	}
+	//ekuma:bounded-alloc explicit full sweep outside hot path
+	next := make(map[int]*list[T], n)
+	//ekuma:bounded-stdlib explicit full sweep outside hot path
+	maps.Copy(next, m.cur)
+	//ekuma:bounded-stdlib explicit full sweep outside hot path
+	maps.Copy(next, m.old)
+	m.cur = next
+	m.old = nil
+	m.peak = n
+}
+
+// BeforeAdd charges p for the allocations that [Lists.Add] may perform for one waiter.
+// Callers that guard [Lists] with a mutex should call BeforeAdd before acquiring the lock.
+func BeforeAdd[T any](p poll.Poller) {
+	poll.BeforeAllocFor[node[T]](p, 1)
+	poll.BeforeAllocFor[list[T]](p, 1)
+	poll.BeforeAllocFor[struct {
+		key   int
+		value *list[T]
+	}](p, 1)
 }
 
 // Lists holds waiter lists by index, which do not keep their waiters from being collected, and must
 // not be used concurrently except for MarkNeedsSweep.
 type Lists[T any] struct {
-	// lists holds only the lists in which waiters are listed, collected ones included.
-	lists poll.PeakMap[int, *list[T]]
+	lists indexMap[T]
 
-	// addsSinceSweep is the number of Add calls since the last full Sweep.
+	allHead *node[T]
+	allTail *node[T]
+
+	sweepCur       *node[T]
+	sweepMaxSeq    uint64
 	addsSinceSweep int
-
-	// totalListed is the sum of l.listed across all lists in lists.
-	totalListed int
-
-	// lastSweptTotal is the number of live waiters remaining after the last full Sweep,
-	// capped by totalListed as waiters are removed or swept.
+	totalListed    int
 	lastSweptTotal int
 	lastSweepEpoch uint32
 	needsSweep     atomic.Bool
@@ -87,48 +250,138 @@ type Lists[T any] struct {
 // MarkNeedsSweep requests a sweep at the next list operation.
 func (s *Lists[T]) MarkNeedsSweep() { s.needsSweep.Store(true) }
 
-func (s *Lists[T]) sweepIfNeeded() {
-	if s.needsSweep.Load() {
-		s.Sweep()
+func (s *Lists[T]) maybeStartSweep(checkPeriodic bool) {
+	if s.sweepCur != nil {
+		return
 	}
+	if s.needsSweep.Load() {
+		s.needsSweep.Store(false)
+		s.startSweepPass()
+		return
+	}
+	if !checkPeriodic {
+		return
+	}
+	threshold := 2 * max(s.lastSweptTotal, minFullSweep)
+	if s.addsSinceSweep < threshold {
+		return
+	}
+	if ep := currentGCEpoch(); ep-s.lastSweepEpoch >= 2 {
+		s.startSweepPass()
+	} else {
+		s.addsSinceSweep = threshold - minFullSweep
+	}
+}
+
+func (s *Lists[T]) startSweepPass() {
+	if s.allHead == nil {
+		s.lastSweptTotal = 0
+		s.addsSinceSweep = 0
+		s.lastSweepEpoch = currentGCEpoch()
+		return
+	}
+	s.sweepCur = s.allHead
+	s.sweepMaxSeq = s.sequence
+	s.addsSinceSweep = 0
+}
+
+func (s *Lists[T]) sweepStep(budget int) {
+	if s.sweepCur == nil {
+		return
+	}
+	//ekuma:bounded-loop bounded by budget under Atomics mutex lock
+	for steps := 0; steps < budget && s.sweepCur != nil; steps++ {
+		n := s.sweepCur
+		if n.sequence > s.sweepMaxSeq {
+			s.sweepCur = nil
+			break
+		}
+		s.sweepCur = n.allNext
+		if n.w.Value() == nil {
+			s.unlinkNode(n)
+		}
+	}
+	if s.sweepCur == nil {
+		s.lastSweptTotal = s.totalListed
+		s.lastSweepEpoch = currentGCEpoch()
+		s.addsSinceSweep = 0
+	}
+}
+
+func (s *Lists[T]) unlinkNode(n *node[T]) {
+	l := n.list
+	if n.prev != nil {
+		n.prev.next = n.next
+	} else {
+		l.head = n.next
+	}
+	if n.next != nil {
+		n.next.prev = n.prev
+	} else {
+		l.tail = n.prev
+	}
+	l.count--
+	if l.count == 0 {
+		s.lists.delete(n.index)
+	}
+
+	if s.sweepCur == n {
+		s.sweepCur = n.allNext
+	}
+	if n.allPrev != nil {
+		n.allPrev.allNext = n.allNext
+	} else {
+		s.allHead = n.allNext
+	}
+	if n.allNext != nil {
+		n.allNext.allPrev = n.allPrev
+	} else {
+		s.allTail = n.allPrev
+	}
+
+	n.prev = nil
+	n.next = nil
+	n.allPrev = nil
+	n.allNext = nil
+	n.list = nil
+	s.noteRemoved(1)
 }
 
 // Add adds w, which must not be in any list, at the end of the list of index.
 func (s *Lists[T]) Add(index int, w *Waiter[T]) {
-	if s.needsSweep.Load() {
-		s.Sweep()
-	} else if threshold := 2 * max(s.lastSweptTotal, minFullSweep); s.addsSinceSweep >= threshold {
-		if ep := currentGCEpoch(); ep-s.lastSweepEpoch >= 2 {
-			s.sweepAt(ep)
-		} else {
-			s.addsSinceSweep = threshold - minFullSweep
-		}
-	}
-	l := s.lists.At(index)
+	s.maybeStartSweep(true)
+	s.sweepStep(sweepStepBudget)
+	s.lists.compactStep(compactStepBudget)
+
+	l := s.lists.at(index)
 	if l == nil {
 		l = &list[T]{}
-		s.lists.Set(index, l)
-	}
-	if threshold := 2 * max(l.swept, minSweep); len(l.entries) >= threshold {
-		if ep := currentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
-			before := l.listed
-			l.sweep(ep)
-			s.noteRemoved(before - l.listed)
-		} else {
-			l.swept = len(l.entries)/2 + minSweep
-		}
+		s.lists.set(index, l)
 	}
 	s.sequence++
-	w.sequence = s.sequence
-	w.index = index
-	w.listed = true
-	w.pos = l.base + len(l.entries)
-	oldCap := cap(l.entries)
-	l.entries = append(l.entries, weak.Make(w))
-	if cap(l.entries) != oldCap {
-		l.head = 0
+	n := &node[T]{
+		w:        weak.Make(w),
+		sequence: s.sequence,
+		index:    index,
+		list:     l,
+		prev:     l.tail,
+		allPrev:  s.allTail,
 	}
-	l.listed++
+	if l.tail != nil {
+		l.tail.next = n
+	} else {
+		l.head = n
+	}
+	l.tail = n
+	if s.allTail != nil {
+		s.allTail.allNext = n
+	} else {
+		s.allHead = n
+	}
+	s.allTail = n
+
+	w.node = n
+	l.count++
 	s.totalListed++
 	s.addsSinceSweep++
 }
@@ -146,14 +399,16 @@ func (s *Lists[T]) noteRemoved(n int) {
 // Remove removes w, which must not be in the lists of another Lists, from its list and reports
 // whether it was in one.
 func (s *Lists[T]) Remove(w *Waiter[T]) bool {
-	s.sweepIfNeeded()
-	if !w.listed {
+	s.maybeStartSweep(false)
+	s.sweepStep(sweepStepBudget)
+	n := w.node
+	if n == nil {
+		s.lists.compactStep(compactStepBudget)
 		return false
 	}
-	l := s.lists.At(w.index)
-	l.remove(w)
-	s.noteRemoved(1)
-	s.compactList(w.index, l)
+	w.node = nil
+	s.unlinkNode(n)
+	s.lists.compactStep(compactStepBudget)
 	return true
 }
 
@@ -173,200 +428,76 @@ func (s *Lists[T]) RemoveThrough(index int, count float64, sequence uint64) []*W
 
 // RemoveThroughInto is like [Lists.RemoveThrough] but appends the removed waiters into dst.
 func (s *Lists[T]) RemoveThroughInto(dst []*Waiter[T], index int, count float64, sequence uint64) []*Waiter[T] {
-	s.sweepIfNeeded()
-	if s.lists.At(index) == nil {
-		return dst
-	}
-	return s.removeFirst(dst, index, count, sequence)
-}
-
-// removeFirst implements RemoveFirst for an index that has a list. The collected waiters do not
-// count.
-func (s *Lists[T]) removeFirst(dst []*Waiter[T], index int, count float64, sequence uint64) []*Waiter[T] {
-	l := s.lists.At(index)
-	baseLen := len(dst)
 	ws := dst
-	n := 0
-	removed := 0
-	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
-	for ; n < len(l.entries) && float64(len(ws)-baseLen) < count; n++ {
-		e := l.entries[n]
-		if e == (weak.Pointer[Waiter[T]]{}) {
-			continue
-		}
-		w := e.Value()
-		if w != nil && w.sequence > sequence {
+	rem := count
+	//ekuma:bounded-loop drains requested waiters for non-batched callers
+	for rem > 0 {
+		before := len(ws)
+		var more bool
+		ws, more = s.RemoveThroughBudget(ws, index, rem, sequence, 1024)
+		rem -= float64(len(ws) - before)
+		if !more {
 			break
 		}
-		l.listed--
-		removed++
-		if w != nil {
-			w.listed = false
-			ws = append(ws, w)
-		}
 	}
-	s.noteRemoved(removed)
-	//ekuma:bounded-bulk clears removed waiter slots under mutex lock during Atomics.notify
-	clear(l.entries[:n])
-	l.entries = l.entries[n:]
-	l.base += n
-	l.head += n
-	s.compactList(index, l)
 	return ws
 }
 
-func (s *Lists[T]) compactList(index int, l *list[T]) {
-	if l.listed == 0 {
-		s.lists.Delete(index)
-		s.compact()
-		return
+// RemoveThroughBudget removes up to count live waiters added at or before sequence from index,
+// inspecting at most maxInspect nodes (including collected ones) and appending live waiters to dst.
+// It reports whether eligible waiters may remain at index after this step.
+func (s *Lists[T]) RemoveThroughBudget(dst []*Waiter[T], index int, count float64, sequence uint64, maxInspect int) ([]*Waiter[T], bool) {
+	s.maybeStartSweep(false)
+	s.sweepStep(sweepStepBudget)
+	l := s.lists.at(index)
+	if l == nil {
+		s.lists.compactStep(compactStepBudget)
+		return dst, false
 	}
-	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && l.listed*4 < backingCap {
-		if ep := currentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
-			before := l.listed
-			l.sweep(ep)
-			s.noteRemoved(before - l.listed)
-			if l.listed == 0 {
-				s.lists.Delete(index)
-				s.compact()
-			}
-			return
+	baseLen := len(dst)
+	ws := dst
+	//ekuma:bounded-loop bounded by maxInspect under Atomics mutex lock
+	for inspected := 0; inspected < maxInspect && l.head != nil && float64(len(ws)-baseLen) < count; inspected++ {
+		n := l.head
+		if n.sequence > sequence {
+			break
 		}
-		l.compactZeroed()
+		w := n.w.Value()
+		s.unlinkNode(n)
+		if w != nil {
+			w.node = nil
+			ws = append(ws, w)
+		}
 	}
+	more := l.head != nil && l.head.sequence <= sequence
+	s.lists.compactStep(compactStepBudget)
+	return ws, more
 }
 
 // Len returns the number of indices currently holding waiter lists.
 func (s *Lists[T]) Len() int {
-	return s.lists.Len()
+	return s.lists.len()
+}
+
+// SweepStep performs one bounded incremental sweep and map-compaction step of up to budget
+// entries, and reports whether no sweep or compaction work remains.
+func (s *Lists[T]) SweepStep(budget int) bool {
+	if s.sweepCur == nil && s.needsSweep.Load() {
+		s.needsSweep.Store(false)
+		s.startSweepPass()
+	}
+	s.sweepStep(budget)
+	s.lists.compactStep(budget)
+	return s.sweepCur == nil && s.lists.old == nil && !s.needsSweep.Load()
 }
 
 // Sweep removes collected waiters from all lists and reclaims empty lists.
 func (s *Lists[T]) Sweep() {
-	s.sweepAt(currentGCEpoch())
-}
-
-func (s *Lists[T]) sweepAt(epoch uint32) {
 	s.needsSweep.Store(false)
-	total := 0
-	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
-	for index, l := range s.lists.All() {
-		l.sweep(epoch)
-		if l.listed == 0 {
-			s.lists.Delete(index)
-		} else {
-			total += l.listed
-		}
+	s.startSweepPass()
+	//ekuma:bounded-loop explicit full sweep outside hot path
+	for s.sweepCur != nil {
+		s.sweepStep(sweepStepBudget)
 	}
-	s.totalListed = total
-	s.lastSweptTotal = total
-	s.addsSinceSweep = 0
-	s.lastSweepEpoch = epoch
-	s.compact()
-}
-
-func (s *Lists[T]) compact() {
-	s.lists.ShrinkIfNeeded(poll.Noop{}, minCompactPeak)
-}
-
-const (
-	// minSweep is half the smallest length of a waiter list at which adding to it sweeps it.
-	minSweep = 16
-
-	// minFullSweep is half the smallest number of additions at which Add triggers a full Sweep.
-	minFullSweep = 32
-
-	// minCompactPeak is the smallest peak map length at which compact reallocates a sparse map.
-	minCompactPeak = 64
-)
-
-// list is a waiter list, in the order in which the waiters were added. A removed or
-// collected waiter leaves an empty entry until a sweep, which runs when the list has doubled
-// since the last one.
-type list[T any] struct {
-	// entries holds the waiters from the position base on.
-	entries []weak.Pointer[Waiter[T]]
-	base    int
-
-	// head is the number of elements sliced off the front of the current backing array.
-	head int
-
-	// listed is the number of the waiters in entries that are listed, collected ones included.
-	listed int
-
-	// swept is the length of entries after the last sweep.
-	swept int
-
-	// lastSweepEpoch is the GC epoch of the last sweep of this list.
-	lastSweepEpoch uint32
-}
-
-// remove removes the listed waiter w from l.
-func (l *list[T]) remove(w *Waiter[T]) {
-	w.listed = false
-	l.entries[w.pos-l.base] = weak.Pointer[Waiter[T]]{}
-	l.listed--
-}
-
-// compactZeroed trims leading and trailing empty slots and reallocates the backing
-// array without calling weak.Pointer.Value, so compaction never shades dying waiters
-// before two GC cycles have passed.
-func (l *list[T]) compactZeroed() {
-	lead := 0
-	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
-	for lead < len(l.entries) && l.entries[lead] == (weak.Pointer[Waiter[T]]{}) {
-		lead++
-	}
-	tail := len(l.entries)
-	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
-	for tail > lead && l.entries[tail-1] == (weak.Pointer[Waiter[T]]{}) {
-		tail--
-	}
-	n := tail - lead
-	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && n*4 <= backingCap {
-		//ekuma:bounded-alloc runs under shared data block mutex without a poller
-		compacted := make([]weak.Pointer[Waiter[T]], n)
-		//ekuma:bounded-bulk compacts live waiters under mutex lock during waiterlist sweep
-		copy(compacted, l.entries[lead:tail])
-		l.entries = compacted
-		l.base += lead
-		l.head = 0
-	} else {
-		l.entries = l.entries[lead:tail]
-		l.base += lead
-		l.head += lead
-	}
-}
-
-// sweep removes the empty entries and those of the collected waiters from l.
-func (l *list[T]) sweep(epoch uint32) {
-	n := 0
-	//ekuma:bounded-loop waiter list maintenance under Atomics mutex lock; cannot panic with InterruptSignal
-	for _, e := range l.entries {
-		if e == (weak.Pointer[Waiter[T]]{}) {
-			continue
-		}
-		w := e.Value()
-		if w == nil {
-			l.listed--
-			continue
-		}
-		w.pos = l.base + n
-		l.entries[n] = e
-		n++
-	}
-	if backingCap := l.head + cap(l.entries); backingCap >= minCompactPeak && n*4 <= backingCap {
-		//ekuma:bounded-alloc runs under shared data block mutex without a poller
-		compacted := make([]weak.Pointer[Waiter[T]], n)
-		//ekuma:bounded-bulk compacts live waiters under mutex lock during waiterlist sweep
-		copy(compacted, l.entries[:n])
-		l.entries = compacted
-		l.head = 0
-	} else {
-		//ekuma:bounded-bulk compacts live waiters under mutex lock during waiterlist sweep
-		clear(l.entries[n:])
-		l.entries = l.entries[:n]
-	}
-	l.swept = n
-	l.lastSweepEpoch = epoch
+	s.lists.compactAll()
 }

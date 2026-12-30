@@ -7,10 +7,12 @@ import (
 	"errors"
 	"math"
 	"runtime"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/element"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -823,4 +825,90 @@ func TestWaitAsyncChargesAllocationsAndInterrupts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestNotifyWaitersLargeQueueFIFOAndBoundedDeadScan(t *testing.T) {
+	const (
+		deadCount = 2500
+		liveCount = 200
+	)
+	block := heap.NewSharedDataBlock(nil, 4, -1)
+
+	// Register deadCount async waiters on a separate agent and let that agent be collected
+	// so the head of the SharedDataBlock waiter list is populated with dead weak entries.
+	var deadRefs []weak.Pointer[heap.Object]
+	func() {
+		droppedCx, _ := engine.NewExecutionContext(nil)
+		db := droppedCx.NewSharedArrayBufferObject(nil, block)
+		dta := heap.ObjectExtState(droppedCx.NewTypedArrayObject(nil, element.Int32, db, 0, 1)).(*heap.TypedArray)
+		for i := range deadCount {
+			v, ok := droppedCx.Wait(dta, 0, 0, math.Inf(1), true)
+			if !ok {
+				t.Fatalf("dead waitAsync %d did not register", i)
+			}
+			if i == 0 || i == deadCount-1 {
+				deadRefs = append(deadRefs, weak.Make(v.Object()))
+			}
+		}
+	}()
+
+	// Register liveCount waiters behind the dead ones and record their resolution order.
+	liveCx := newTestContext(t)
+	lb := liveCx.NewSharedArrayBufferObject(nil, block)
+	lta := heap.ObjectExtState(liveCx.NewTypedArrayObject(nil, element.Int32, lb, 0, 1)).(*heap.TypedArray)
+
+	var order []int
+	thenKey := liveCx.Key(heap.KeyThen)
+	for i := range liveCount {
+		p, ok := liveCx.Wait(lta, 0, 0, math.Inf(1), true)
+		if !ok {
+			t.Fatalf("live waitAsync %d did not register", i)
+		}
+		idx := i
+		onFulfilled := liveCx.NewFunction("record", func(cx *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && string(cx.ToString(args[0])) == "ok" {
+				order = append(order, idx)
+			}
+			return heap.Undefined
+		})
+		thenFn := liveCx.GetV(p, thenKey)
+		liveCx.CallValue(thenFn, p, onFulfilled)
+	}
+
+	deadline := time.Now().Add(10 * time.Second)
+	for slices.ContainsFunc(deadRefs, func(w weak.Pointer[heap.Object]) bool {
+		return w.Value() != nil
+	}) {
+		if time.Now().After(deadline) {
+			t.Fatal("dropped agent waiters were not collected")
+		}
+		runtime.GC()
+	}
+
+	notifier, host := engine.NewExecutionContext(nil)
+	nb := heap.ObjectExtState(notifier.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+
+	var delivered int
+	polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+		delivered = notifier.NotifyWaiters(nb, 0, math.Inf(1))
+	})
+	if delivered != liveCount {
+		t.Errorf("delivered = %d, want %d", delivered, liveCount)
+	}
+	if polls == 0 {
+		t.Errorf("polls = 0, want >= 1 across dead-waiter scan batches")
+	}
+	if _, err := liveCx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	if len(order) != liveCount {
+		t.Fatalf("resolved count = %d, want %d", len(order), liveCount)
+	}
+	for i, got := range order {
+		if got != i {
+			t.Errorf("order[%d] = %d, want %d (FIFO)", i, got, i)
+			break
+		}
+	}
+	runtime.KeepAlive(liveCx)
 }

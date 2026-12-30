@@ -13,6 +13,7 @@ import (
 	"time"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/waiterlist"
 )
 
@@ -396,5 +397,161 @@ func TestHighWaterPeakDropsAfterRemoval(t *testing.T) {
 			}
 			runtime.KeepAlive(survivor)
 		})
+	}
+}
+
+func TestRemoveThroughBudgetAndFIFO(t *testing.T) {
+	var lists waiterlist.Lists[int]
+	var held []*waiterlist.Waiter[int]
+	var dropped []weak.Pointer[waiterlist.Waiter[int]]
+
+	// Build a list with a run of dead waiters at the front followed by alternating live/dead waiters.
+	for i := range 32 {
+		w := &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(0, w)
+		if i < 12 || i%2 == 1 {
+			dropped = append(dropped, weak.Make(w))
+		} else {
+			held = append(held, w)
+		}
+	}
+	cutoff := lists.Sequence()
+	afterCutoff := &waiterlist.Waiter[int]{
+		Data: 999,
+	}
+	lists.Add(0, afterCutoff)
+
+	waitForCollected(t, dropped)
+
+	// Drain in small inspection budgets (4 nodes per call); the first 3 calls inspect only dead
+	// nodes and must report more == true without returning waiters or crossing cutoff.
+	var got []*waiterlist.Waiter[int]
+	steps := 0
+	for {
+		var more bool
+		got, more = lists.RemoveThroughBudget(got, 0, math.Inf(1), cutoff, 4)
+		steps++
+		if !more {
+			break
+		}
+		if steps > 100 {
+			t.Fatalf("RemoveThroughBudget did not terminate after %d steps", steps)
+		}
+	}
+	if steps < 4 {
+		t.Errorf("steps = %d, want >= 4 (bounded inspection batches)", steps)
+	}
+	if !slices.Equal(got, held) {
+		t.Errorf("got %d waiters, want %d in exact FIFO order", len(got), len(held))
+	}
+	// The waiter added after cutoff must remain in the list.
+	rem := lists.RemoveFirst(0, math.Inf(1))
+	if len(rem) != 1 || rem[0] != afterCutoff {
+		t.Errorf("remaining = %v, want [%v]", rem, afterCutoff)
+	}
+	runtime.KeepAlive(held)
+	runtime.KeepAlive(afterCutoff)
+}
+
+func TestLargeWaiterListFIFOAndIncrementalMaintenance(t *testing.T) {
+	const n = 20_000
+	var lists waiterlist.Lists[int]
+	waiters := make([]*waiterlist.Waiter[int], n)
+	for i := range n {
+		waiters[i] = &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(0, waiters[i])
+	}
+
+	// Remove every even waiter in O(1) each; verify exact FIFO order of the remaining odd waiters.
+	for i := 0; i < n; i += 2 {
+		if !lists.Remove(waiters[i]) {
+			t.Fatalf("Remove(%d) = false, want true", i)
+		}
+	}
+	if got := lists.ListEntriesLen(0); got != n/2 {
+		t.Errorf("ListEntriesLen = %d, want %d", got, n/2)
+	}
+	got := lists.RemoveFirst(0, math.Inf(1))
+	if len(got) != n/2 {
+		t.Fatalf("RemoveFirst len = %d, want %d", len(got), n/2)
+	}
+	for i, w := range got {
+		want := 2*i + 1
+		if w.Data != want {
+			t.Errorf("got[%d].Data = %d, want %d", i, w.Data, want)
+			break
+		}
+	}
+	if lists.HasMap() {
+		t.Error("HasMap after full drain = true, want false")
+	}
+
+	// Verify incremental SweepStep finishes cleanly across many distinct indices.
+	const indices = 2048
+	var kept []*waiterlist.Waiter[int]
+	var dropped []weak.Pointer[waiterlist.Waiter[int]]
+	for i := range indices {
+		w := &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(i*4, w)
+		if i < 128 {
+			kept = append(kept, w)
+		} else {
+			dropped = append(dropped, weak.Make(w))
+		}
+	}
+	waitForCollected(t, dropped)
+	lists.MarkNeedsSweep()
+	steps := 0
+	for !lists.SweepStep(64) {
+		steps++
+		if steps > indices {
+			t.Fatalf("SweepStep did not finish after %d steps", steps)
+		}
+	}
+	if steps < 10 {
+		t.Errorf("SweepStep steps = %d, want >= 10 (incremental work)", steps)
+	}
+	if got := lists.Len(); got != len(kept) {
+		t.Errorf("Len after incremental SweepStep = %d, want %d", got, len(kept))
+	}
+	runtime.KeepAlive(kept)
+}
+
+type allocCountingPoller struct {
+	polls   int
+	charged int
+	total   int
+}
+
+func (p *allocCountingPoller) Poll() {
+	p.polls++
+}
+
+func (p *allocCountingPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+	p.total += bytes
+	for p.charged >= poll.Interval {
+		p.charged -= poll.Interval
+		p.polls++
+	}
+}
+
+func TestBeforeAddChargesAllocations(t *testing.T) {
+	var p allocCountingPoller
+	iters := poll.AllocLimit[uintptr]()
+	for range iters {
+		waiterlist.BeforeAdd[int](&p)
+	}
+	if p.total <= 0 {
+		t.Errorf("total charged bytes = %d, want > 0", p.total)
+	}
+	if p.polls < 1 {
+		t.Errorf("polls = %d, want >= 1 after %d BeforeAdd calls", p.polls, iters)
 	}
 }

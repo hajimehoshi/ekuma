@@ -248,6 +248,12 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 		// Charge all allocations for this async waiter strictly outside blk.Lock()
 		// and before compareAndAdd publishes w to blk's waiter list.
 		cx.asyncWaiters.beforeAdd(cx, blk, hasDeadline)
+	} else {
+		poll.BeforeAllocFor[waiter](cx, 1)
+		if waiterListsOf(blk) == nil {
+			poll.BeforeAllocFor[blockWaiterState](cx, 1)
+		}
+		waiterlist.BeforeAdd[waiterData](cx)
 	}
 	w := &waiter{
 		Data: waiterData{
@@ -472,10 +478,10 @@ func (cx *ExecutionContext) notifyWaitersLocked(blk *heap.SharedDataBlock, state
 	buf := stackBuf[:0]
 	for count > 0 {
 		batch := min(count, float64(cap(buf)))
-		accepted, removed := cx.deliverWaiterBatchLocked(blk, &state.Lists, byteIndex, batch, &sequence, buf[:0])
+		accepted, more := cx.deliverWaiterBatchLocked(blk, &state.Lists, byteIndex, batch, &sequence, buf[:0], heapBatchSize)
 		delivered += accepted
 		count -= float64(accepted)
-		if removed < int(batch) || count <= 0 {
+		if !more || count <= 0 {
 			break
 		}
 		cx.Poll()
@@ -489,13 +495,13 @@ func (cx *ExecutionContext) notifyWaitersLocked(blk *heap.SharedDataBlock, state
 // A batch commits notifications in list order. The first batch fixes the
 // last eligible waiter so callers can release the block lock between batches
 // while notifyMu serializes concurrent Atomics.notify calls.
-func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, lists *waiterlist.Lists[waiterData], byteIndex int, count float64, sequence *uint64, buf []*waiter) (accepted, removed int) {
+func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, lists *waiterlist.Lists[waiterData], byteIndex int, count float64, sequence *uint64, buf []*waiter, maxInspect int) (accepted int, more bool) {
 	blk.Lock()
 	defer blk.Unlock()
 	if *sequence == 0 {
 		*sequence = lists.Sequence()
 	}
-	ws := lists.RemoveThroughInto(buf, byteIndex, count, *sequence)
+	ws, hasMore := lists.RemoveThroughBudget(buf, byteIndex, count, *sequence, maxInspect)
 	//ekuma:bounded-chunk bounded by heapBatchSize (1024) under SharedDataBlock lock
 	for _, w := range ws {
 		w.Data.claimed.Store(true)
@@ -508,7 +514,7 @@ func (cx *ExecutionContext) deliverWaiterBatchLocked(blk *heap.SharedDataBlock, 
 	}
 	//ekuma:bounded-bulk bounded by heapBatchSize (1024) under SharedDataBlock lock
 	clear(ws)
-	return accepted, len(ws)
+	return accepted, hasMore
 }
 
 // post reports whether ag accepted the notification of w. It may run on any goroutine.
@@ -819,12 +825,22 @@ func (s *asyncWaiterBlocks) sweepBlock(blk *heap.SharedDataBlock) {
 	if state == nil {
 		return
 	}
+	state.MarkNeedsSweep()
+	//ekuma:bounded-loop GC cleanup goroutine with no execution context; releases blk.Lock() between bounded steps
+	for {
+		done, locked := sweepBlockStep(blk, state)
+		if !locked || done {
+			return
+		}
+	}
+}
+
+func sweepBlockStep(blk *heap.SharedDataBlock, state *blockWaiterState) (done, locked bool) {
 	if !blk.TryLock() {
-		state.MarkNeedsSweep()
-		return
+		return false, false
 	}
 	defer blk.Unlock()
-	state.Sweep()
+	return state.SweepStep(64), true
 }
 
 const (
@@ -890,7 +906,10 @@ func (s *asyncWaiters) hasDeadline() bool {
 func (s *asyncWaiters) beforeAdd(p poll.Poller, blk *heap.SharedDataBlock, hasDeadline bool) {
 	poll.BeforeAllocFor[waiter](p, 1)
 	poll.BeforeAllocFor[promiseObject](p, 1)
-	poll.BeforeAllocFor[weak.Pointer[waiter]](p, 1)
+	if waiterListsOf(blk) == nil {
+		poll.BeforeAllocFor[blockWaiterState](p, 1)
+	}
+	waiterlist.BeforeAdd[waiterData](p)
 	poll.BeforeAllocFor[*waiter](p, 1)
 	if s.blocks == nil {
 		poll.BeforeAllocFor[asyncWaiterBlocks](p, 1)
