@@ -134,7 +134,7 @@ type frameStack struct {
 	depth int
 	limit int
 	high  int
-	//ekuma:retention-policy fixed-size call-frame block table owned by agent; cleared on pop and shrunk to maxIdleFrameBlocks when idle
+	//ekuma:retention-policy fixed-size call-frame block table owned by agent; cleared on truncate and idle exit via clearStale, and shrunk to maxIdleFrameBlocks when idle
 	blocks [maxFrameBlocks]*[frameBlockSize]frame
 }
 
