@@ -672,3 +672,33 @@ func TestExecQuietPollerPCSync(t *testing.T) {
 		})
 	}
 }
+
+func TestQuietCallSyncsCrossRealmProtoEpoch(t *testing.T) {
+	cx := newTestContext(t)
+	engine.SetExecTier(cx, engine.ExecTierQuiet)
+	v, err := runScript(cx, "quiet_call_epoch.js", `
+		var globalMarker = 7;
+		const holder = { p: 3 };
+		const hop = Object.prototype.hasOwnProperty;
+		function step(lazyProto, obj) {
+			const has = hop.call(lazyProto, "name");
+			return (has ? 1 : 0) + obj.p + globalMarker;
+		}
+		// Warm up caches on step before materializing a prototyped lazy function inside quietCall.
+		const plain = {};
+		let sum = 0;
+		for (let i = 0; i < 4; i++) {
+			sum += step(plain, holder);
+		}
+		const lazyProto = () => {};
+		Object.create(lazyProto);
+		sum += step(lazyProto, holder);
+		String(sum);
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if !v.IsString() || string(v.String()) != "51" {
+		t.Errorf("got %v, want %q", v, "51")
+	}
+}

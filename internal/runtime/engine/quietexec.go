@@ -193,10 +193,13 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 	}
 	// A polled kernel needs the continuation PC of the call itself.
 	fr.pc = pc
+	epoch := heap.SpaceCrossRealmProtoEpoch(cx.space)
+	var result heap.Value
+	var ok bool
 	switch len(args) {
 	case 0:
 		if k.method0 != nil {
-			return k.method0(cx.quietDiscard(discard), this)
+			result, ok = k.method0(cx.quietDiscard(discard), this)
 		}
 	case 1:
 		x := args[0]
@@ -204,7 +207,7 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 			return heap.Number(k.number1(x.Number())), true
 		}
 		if k.method1 != nil {
-			return k.method1(cx.quietDiscard(discard), this, x)
+			result, ok = k.method1(cx.quietDiscard(discard), this, x)
 		}
 	case 2:
 		x, y := args[0], args[1]
@@ -212,10 +215,13 @@ func (cx *ExecutionContext) quietCall(fr *frame, f *heap.Object, this heap.Value
 			return heap.Number(k.number2(x.Number(), y.Number())), true
 		}
 		if k.method2 != nil {
-			return k.method2(cx.quietDiscard(discard), this, x, y)
+			result, ok = k.method2(cx.quietDiscard(discard), this, x, y)
 		}
 	}
-	return heap.Value{}, false
+	if heap.SpaceCrossRealmProtoEpoch(cx.space) != epoch {
+		fr.fp.SyncSpaceEpoch(cx.space)
+	}
+	return result, ok
 }
 
 // concatPrimitive concatenates two strings or formats a number next to an empty string.
