@@ -375,7 +375,7 @@ func TestLargeStringConstruction(t *testing.T) {
 	if count == 0 {
 		t.Error("large string construction did not poll")
 	}
-	if v.IsASCII() || v.StringLength(cx) != heap.PollChunk+2 {
-		t.Errorf("ASCII = %t, length = %d", v.IsASCII(), v.StringLength(cx))
+	if v.IsASCII(cx) || v.StringLength(cx) != heap.PollChunk+2 {
+		t.Errorf("ASCII = %t, length = %d", v.IsASCII(cx), v.StringLength(cx))
 	}
 }

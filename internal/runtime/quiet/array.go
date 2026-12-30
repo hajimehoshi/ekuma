@@ -212,7 +212,7 @@ func (q Context) SearchElements(o *heap.Object, i, end int64, target heap.Value,
 // JoinStrings joins an array of the given length with sep when sep is ASCII, the elements are
 // ASCII strings or packed numbers, and the result fits in [limits.MaxStringLength] bytes. It
 // returns [heap.FastOverflow] when the result exceeds [limits.MaxStringLength] bytes.
-func (q Context) JoinStrings(o *heap.Object, length int64, sep wtf8.String) (heap.Value, heap.FastResult) {
+func (q Context) JoinStrings(o *heap.Object, length int64, sep heap.Value) (heap.Value, heap.FastResult) {
 	if q.bypass {
 		return heap.Undefined, heap.FastDeclined
 	}

@@ -385,3 +385,138 @@ func TestLargeStringLookupPollCharging(t *testing.T) {
 		}
 	})
 }
+
+func TestUncachedASCIIPollCharging(t *testing.T) {
+	half := wtf8.String(strings.Repeat("a", poll.Interval/2))
+
+	t.Run("ValueIsASCII", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		s1 := r.NewString(half)
+		s2 := r.NewString(half)
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		if !s1.IsASCII(&r.Space.Poller) || !s2.IsASCII(&r.Space.Poller) {
+			t.Error("IsASCII = false, want true")
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after two half-interval uncached Value.IsASCII calls, want > 0")
+		}
+	})
+
+	t.Run("ObjectIsASCIIInterrupt", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		s1 := r.NewString(half)
+		s2 := r.NewString(half)
+
+		cause := errors.New("ascii scan interrupted")
+		heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+		heap.PollerSetInterrupted(&r.Space.Poller, true)
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+
+		sig := catchInterrupt(func() {
+			_ = heap.ObjectIsASCII(heap.ValueRawObject(s1), &r.Space.Poller)
+			_ = heap.ObjectIsASCII(heap.ValueRawObject(s2), &r.Space.Poller)
+		})
+		if sig == nil || !errors.Is(sig.Cause, cause) {
+			t.Errorf("ObjectIsASCII interrupt = %v, want cause %v", sig, cause)
+		}
+	})
+
+	t.Run("TextIsASCII", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		if !heap.TextIsASCII(&r.Space.Poller, heap.Undefined, half) || !heap.TextIsASCII(&r.Space.Poller, heap.Undefined, half) {
+			t.Error("TextIsASCII = false, want true")
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after two half-interval TextIsASCII calls, want > 0")
+		}
+	})
+
+	t.Run("RealmJoinStringsUncachedElements", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		elems := []heap.Value{
+			r.NewString(half),
+			r.NewString(half),
+		}
+		arr := r.NewArray(elems)
+
+		cause := errors.New("join uncached elements interrupted")
+		heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+		heap.PollerSetInterrupted(&r.Space.Poller, true)
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+
+		sig := catchInterrupt(func() {
+			_, _ = heap.RealmJoinStrings(r, arr, int64(len(elems)), heap.Character(','))
+		})
+		if sig == nil || !errors.Is(sig.Cause, cause) {
+			t.Errorf("RealmJoinStrings interrupt = %v, want cause %v", sig, cause)
+		}
+	})
+}
+
+func TestJoinStringsSeparatorScan(t *testing.T) {
+	half := wtf8.String(strings.Repeat("a", poll.Interval/2))
+
+	t.Run("LengthLeq1DoesNotScanSeparator", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		sep0 := r.NewString(half)
+		sep1 := r.NewString(half)
+		sepPacked := r.NewString(half)
+		emptyArr := r.NewArray(nil)
+		oneStrArr := r.NewArray([]heap.Value{r.NewString("only")})
+		oneIntArr := r.NewArray([]heap.Value{heap.Number(42)})
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		v0, res0 := heap.RealmJoinStrings(r, emptyArr, 0, sep0)
+		v1, res1 := heap.RealmJoinStrings(r, oneStrArr, 1, sep1)
+		vp, resp := heap.RealmJoinStrings(r, oneIntArr, 1, sepPacked)
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+
+		if res0 != heap.FastOK || v0.String() != "" {
+			t.Errorf("length=0: got (%v, %v), want (\"\", FastOK)", v0, res0)
+		}
+		if res1 != heap.FastOK || v1.String() != "only" {
+			t.Errorf("length=1 string: got (%v, %v), want (\"only\", FastOK)", v1, res1)
+		}
+		if resp != heap.FastDeclined {
+			t.Errorf("length=1 boxed number: got (%v, %v), want FastDeclined", vp, resp)
+		}
+		if polls != 0 {
+			t.Errorf("polls = %d for length <= 1 joins, want 0", polls)
+		}
+		if heap.ObjectIsKnownASCII(heap.ValueRawObject(sep0)) ||
+			heap.ObjectIsKnownASCII(heap.ValueRawObject(sep1)) ||
+			heap.ObjectIsKnownASCII(heap.ValueRawObject(sepPacked)) {
+			t.Error("separator ASCII flag was computed for length <= 1 join")
+		}
+	})
+
+	t.Run("LengthGt1PollsUncachedSeparator", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		arr := r.NewArray([]heap.Value{heap.Character('x'), heap.Character('y')})
+		sep1 := r.NewString(half)
+		sep2 := r.NewString(half)
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		if _, res := heap.RealmJoinStrings(r, arr, 2, sep1); res != heap.FastOK {
+			t.Fatalf("first RealmJoinStrings res = %v, want FastOK", res)
+		}
+		if _, res := heap.RealmJoinStrings(r, arr, 2, sep2); res != heap.FastOK {
+			t.Fatalf("second RealmJoinStrings res = %v, want FastOK", res)
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls == 0 {
+			t.Error("polls = 0 after two length>1 joins with uncached half-interval separators, want > 0")
+		}
+		if !heap.ObjectIsKnownASCII(heap.ValueRawObject(sep1)) || !heap.ObjectIsKnownASCII(heap.ValueRawObject(sep2)) {
+			t.Error("separator ASCII flag was not cached after length > 1 join")
+		}
+	})
+}

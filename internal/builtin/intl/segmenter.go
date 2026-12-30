@@ -95,7 +95,7 @@ func newSegmentsData(cx *engine.ExecutionContext, sd *segmenterData, str value.V
 	if engine.KnownASCII(str) {
 		ascii = true
 	} else if len(s) <= poll.Interval {
-		ascii = str.IsASCII()
+		ascii = str.IsASCII(cx)
 	} else {
 		ascii = true
 		for base, end := range poll.Ranges(cx, len(s), poll.Interval) {

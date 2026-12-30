@@ -28,18 +28,31 @@ const (
 )
 
 // RealmJoinStrings is quiet.Context.JoinStrings.
-func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (Value, FastResult) {
+func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep Value) (Value, FastResult) {
 	if o.kind != KindArray || o.flags&objSparse != 0 || int64(o.length) != length || int64(ObjectElemCount(o)) != length {
 		return Value{}, FastDeclined
 	}
+	if length == 0 {
+		return EmptyString(), FastOK
+	}
+	if length == 1 {
+		if o.isPacked() {
+			return r.joinPackedNumbers(o, "")
+		}
+		e := o.valueElems()[0]
+		if e.o != nil && e.o.kind == KindString {
+			return e, FastOK
+		}
+		return Value{}, FastDeclined
+	}
 	// The general join writes long separators in polled chunks.
-	if len(sep) > poll.Interval {
+	if sep.StringByteLength() > poll.Interval {
 		return Value{}, FastDeclined
 	}
 	maxLen := int64(limits.StringLength())
-	if !wtf8.IsASCII(sep) {
+	if !RealmIsASCII(r, sep) {
 		if o.isPacked() && ObjectElemCount(o) > 0 {
-			sepMin := int64(minJoinedBytes(sep))
+			sepMin := int64(minJoinedBytes(sep.String()))
 			count := int64(ObjectElemCount(o))
 			if sepMin*(count-1)+count > maxLen {
 				return Value{}, FastOverflow
@@ -47,12 +60,13 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 		}
 		return Value{}, FastDeclined
 	}
+	sepStr := RealmCachedStr(r, sep)
 	if o.isPacked() {
-		return r.joinPackedNumbers(o, sep)
+		return r.joinPackedNumbers(o, sepStr)
 	}
 	elems := o.valueElems()
 	r.ChargeWork(len(elems))
-	if sep == "" && length <= poll.Interval {
+	if sepStr == "" && length <= poll.Interval {
 		if v, ok := r.concatASCIIParts(Value{}, false, elems); ok {
 			return v, FastOK
 		}
@@ -61,7 +75,7 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 	var short bool
 	for i, e := range elems {
 		if i > 0 {
-			if n += int64(len(sep)); n > maxLen {
+			if n += int64(len(sepStr)); n > maxLen {
 				return Value{}, FastOverflow
 			}
 		}
@@ -75,7 +89,7 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 			if !shortstrings.IsASCII(math.Float64bits(e.n)) {
 				return Value{}, FastDeclined
 			}
-		} else if !e.IsASCII() {
+		} else if !e.o.isASCII(&r.Poller) {
 			return Value{}, FastDeclined
 		}
 		if n += int64(m); n > maxLen {
@@ -86,7 +100,7 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 		}
 	}
 	if short {
-		return r.joinShort(elems, sep, n), FastOK
+		return r.joinShort(elems, sepStr, n), FastOK
 	}
 	var b poll.StringBuilder
 	//ekuma:bounded-narrow RealmJoinStrings checks the total against MaxStringLength
@@ -94,7 +108,7 @@ func RealmJoinStrings(r *RealmPart, o *Object, length int64, sep wtf8.String) (V
 	var lastPoll int
 	for i, e := range elems {
 		if i > 0 {
-			b.WriteString(r, string(sep))
+			b.WriteString(r, string(sepStr))
 		}
 		b.WriteString(r, string(e.o.String()))
 		if b.Len()-lastPoll >= poll.Interval {

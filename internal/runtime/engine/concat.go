@@ -173,7 +173,7 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 			}
 			oldCap := sb.Room()
 			sb.WriteString(&cx.Poller, string(y))
-			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, heap.TextIsASCII(b, y), oldCap)
+			return heap.RealmExtendTailString(cx.realmPart, heap.ValueRawObject(a), sb, heap.TextIsASCII(&cx.Poller, b, y), oldCap)
 		}
 		if d := heap.DequeBuilder(heap.ValueRawObject(a)); d != nil {
 			if len(y) >= 3 && len(x) >= 3 && wtf8.JoinsPair(x, y) {
@@ -184,7 +184,7 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 			}
 			oldCap := d.BackingCap()
 			d.Append(&cx.Poller, y)
-			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(a), d, heap.TextIsASCII(b, y), 0, len(y), oldCap)
+			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(a), d, heap.TextIsASCII(&cx.Poller, b, y), 0, len(y), oldCap)
 		}
 		ca = heap.ObjectExtConcatCount(heap.ValueRawObject(a))
 	}
@@ -198,7 +198,7 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 			}
 			oldCap := d.BackingCap()
 			d.Prepend(&cx.Poller, x)
-			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(b), d, heap.TextIsASCII(a, x), len(x), 0, oldCap)
+			return heap.RealmExtendDequeString(cx.realmPart, heap.ValueRawObject(b), d, heap.TextIsASCII(&cx.Poller, a, x), len(x), 0, oldCap)
 		}
 		if heap.TailBuilder(heap.ValueRawObject(b)) != nil {
 			cb = heap.BufferAfter
@@ -233,19 +233,19 @@ func (cx *ExecutionContext) concat(a heap.Value, x wtf8.String, b heap.Value, y 
 			sb.Grow(&cx.Poller, n)
 			sb.WriteString(&cx.Poller, string(x))
 			sb.WriteString(&cx.Poller, string(y))
-			return heap.RealmNewTailString(cx.realmPart, sb, heap.TextIsASCII(a, x) && heap.TextIsASCII(b, y))
+			return heap.RealmNewTailString(cx.realmPart, sb, heap.TextIsASCII(&cx.Poller, a, x) && heap.TextIsASCII(&cx.Poller, b, y))
 		}
 		if cb.Prepends() >= heap.BufferAfter {
 			d := heap.NewPrependBuf(&cx.Poller, n)
 			d.Prepend(&cx.Poller, y)
 			d.Prepend(&cx.Poller, x)
-			return heap.RealmNewDequeString(cx.realmPart, d, heap.TextIsASCII(a, x) && heap.TextIsASCII(b, y))
+			return heap.RealmNewDequeString(cx.realmPart, d, heap.TextIsASCII(&cx.Poller, a, x) && heap.TextIsASCII(&cx.Poller, b, y))
 		}
 		if ca.Both() >= heap.BufferAfter || cb.Both() >= heap.BufferAfter {
 			d := heap.NewDequeBuf(&cx.Poller, n)
 			d.Append(&cx.Poller, x)
 			d.Append(&cx.Poller, y)
-			return heap.RealmNewDequeString(cx.realmPart, d, heap.TextIsASCII(a, x) && heap.TextIsASCII(b, y))
+			return heap.RealmNewDequeString(cx.realmPart, d, heap.TextIsASCII(&cx.Poller, a, x) && heap.TextIsASCII(&cx.Poller, b, y))
 		}
 	}
 	if n <= shortstrings.MaxBytes {
@@ -306,7 +306,7 @@ func (cx *ExecutionContext) concatStringASCIIBytes(a heap.Value, y []byte) heap.
 			ab := shortstrings.Bytes(data)
 			sb.Write(&cx.Poller, ab[:aN])
 		} else {
-			ascii = heap.ObjectIsASCII(heap.ValueRawObject(a))
+			ascii = heap.ObjectIsASCII(heap.ValueRawObject(a), &cx.Poller)
 			sb.WriteString(&cx.Poller, string(heap.ObjectRawString(heap.ValueRawObject(a))))
 		}
 		sb.Write(&cx.Poller, y)
@@ -386,7 +386,7 @@ func (cx *ExecutionContext) concatASCIIBytesString(x []byte, b heap.Value) heap.
 			bb := shortstrings.Bytes(data)
 			d.PrependBytes(&cx.Poller, bb[:bN])
 		} else {
-			ascii = heap.ObjectIsASCII(heap.ValueRawObject(b))
+			ascii = heap.ObjectIsASCII(heap.ValueRawObject(b), &cx.Poller)
 			d.Prepend(&cx.Poller, heap.ObjectRawString(heap.ValueRawObject(b)))
 		}
 		d.PrependBytes(&cx.Poller, x)
@@ -475,7 +475,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 				copy(buf[written:], b[:nbytes])
 				written += nbytes
 			} else {
-				if !heap.ObjectIsASCII(o) {
+				if !heap.ObjectIsASCII(o, &cx.Poller) {
 					fast = false
 					break
 				}
@@ -558,7 +558,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 		for _, p := range parts[1:] {
 			s := p.String()
 			sb.WriteString(&cx.Poller, string(s))
-			ascii = ascii && heap.TextIsASCII(p, s)
+			ascii = ascii && heap.TextIsASCII(&cx.Poller, p, s)
 		}
 		return heap.RealmExtendTailString(cx.realmPart, first, sb, ascii, oldCap)
 	}
@@ -569,7 +569,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			pre := parts[0].String()
 			suf := parts[2].String()
 			d.Wrap(&cx.Poller, pre, suf)
-			return heap.RealmExtendDequeString(cx.realmPart, mid, d, heap.TextIsASCII(parts[0], pre) && heap.TextIsASCII(parts[2], suf), len(pre), len(suf), oldCap)
+			return heap.RealmExtendDequeString(cx.realmPart, mid, d, heap.TextIsASCII(&cx.Poller, parts[0], pre) && heap.TextIsASCII(&cx.Poller, parts[2], suf), len(pre), len(suf), oldCap)
 		}
 	}
 	if end := heap.ValueRawObject(parts[len(parts)-1]); end != nil {
@@ -581,7 +581,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			for _, p := range slices.Backward(parts[:len(parts)-1]) {
 				s := p.String()
 				d.Prepend(&cx.Poller, s)
-				ascii = ascii && heap.TextIsASCII(p, s)
+				ascii = ascii && heap.TextIsASCII(&cx.Poller, p, s)
 			}
 			return heap.RealmExtendDequeString(cx.realmPart, end, d, ascii, d.Len()-oldLen, 0, oldCap)
 		}
@@ -600,7 +600,7 @@ func (cx *ExecutionContext) ConcatStrings(parts []heap.Value) heap.Value {
 			d.Append(&cx.Poller, pre)
 			d.Append(&cx.Poller, m)
 			d.Append(&cx.Poller, suf)
-			return heap.RealmNewDequeString(cx.realmPart, d, heap.TextIsASCII(parts[0], pre) && heap.TextIsASCII(parts[1], m) && heap.TextIsASCII(parts[2], suf))
+			return heap.RealmNewDequeString(cx.realmPart, d, heap.TextIsASCII(&cx.Poller, parts[0], pre) && heap.TextIsASCII(&cx.Poller, parts[1], m) && heap.TextIsASCII(&cx.Poller, parts[2], suf))
 		}
 		count = heap.NextWrapCount(ca, cm, cb)
 	} else {
@@ -739,7 +739,7 @@ func (cx *ExecutionContext) newBuffered(parts []heap.Value, n int, tail bool) he
 		for _, p := range parts {
 			s := p.String()
 			sb.WriteString(&cx.Poller, string(s))
-			ascii = ascii && heap.TextIsASCII(p, s)
+			ascii = ascii && heap.TextIsASCII(&cx.Poller, p, s)
 		}
 		return heap.RealmNewTailString(cx.realmPart, sb, ascii)
 	}
@@ -748,7 +748,7 @@ func (cx *ExecutionContext) newBuffered(parts []heap.Value, n int, tail bool) he
 	for _, p := range slices.Backward(parts) {
 		s := p.String()
 		d.Prepend(&cx.Poller, s)
-		ascii = ascii && heap.TextIsASCII(p, s)
+		ascii = ascii && heap.TextIsASCII(&cx.Poller, p, s)
 	}
 	return heap.RealmNewDequeString(cx.realmPart, d, ascii)
 }
@@ -768,7 +768,7 @@ func (cx *ExecutionContext) appendString(a, b heap.Value) heap.Value {
 	if heap.ObjectExtConcatCount(heap.ValueRawObject(a)).Appends() >= heap.BufferAfter {
 		maxLen := limits.StringLength()
 		aLen, bLen := a.StringByteLength(), b.StringByteLength()
-		if bLen > 0 && aLen <= maxLen && bLen <= maxLen-aLen && a.IsASCII() && b.IsASCII() {
+		if bLen > 0 && aLen <= maxLen && bLen <= maxLen-aLen && a.IsASCII(cx) && b.IsASCII(cx) {
 			sb := new(heap.StringBuf)
 			sb.Grow(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
 			sb.WriteString(&cx.Poller, string(heap.ObjectRawString(heap.ValueRawObject(a))))
@@ -830,7 +830,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 			return false
 		}
 		sb.WriteString(&cx.Poller, string(y))
-		heap.ObjectExtendExclusive(heap.ValueRawObject(a), cx, sb, heap.TextIsASCII(b, y))
+		heap.ObjectExtendExclusive(heap.ValueRawObject(a), cx, sb, heap.TextIsASCII(&cx.Poller, b, y))
 		return true
 	}
 	d := heap.DequeBuilder(heap.ValueRawObject(a))
@@ -876,7 +876,7 @@ func (cx *ExecutionContext) appendInPlace(a, b heap.Value) bool {
 		return false
 	}
 	d.Append(&cx.Poller, y)
-	heap.ObjectExtendDequeExclusive(heap.ValueRawObject(a), cx, d, heap.TextIsASCII(b, y), y, false)
+	heap.ObjectExtendDequeExclusive(heap.ValueRawObject(a), cx, d, heap.TextIsASCII(&cx.Poller, b, y), y, false)
 	return true
 }
 
@@ -885,7 +885,7 @@ func (cx *ExecutionContext) prependString(a, b heap.Value) heap.Value {
 	if heap.ObjectExtConcatCount(heap.ValueRawObject(a)).Prepends() >= heap.BufferAfter {
 		maxLen := limits.StringLength()
 		aLen, bLen := a.StringByteLength(), b.StringByteLength()
-		if bLen > 0 && aLen <= maxLen && bLen <= maxLen-aLen && a.IsASCII() && b.IsASCII() {
+		if bLen > 0 && aLen <= maxLen && bLen <= maxLen-aLen && a.IsASCII(cx) && b.IsASCII(cx) {
 			d := heap.NewPrependBuf(&cx.Poller, max(minExclusiveCapacity, aLen+bLen))
 			d.Prepend(&cx.Poller, heap.ObjectRawString(heap.ValueRawObject(a)))
 			d.Prepend(&cx.Poller, b.String())
@@ -953,6 +953,6 @@ func (cx *ExecutionContext) prependInPlace(a, b heap.Value) bool {
 		return false
 	}
 	d.Prepend(&cx.Poller, y)
-	heap.ObjectExtendDequeExclusive(heap.ValueRawObject(a), cx, d, heap.TextIsASCII(b, y), y, true)
+	heap.ObjectExtendDequeExclusive(heap.ValueRawObject(a), cx, d, heap.TextIsASCII(&cx.Poller, b, y), y, true)
 	return true
 }

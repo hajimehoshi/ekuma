@@ -487,11 +487,11 @@ func TestJoinPackedNumbers(t *testing.T) {
 			ints[i] = int32(i - 5)
 		}
 		a := r.newPackedIntArray(ints)
-		v, res := RealmJoinStrings(r, a, 200, ",")
+		v, res := RealmJoinStrings(r, a, 200, Character(','))
 		if res != FastOK || !v.IsString() {
 			t.Fatalf("JoinStrings packedInts failed: res=%v", res)
 		}
-		if !v.IsASCII() {
+		if !v.IsASCII(poll.Bounded) {
 			t.Fatal("joined packedInts string missing ASCII flag")
 		}
 		if got := string(v.String()); got[:15] != "-5,-4,-3,-2,-1," {
@@ -501,18 +501,18 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("packedNums_special_values", func(t *testing.T) {
 		a := r.newPackedNumArray([]float64{math.Copysign(0, -1), 1.5, math.NaN(), math.Inf(1), math.Inf(-1)})
-		v, res := RealmJoinStrings(r, a, 5, "|")
+		v, res := RealmJoinStrings(r, a, 5, Character('|'))
 		if res != FastOK || string(v.String()) != "0|1.5|NaN|Infinity|-Infinity" {
 			t.Fatalf("got %q res=%v", v.String(), res)
 		}
-		if !v.IsASCII() {
+		if !v.IsASCII(poll.Bounded) {
 			t.Fatal("joined packedNums string missing ASCII flag")
 		}
 	})
 
 	t.Run("empty_packed", func(t *testing.T) {
 		a := r.newPackedIntArray(nil)
-		v, res := RealmJoinStrings(r, a, 0, ",")
+		v, res := RealmJoinStrings(r, a, 0, Character(','))
 		if res != FastOK || string(v.String()) != "" {
 			t.Fatalf("got %q res=%v", v.String(), res)
 		}
@@ -520,7 +520,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 
 	t.Run("non_ascii_sep_declined", func(t *testing.T) {
 		a := r.newPackedIntArray([]int32{1, 2, 3})
-		if _, res := RealmJoinStrings(r, a, 3, "・"); res != FastDeclined {
+		if _, res := RealmJoinStrings(r, a, 3, r.NewString("・")); res != FastDeclined {
 			t.Fatalf("expected non-ASCII sep to decline: res=%v", res)
 		}
 	})
@@ -533,7 +533,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 			elems[i] = chunk
 		}
 		a := r.NewArray(elems)
-		_, res := RealmJoinStrings(r, a, int64(count), "")
+		_, res := RealmJoinStrings(r, a, int64(count), EmptyString())
 		if res != FastOverflow {
 			t.Errorf("JoinStrings overflow: got res=%v, want FastOverflow", res)
 		}
@@ -596,7 +596,7 @@ func TestJoinPackedNumbers(t *testing.T) {
 				t.Fatalf("recover = %#v, want InterruptSignal(%v)", rec, cause)
 			}
 		}()
-		_, _ = RealmJoinStrings(r2, a, int64(2*poll.Interval), ",")
+		_, _ = RealmJoinStrings(r2, a, int64(2*poll.Interval), Character(','))
 		t.Fatal("JoinStrings did not poll for interruption")
 	})
 }

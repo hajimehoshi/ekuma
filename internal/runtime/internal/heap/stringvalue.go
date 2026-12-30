@@ -806,7 +806,7 @@ func (v Value) stringLengthSlow(poller poll.Poller) int {
 	if ValueIsShortString(v) {
 		// Interned objects own the text used by this cache.
 		if v.o.flags&(objInterned|objASCIIKnown) == objInterned {
-			v.o.cacheASCIILazy()
+			ObjectCacheASCII(v.o, poll.Bounded)
 		}
 		return shortstrings.Len(math.Float64bits(v.n), len(ObjectRawString(v.o)))
 	}
@@ -1004,8 +1004,12 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 		}
 		shareBacking = parent.o.flags&objOwnedText != 0 && parentBackingLen < limits.MinDetachBackingBytes
 	}
+	var poller poll.Poller
+	if r.Space != nil {
+		poller = &r.Poller
+	}
 	detachLarge := limits.ShouldDetach(len(piece), parentBackingLen)
-	if parent.IsString() && !ValueIsShortString(parent) && ObjectIsASCII(parent.o) {
+	if parent.IsString() && !ValueIsShortString(parent) && parent.o.isASCII(poller) {
 		if ValidateExec && !wtf8.IsASCII(piece) {
 			panic("storage: SliceString non-ASCII piece from ASCII parent")
 		}
@@ -1013,10 +1017,6 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 			return r.newInlineASCIIString(piece)
 		}
 		if detachLarge {
-			var poller poll.Poller
-			if r.Space != nil {
-				poller = &r.Poller
-			}
 			return r.newOwnedASCIIString(wtf8.Clone(poller, piece))
 		}
 		if parentBackingLen >= limits.MinDetachBackingBytes {
@@ -1029,10 +1029,6 @@ func (r *RealmPart) SliceString(parent Value, piece wtf8.String) Value {
 		return v
 	}
 	if (!shareBacking && len(piece) <= maxDetachBytes) || detachLarge {
-		var poller poll.Poller
-		if r.Space != nil {
-			poller = &r.Poller
-		}
 		return r.NewOwnedString(wtf8.Clone(poller, piece))
 	}
 	if parentBackingLen >= limits.MinDetachBackingBytes {
@@ -1059,7 +1055,7 @@ func (r *RealmPart) Substring(s Value, start, end int) Value {
 			ValueSeal(s)
 			return s
 		}
-		if ObjectIsASCII(s.o) {
+		if s.o.isASCII(poller) {
 			return r.substringASCII(sub, shareBacking, parentBackingLen)
 		}
 		n := end - start
@@ -1160,21 +1156,22 @@ func (v Value) shortStringIndex(poller poll.Poller, sub Value, from int, backwar
 	return shortstrings.Index(data, n, pattern, subN, from)
 }
 
-// IsASCII reports whether s contains only ASCII code units. s must be a string.
-func (s Value) IsASCII() bool {
+// IsASCII reports whether s contains only ASCII code units, polling poller when scanning an
+// uncached string. s must be a string.
+func (s Value) IsASCII(poller poll.Poller) bool {
 	if s.o.flags&objASCIIKnown != 0 {
 		return s.o.flags&objASCII != 0
 	}
-	return s.isASCIISlow()
+	return s.isASCIISlow(poller)
 }
 
-func (s Value) isASCIISlow() bool {
+func (s Value) isASCIISlow(poller poll.Poller) bool {
 	// The bits of a short string tell whether it is ASCII. An interned one has an object of its
 	// own instead of a length sentinel, so its flags can cache the answer.
 	if len(ObjectRawString(s.o)) <= shortstrings.MaxBytes && s.o.flags&objInterned == 0 {
 		return shortstrings.IsASCII(math.Float64bits(s.n))
 	}
-	return ObjectIsASCII(s.o)
+	return s.o.isASCII(poller)
 }
 
 // AppendStringBytes appends the string value's canonical WTF-8 bytes to dst.
@@ -1188,12 +1185,15 @@ func (v Value) AppendStringBytes(dst []byte) []byte {
 }
 
 // TextIsASCII reports whether text, which is the content of v converted to a string, consists of
-// ASCII characters only.
-func TextIsASCII(v Value, text wtf8.String) bool {
+// ASCII characters only, polling poller when scanning an uncached string.
+func TextIsASCII(poller poll.Poller, v Value, text wtf8.String) bool {
 	if v.IsString() && !ValueIsShortString(v) {
-		return ObjectIsASCII(v.o)
+		return v.o.isASCII(poller)
 	}
-	return wtf8.IsASCII(text)
+	if len(text) <= shortstrings.MaxBytes {
+		return wtf8.IsASCII(text)
+	}
+	return scanASCII(poller, text)
 }
 
 // SmallIndexString returns the canonical decimal string for i < 100.

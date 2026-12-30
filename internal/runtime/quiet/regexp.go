@@ -60,7 +60,7 @@ func (q Context) LastMatchCapture(s heap.Value, caps []int, i int) heap.Value {
 	if caps[2*i] < 0 {
 		return heap.Undefined
 	}
-	if s.IsASCII() || heap.ValueIsShortString(s) {
+	if heap.RealmIsASCII(q.realm, s) || heap.ValueIsShortString(s) {
 		return Capture(q, s, caps, i)
 	}
 	text := heap.ValueRawObject(s).String()

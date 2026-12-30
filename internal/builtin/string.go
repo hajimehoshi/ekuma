@@ -541,7 +541,7 @@ func stringPadNative(name string, atStart bool) engine.NativeFunc {
 			}
 			return cx.Concat(s, fill)
 		}
-		if s.IsASCII() && fill.IsASCII() {
+		if s.IsASCII(cx) && fill.IsASCII(cx) {
 			return padASCIIString(cx, s, fill, limits.NarrowInt(target), limits.NarrowInt(need), atStart)
 		}
 		text := fill.String()
@@ -761,7 +761,7 @@ func stringHTMLNative(name string, tag, attr wtf8.String) engine.NativeFunc {
 func stringLocaleCompare(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	s := thisStringValue(cx, this, "localeCompare")
 	that := cx.ToStringValue(arg(args, 0))
-	if s.IsASCII() && that.IsASCII() {
+	if s.IsASCII(cx) && that.IsASCII(cx) {
 		// An ASCII string is in every normalization form.
 		if min(s.StringByteLength(), that.StringByteLength()) <= poll.Interval {
 			return value.Number(float64(value.CompareStrings(cx, s, that)))
@@ -886,7 +886,7 @@ func stringNormalize(cx *engine.ExecutionContext, this value.Value, args []value
 			cx.ThrowRangeError("the normalization form should be one of NFC, NFD, NFKC, NFKD")
 		}
 	}
-	if s.IsASCII() {
+	if s.IsASCII(cx) {
 		return s
 	}
 	str := s.String()
@@ -1290,9 +1290,9 @@ func appendStringPart(cx *engine.ExecutionContext, parts []value.Value, length i
 		}
 		return append(parts, s), n
 	}
-	if len(parts) > 0 && n >= 3 && !s.IsASCII() {
+	if len(parts) > 0 && n >= 3 && !s.IsASCII(cx) {
 		prev := parts[len(parts)-1]
-		if prev.StringByteLength() >= 3 && !prev.IsASCII() && wtf8.JoinsPair(prev.String(), s.String()) {
+		if prev.StringByteLength() >= 3 && !prev.IsASCII(cx) && wtf8.JoinsPair(prev.String(), s.String()) {
 			length -= 2
 		}
 	}
@@ -1505,7 +1505,7 @@ func stringCaseNative(name string, toUpper bool, mappings *[unicodeversion.Count
 		if mapped, ok := cx.MapASCII(s, toUpper); ok {
 			return mapped
 		}
-		if s.IsASCII() {
+		if s.IsASCII(cx) {
 			return mapASCIICase(cx, s, toUpper)
 		}
 		orig := s.String()

@@ -156,5 +156,5 @@ func KnownASCII(v heap.Value) bool {
 	if heap.ObjectIsKnownASCII(heap.ValueRawObject(v)) {
 		return true
 	}
-	return heap.ValueIsShortString(v) && v.IsASCII()
+	return heap.ValueIsShortString(v) && v.IsASCII(poll.Bounded)
 }

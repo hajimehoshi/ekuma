@@ -683,7 +683,7 @@ func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit i
 		if heap.PollerInterrupted(&cx.space.Poller) {
 			cx.Poll()
 		}
-		isASCII := v.IsASCII()
+		isASCII := v.IsASCII(cx)
 		unitLen := v.StringLength(cx)
 		if limit >= 0 && int64(heap.ObjectElemCount(o))+int64(unitLen) > int64(limit) {
 			if (isASCII || int64(heap.ObjectElemCount(o))+(int64(unitLen)+1)/2 > int64(limit)) &&

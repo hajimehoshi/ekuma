@@ -879,15 +879,17 @@ func arrayConcat(cx *engine.ExecutionContext, this value.Value, args []value.Val
 func arrayJoin(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	o := cx.ToObject(this)
 	n := cx.LengthOfArrayLike(o)
+	sepVal := cx.NewString(",")
 	sep := wtf8.String(",")
 	if s := arg(args, 0); !s.IsUndefined() {
-		sep = cx.ToString(s)
+		sepVal = cx.ToStringValue(s)
+		sep = sepVal.String()
 	}
 	if !cx.EnterJoin(o) {
 		return cx.NewString("")
 	}
 	defer cx.LeaveJoin()
-	switch v, res := cx.Quiet().JoinStrings(o, n, sep); res {
+	switch v, res := cx.Quiet().JoinStrings(o, n, sepVal); res {
 	case value.FastOverflow:
 		cx.ThrowRangeError("invalid string length")
 	case value.FastOK:

@@ -52,7 +52,7 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			}
 			var start, end int
 			scanned := gap + len(literal)
-			if s.IsASCII() {
+			if heap.RealmIsASCII(q.realm, s) {
 				start = gap
 				end = gap + len(literal)
 			} else {
@@ -75,7 +75,7 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			return heap.Null, true
 		}
 		from := limits.NarrowInt(index)
-		start, end, scanned := findLiteral(q, s, text, literal, heap.RealmStringLength(q.realm, matched), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(q, s, text, literal, heap.RealmStringLength(q.realm, matched), heap.RealmIsASCII(q.realm, s), from, flags)
 		q.ChargeWork(scanned)
 		if start < 0 {
 			q.SetRegExpLastIndex(r, heap.Number(0))
@@ -186,7 +186,7 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			}
 			var start, end int
 			scanned := gap + len(literal)
-			if s.IsASCII() {
+			if heap.RealmIsASCII(q.realm, s) {
 				start = gap
 				end = gap + len(literal)
 			} else {
@@ -200,7 +200,7 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 			q.recordRegExpMatch2(r, s, start, end)
 			return heap.True, true
 		}
-		start, end, scanned := findLiteral(q, s, text, literal, heap.RealmStringLength(q.realm, matched), s.IsASCII(), from, flags)
+		start, end, scanned := findLiteral(q, s, text, literal, heap.RealmStringLength(q.realm, matched), heap.RealmIsASCII(q.realm, s), from, flags)
 		q.ChargeWork(scanned)
 		if start < 0 {
 			q.SetRegExpLastIndex(r, heap.Number(0))
@@ -334,7 +334,7 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 		}
 		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		hasDollar := strings.IndexByte(string(rep), '$') >= 0
-		ascii := this.IsASCII() && replacement.IsASCII()
+		ascii := heap.RealmIsASCII(q.realm, this) && heap.RealmIsASCII(q.realm, replacement)
 		if !ascii && (hasDollar || !wellFormedReplace(&q.realm.Poller, this, replacement)) {
 			q.ChargeWork(max(1, patLen+repLen+textLen))
 			return heap.Undefined, false
@@ -456,7 +456,7 @@ func literalReplaceCapacity(textLen, litLen, repLen int) int {
 
 func recordLiteralMatch(q Context, r *heap.Object, s heap.Value, text wtf8.String, byteStart, byteEnd int) {
 	start, end := byteStart, byteEnd
-	if !s.IsASCII() {
+	if !heap.RealmIsASCII(q.realm, s) {
 		start = wtf8.Len(q.realm, text[:byteStart])
 		end = start + wtf8.Len(q.realm, text[byteStart:byteEnd])
 	}
@@ -729,7 +729,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 	}
 	text := heap.RealmCachedStr(q.realm, s)
 	q.ChargeWork(len(text))
-	ascii := s.IsASCII()
+	ascii := heap.RealmIsASCII(q.realm, s)
 	flags := re.Flags()
 	unicodeMatching := flags&(regexp.FlagUnicode|regexp.FlagUnicodeSets) != 0
 	m := heap.SpaceRegExpMatcher(q.realm.Space)

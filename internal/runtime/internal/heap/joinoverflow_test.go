@@ -52,8 +52,8 @@ func TestJoinWouldOverflowFromLowSurrogate(t *testing.T) {
 
 func TestJoinStringsDeclinesNonStringBeforeLaterSeparatorOverflow(t *testing.T) {
 	r := heap.NewTestArrayRealm()
-	sep := wtf8.String(strings.Repeat("a", 1<<20))
-	n := limits.MaxStringLength/len(sep) + 3
+	sep := r.NewString(wtf8.String(strings.Repeat("a", 1<<20)))
+	n := limits.MaxStringLength/sep.StringByteLength() + 3
 	elems := make([]heap.Value, n)
 	x := r.NewString("x")
 	for i := range elems {

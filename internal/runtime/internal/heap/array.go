@@ -446,7 +446,7 @@ func RealmAppendStringElements(r *RealmPart, o *Object, v Value) bool {
 		return false
 	}
 	o.reserveElems(unitLen)
-	if v.IsASCII() {
+	if RealmIsASCII(r, v) {
 		for i := 0; i < len(text); i++ {
 			PollerPollAtIndex(&r.Space.Poller, int64(i))
 			o.pushElem(Character(text[i]))

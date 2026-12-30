@@ -786,7 +786,7 @@ func (r *RealmPart) concatASCIIParts(first Value, hasFirst bool, elems []Value) 
 func RealmExtendTailString(r *RealmPart, prev *Object, sb *StringBuf, ascii bool, prevBackingLen int) Value {
 	r.detachBuilder(prev, prevBackingLen)
 	//ekuma:bounded-wtf8 canonical WTF-8 string builder contents
-	return r.extendTailString(prev, wtf8.String(sb.String()), asciiFlags(ascii && ObjectIsASCII(prev)), sb)
+	return r.extendTailString(prev, wtf8.String(sb.String()), asciiFlags(ascii && prev.isASCII(&r.Poller)), sb)
 }
 
 func (r *RealmPart) extendTailString(prev *Object, s wtf8.String, flags uint8, sb *StringBuf) Value {
@@ -1084,7 +1084,7 @@ func RealmExtendDequeASCII(r *RealmPart, prev *Object, d *DequeBuf, prependedLen
 	if d.start+prependedLen <= d.end-appendedLen {
 		d.markShared(d.start+prependedLen, d.end-appendedLen)
 	}
-	flags := asciiFlags(ObjectIsASCII(prev)) | objDeque
+	flags := asciiFlags(prev.isASCII(&r.Poller)) | objDeque
 	if cap(d.buf) < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}
@@ -1111,7 +1111,7 @@ func RealmExtendDequeString(r *RealmPart, prev *Object, d *DequeBuf, ascii bool,
 	if d.start+prependedLen <= d.end-appendedLen {
 		d.markShared(d.start+prependedLen, d.end-appendedLen)
 	}
-	flags := asciiFlags(ascii && ObjectIsASCII(prev)) | objDeque
+	flags := asciiFlags(ascii && prev.isASCII(&r.Poller)) | objDeque
 	if cap(d.buf) < limits.MinDetachBackingBytes {
 		flags |= objOwnedText
 	}

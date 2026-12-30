@@ -97,7 +97,7 @@ func TestSubIntervalResidualWork(t *testing.T) {
 
 		const repeats = 20
 		for range repeats {
-			v, res := heap.RealmJoinStrings(r, arr, n, ",")
+			v, res := heap.RealmJoinStrings(r, arr, n, heap.Character(','))
 			if res != heap.FastOK {
 				t.Fatalf("RealmJoinStrings result = %v, want FastOK", res)
 			}

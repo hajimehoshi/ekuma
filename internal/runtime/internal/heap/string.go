@@ -42,15 +42,10 @@ func (o *Object) String() wtf8.String {
 	return ObjectRawString(o)
 }
 
-// ObjectIsASCII reports whether the string o consists of ASCII characters only.
-func ObjectIsASCII(o *Object) bool {
-	if ValidateExec && (o.kind != KindString || o.isShortPlaceholder()) {
-		panic("storage: IsASCII on non-string or short-string placeholder")
-	}
-	if o.flags&objASCIIKnown == 0 {
-		o.cacheASCIILazy()
-	}
-	return o.flags&objASCII != 0
+// ObjectIsASCII reports whether the string o consists of ASCII characters only, polling poller
+// when scanning an uncached string.
+func ObjectIsASCII(o *Object, poller poll.Poller) bool {
+	return o.isASCII(poller)
 }
 
 // precomputedStringBytes is the minimum byte length at which a string precomputes its ASCII
@@ -58,26 +53,19 @@ func ObjectIsASCII(o *Object) bool {
 // and [ObjectIsASCII] scans strictly below a single [poll.Interval].
 const precomputedStringBytes = poll.Interval
 
-//go:noinline
-func (o *Object) cacheASCIILazy() {
-	if ValidateExec {
-		if o.kind != KindString || o.isShortPlaceholder() {
-			panic("storage: cacheASCIILazy on non-string or short-string placeholder")
+func scanASCII(poller poll.Poller, s wtf8.String) bool {
+	for poller != nil && len(s) > poll.Interval {
+		if !wtf8.IsASCII(s[:poll.Interval]) {
+			poll.Work(poller, poll.Interval)
+			return false
 		}
-		if len(ObjectRawString(o)) >= precomputedStringBytes {
-			panic("storage: missing large string ASCII flag")
-		}
-		if o.shape != sharedStringShape {
-			panic("storage: string object does not use sharedStringShape")
-		}
+		poller.Poll()
+		s = s[poll.Interval:]
 	}
-	if o.flags&objASCIIKnown != 0 {
-		return
+	if len(s) > 0 {
+		poll.Work(poller, len(s))
 	}
-	o.flags |= objASCIIKnown
-	if wtf8.IsASCII(ObjectRawString(o)) {
-		o.flags |= objASCII
-	}
+	return wtf8.IsASCII(s)
 }
 
 func (o *Object) isASCII(poller poll.Poller) bool {
@@ -105,25 +93,9 @@ func ObjectCacheASCII(o *Object, poller poll.Poller) {
 	if o.flags&objASCIIKnown != 0 {
 		return
 	}
-	s := ObjectRawString(o)
-	polled := false
-	for poller != nil && len(s) > poll.Interval {
-		if !wtf8.IsASCII(s[:poll.Interval]) {
-			if !polled {
-				poll.Work(poller, poll.Interval)
-			}
-			o.flags |= objASCIIKnown
-			return
-		}
-		poller.Poll()
-		polled = true
-		s = s[poll.Interval:]
-	}
-	if !polled && len(s) >= poll.WorkThreshold {
-		poll.Work(poller, len(s))
-	}
+	ascii := scanASCII(poller, ObjectRawString(o))
 	o.flags |= objASCIIKnown
-	if wtf8.IsASCII(s) {
+	if ascii {
 		o.flags |= objASCII
 	}
 }

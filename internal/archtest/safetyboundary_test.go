@@ -525,7 +525,6 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"runtime/internal/heap.Object.cacheStringLength":                true,
 			"runtime/internal/heap.RealmNewConcatenatedBuilderString":       true,
 			"runtime/internal/heap.RealmPart.newConcatenatedString":         true,
-			"runtime/internal/heap.Object.cacheASCIILazy":                   true,
 			"runtime/internal/heap.Object.copySharedElems":                  true,
 			"runtime/internal/heap.Object.extendExclusive":                  true,
 			"runtime/internal/heap.Object.initCombinedElemsAndSlots":        true,

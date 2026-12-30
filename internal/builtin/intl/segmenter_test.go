@@ -43,7 +43,7 @@ func TestNewSegmentsDataInterrupt(t *testing.T) {
 			cx, _ := engine.NewExecutionContext(nil)
 			str := cx.NewString(tc.text)
 			if tc.known {
-				_ = str.IsASCII()
+				_ = str.IsASCII(cx)
 			}
 			sd := &segmenterData{locale: "en", granularity: "word"}
 			fn := cx.NewFunction("seg", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {

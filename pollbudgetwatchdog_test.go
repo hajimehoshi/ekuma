@@ -3773,6 +3773,31 @@ func TestPollingCancellationGapsWatchdog(t *testing.T) {
 			setup: fmt.Sprintf(`var a = new Array(%d).fill(1);`, poll.Interval+1024),
 			code:  `a.slice();`,
 		},
+		{
+			name: "ProxyOwnKeysLarge",
+			setup: fmt.Sprintf(`
+				var keys = new Array(%d);
+				for (var i = 0; i < keys.length; i++) keys[i] = "k" + i;
+				var p = new Proxy({}, { ownKeys() { return keys; } });
+			`, func() int {
+				if testing.Short() || limits.SmallAddressSpace {
+					return 1 << 17
+				}
+				return 1 << 19
+			}()),
+			code: `Reflect.ownKeys(p).length;`,
+		},
+		{
+			name: "ArrayJoinUncachedASCII",
+			setup: `
+				var arr = new Array(8);
+				for (var i = 0; i < arr.length; i++) {
+					var b = "x".repeat(32000) + i;
+					arr[i] = JSON.parse('"' + b + '"');
+				}
+			`,
+			code: `arr.join(",");`,
+		},
 	}
 
 	for _, tc := range cases {
