@@ -100,13 +100,18 @@ func (vm *VM) fromEngine(cx *engine.ExecutionContext, v value.Value) Value {
 			value: v,
 			realm: vm.initialRealm,
 		}
-	case v.IsString(), v.IsSymbol():
+	case v.IsString():
 		if cx != nil {
 			return Value{
 				value: v,
 				realm: vm.realmOf(cx),
 			}
 		}
+		return Value{
+			value: v,
+			realm: vm.initialRealm,
+		}
+	case v.IsSymbol():
 		return Value{
 			value: v,
 			realm: vm.initialRealm,

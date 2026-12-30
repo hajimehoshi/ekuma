@@ -3117,3 +3117,42 @@ func TestHostErrorShortSliceNoRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestSymbolValueNoRealmRetention(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	var wp weak.Pointer[ekuma.Realm]
+	var sym ekuma.Value
+	func() {
+		r := vm.NewRealm()
+		wp = weak.Make(r)
+		var err error
+		sym, err = runScriptInRealm(ctx, r, "sym.js", `Symbol("desc")`)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}()
+	waitWeakCollected(t, wp, "secondary realm retained by Symbol Value")
+	if sym.Type() != ekuma.TypeSymbol {
+		t.Errorf("sym.Type() = %v, want TypeSymbol", sym.Type())
+	}
+	if sym.String() != "<symbol>" {
+		t.Errorf("sym.String() = %q, want %q", sym.String(), "<symbol>")
+	}
+	if !sym.Equal(sym) || !vm.ValueOf(sym).Equal(sym) {
+		t.Error("Symbol Value identity did not survive realm collection")
+	}
+	obj := vm.ValueOf(map[string]any{})
+	if err := obj.SetWithValueKey(ctx, sym, 42); err != nil {
+		t.Fatalf("SetWithValueKey: %v", err)
+	}
+	got, err := obj.GetWithValueKey(ctx, sym)
+	if err != nil {
+		t.Fatalf("GetWithValueKey: %v", err)
+	}
+	if got.Int() != 42 {
+		t.Errorf("obj[sym] = %d, want 42", got.Int())
+	}
+	runtime.KeepAlive(sym)
+	runtime.KeepAlive(&vm)
+}
