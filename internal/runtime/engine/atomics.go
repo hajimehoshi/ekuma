@@ -243,6 +243,12 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 	if timeout == 0 {
 		return heap.ObjectValue(cx.Intern("timed-out")), false
 	}
+	if async {
+		cx.pruneOrphanWaiters()
+		// Charge all allocations for this async waiter strictly outside blk.Lock()
+		// and before compareAndAdd publishes w to blk's waiter list.
+		cx.asyncWaiters.beforeAdd(cx, blk, hasDeadline)
+	}
 	w := &waiter{
 		Data: waiterData{
 			agent:       cx.agent,
@@ -252,7 +258,6 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 		},
 	}
 	if async {
-		cx.pruneOrphanWaiters()
 		w.Data.promise = cx.NewPromiseObject(cx.Intrinsic(heap.IntrinsicPromisePrototype))
 		w.Data.promiseContext = cx
 	} else {
@@ -877,6 +882,48 @@ func (s *asyncWaiters) isEmpty() bool {
 
 func (s *asyncWaiters) hasDeadline() bool {
 	return len(s.timed) != 0
+}
+
+// beforeAdd charges the heap allocations performed by Wait and add before compareAndAdd
+// acquires blk.Lock() and publishes the waiter. Once compareAndAdd returns true, add runs
+// without polling so an InterruptSignal cannot leave an untracked waiter on blk.
+func (s *asyncWaiters) beforeAdd(p poll.Poller, blk *heap.SharedDataBlock, hasDeadline bool) {
+	poll.BeforeAllocFor[waiter](p, 1)
+	poll.BeforeAllocFor[promiseObject](p, 1)
+	poll.BeforeAllocFor[weak.Pointer[waiter]](p, 1)
+	poll.BeforeAllocFor[*waiter](p, 1)
+	if s.blocks == nil {
+		poll.BeforeAllocFor[asyncWaiterBlocks](p, 1)
+		poll.BeforeAllocFor[asyncWaiterToken](p, 1)
+	}
+	wp := weak.Make(blk)
+	if s.blocks == nil || !s.blocks.blocks.Has(wp) {
+		poll.BeforeAllocFor[struct {
+			key   weak.Pointer[heap.SharedDataBlock]
+			value int
+		}](p, 1)
+	}
+	if hasDeadline {
+		if len(s.timed) == cap(s.timed) {
+			poll.BeforeAllocFor[*waiter](p, max(1, cap(s.timed)*2))
+		}
+		return
+	}
+	if s.indefiniteByBlock.At(wp) == nil {
+		poll.BeforeAllocFor[indefiniteWaiters](p, 1)
+		s.indefiniteByBlock.BeforeSet(p)
+		if s.blocks == nil || s.blocks.dead == nil {
+			poll.BeforeAllocFor[cleanupChannel[weak.Pointer[heap.SharedDataBlock]]](p, 1)
+		}
+		poll.BeforeAllocFor[struct {
+			key   weak.Pointer[heap.SharedDataBlock]
+			value runtime.Cleanup
+		}](p, 1)
+	}
+	poll.BeforeAllocFor[struct {
+		key   *waiter
+		value struct{}
+	}](p, 1)
 }
 
 func (s *asyncWaiters) add(ag *agent, blk *heap.SharedDataBlock, w *waiter) {

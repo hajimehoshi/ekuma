@@ -751,3 +751,76 @@ func TestNotifyWaitersUnlistRaceAcrossBatchPoll(t *testing.T) {
 		runtime.KeepAlive(fillerCx)
 	})
 }
+
+func TestWaitAsyncChargesAllocationsAndInterrupts(t *testing.T) {
+	// Derive an architecture-independent upper bound from poll.AllocLimit[uintptr]():
+	// each async waiter charges multiple pointer-sized structs (waiter, promiseObject, maps),
+	// so this bound comfortably triggers allocation polling on both 32-bit and 64-bit targets.
+	maxIters := 2 * poll.AllocLimit[uintptr]()
+
+	for _, tc := range []struct {
+		name    string
+		timeout float64
+	}{
+		{
+			name:    "finite",
+			timeout: 60_000,
+		},
+		{
+			name:    "infinity",
+			timeout: math.Inf(1),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, host := engine.NewExecutionContext(nil)
+			notifier := newTestContext(t)
+			block := heap.NewSharedDataBlock(nil, 4, -1)
+			b := cx.NewSharedArrayBufferObject(nil, block)
+			ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
+			nb := heap.ObjectExtState(notifier.NewSharedArrayBufferObject(nil, block)).(*heap.ArrayBuffer)
+
+			sentinel := errors.New("waitAsync poll budget reached")
+			var registered int
+			var interrupted bool
+			polls, _ := host.RunWithPollWatchdog(1, sentinel, nil, func() {
+				defer func() {
+					if r := recover(); r != nil {
+						if sig, ok := r.(*heap.InterruptSignal); ok && errors.Is(sig.Cause, sentinel) {
+							interrupted = true
+							return
+						}
+						panic(r)
+					}
+				}()
+				for range maxIters {
+					if _, ok := cx.Wait(ta, 0, 0, tc.timeout, true); !ok {
+						t.Fatalf("waitAsync %d did not register a waiter", registered)
+					}
+					registered++
+				}
+			})
+			if !interrupted {
+				t.Errorf("waitAsync loop (%d iters) did not interrupt under poll watchdog (polls=%d)", maxIters, polls)
+			}
+			if polls == 0 {
+				t.Errorf("polls = 0, want >= 1")
+			}
+
+			allLen, _, timedLen, _, _ := engine.AsyncWaitersStats(cx)
+			if allLen != registered {
+				t.Errorf("AsyncWaitersStats allLen = %d, want %d", allLen, registered)
+			}
+			wantTimed := 0
+			if !math.IsInf(tc.timeout, 1) {
+				wantTimed = registered
+			}
+			if timedLen != wantTimed {
+				t.Errorf("AsyncWaitersStats timedLen = %d, want %d", timedLen, wantTimed)
+			}
+			// Verify no untracked waiter was leaked into the SharedDataBlock waiter list.
+			if notified := notifier.NotifyWaiters(nb, 0, math.Inf(1)); notified != registered {
+				t.Errorf("NotifyWaiters = %d, want %d (registered)", notified, registered)
+			}
+		})
+	}
+}
