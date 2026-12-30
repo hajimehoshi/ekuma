@@ -2181,9 +2181,14 @@ func TestCancelLoopConditions(t *testing.T) {
 func TestCancelNested(t *testing.T) {
 	var vm ekuma.VM
 	global := vm.Global()
-	returned := false
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var returned bool
 	read := vm.FuncOf("read", func(_ context.Context, this ekuma.Value, args []ekuma.Value) (any, error) {
-		// The getter inherits the deadline of the outer call.
+		// Cancel the outer context only after read starts so slow startup cannot expire it early.
+		timer := time.AfterFunc(20*time.Millisecond, cancel)
+		defer timer.Stop()
+		// The getter inherits the cancellation of the outer call.
 		v, err := args[0].Get(context.Background(), "forever")
 		returned = true
 		return v, err
@@ -2191,13 +2196,11 @@ func TestCancelNested(t *testing.T) {
 	if err := global.Set(t.Context(), "read", read); err != nil {
 		t.Fatalf("Set: %v", err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-	defer cancel()
 	_, err := runScript(ctx, &vm, "nested", `
 		var caught = false;
 		try { read({ get forever() { for (;;) {} } }); } catch (e) { caught = true; }`)
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("got %v, want context.DeadlineExceeded", err)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("got %v, want context.Canceled", err)
 	}
 	if !returned {
 		t.Error("nested call did not return")
@@ -2513,24 +2516,21 @@ func TestCancelNestedIgnored(t *testing.T) {
 	cause := errors.New("inner cancellation")
 	for _, tc := range []struct {
 		name     string
-		outerCtx func(t *testing.T) context.Context
-		innerCtx func(t *testing.T) context.Context
+		innerCtx func(t *testing.T, cancelOuter context.CancelFunc) context.Context
 		want     error
 	}{
 		{
 			name: "outer",
-			outerCtx: func(t *testing.T) context.Context {
-				ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
-				t.Cleanup(cancel)
-				return ctx
+			innerCtx: func(t *testing.T, cancelOuter context.CancelFunc) context.Context {
+				timer := time.AfterFunc(20*time.Millisecond, cancelOuter)
+				t.Cleanup(func() { timer.Stop() })
+				return t.Context()
 			},
-			innerCtx: func(t *testing.T) context.Context { return t.Context() },
-			want:     context.DeadlineExceeded,
+			want: context.Canceled,
 		},
 		{
-			name:     "inner",
-			outerCtx: func(t *testing.T) context.Context { return t.Context() },
-			innerCtx: func(t *testing.T) context.Context {
+			name: "inner",
+			innerCtx: func(t *testing.T, _ context.CancelFunc) context.Context {
 				ctx, cancel := context.WithTimeoutCause(t.Context(), 20*time.Millisecond, cause)
 				t.Cleanup(cancel)
 				return ctx
@@ -2540,7 +2540,7 @@ func TestCancelNestedIgnored(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
-			var ranAgain bool
+			var invoked, ranAgain bool
 			loop, err := runScript(t.Context(), &vm, "loop", `() => { for (;;) {} }`)
 			if err != nil {
 				t.Fatal(err)
@@ -2549,9 +2549,12 @@ func TestCancelNestedIgnored(t *testing.T) {
 				ranAgain = true
 				return nil, nil
 			})
+			outerCtx, cancelOuter := context.WithCancel(t.Context())
+			defer cancelOuter()
 			var other ekuma.VM
 			invoke := vm.FuncOf("invoke", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-				if v, err := loop.Invoke(tc.innerCtx(t)); !v.IsUndefined() || !errors.Is(err, tc.want) {
+				invoked = true
+				if v, err := loop.Invoke(tc.innerCtx(t, cancelOuter)); !v.IsUndefined() || !errors.Is(err, tc.want) {
 					t.Errorf("loop = %v, %v, want undefined, %v", v, err, tc.want)
 				}
 				if _, err := again.Invoke(t.Context()); !errors.Is(err, tc.want) {
@@ -2562,12 +2565,15 @@ func TestCancelNestedIgnored(t *testing.T) {
 			if err := vm.Global().Set(t.Context(), "invoke", invoke); err != nil {
 				t.Fatal(err)
 			}
-			_, err = runScript(tc.outerCtx(t), &vm, "nested", `
+			_, err = runScript(outerCtx, &vm, "nested", `
 				var caught = false, after = false;
 				try { invoke(); } catch (e) { caught = true; }
 				after = true;`)
 			if !errors.Is(err, tc.want) {
 				t.Errorf("got %v, want %v", err, tc.want)
+			}
+			if !invoked {
+				t.Error("nested call did not run")
 			}
 			if ranAgain {
 				t.Error("a call after the interruption ran")

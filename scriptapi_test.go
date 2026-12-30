@@ -2373,14 +2373,12 @@ func TestParseContextDoneInFunc(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name string
-		// outer returns the context of the script that calls the Func, t.Context() when nil.
-		outer func(t *testing.T, cause error) context.Context
-		parse func(t *testing.T, vm *ekuma.VM, cause error) error
+		name  string
+		parse func(t *testing.T, vm *ekuma.VM, cancelOuter context.CancelCauseFunc, cause error) error
 	}{
 		{
 			name: "done before the parse",
-			parse: func(t *testing.T, vm *ekuma.VM, cause error) error {
+			parse: func(t *testing.T, vm *ekuma.VM, _ context.CancelCauseFunc, cause error) error {
 				ctx, cancel := context.WithCancelCause(t.Context())
 				cancel(cause)
 				_, err := vm.ParseScript(ctx, "inner.js", `1`)
@@ -2389,22 +2387,21 @@ func TestParseContextDoneInFunc(t *testing.T) {
 		},
 		{
 			name: "done during the parse",
-			parse: func(t *testing.T, vm *ekuma.VM, cause error) error {
+			parse: func(t *testing.T, vm *ekuma.VM, _ context.CancelCauseFunc, cause error) error {
+				src := longDecimalBigInt()
 				ctx, cancel := context.WithTimeoutCause(t.Context(), 20*time.Millisecond, cause)
 				defer cancel()
-				_, err := vm.ParseModule(ctx, "inner.mjs", longDecimalBigInt())
+				_, err := vm.ParseModule(ctx, "inner.mjs", src)
 				return err
 			},
 		},
 		{
 			name: "outer call done during the parse",
-			outer: func(t *testing.T, cause error) context.Context {
-				ctx, cancel := context.WithTimeoutCause(t.Context(), 20*time.Millisecond, cause)
-				t.Cleanup(cancel)
-				return ctx
-			},
-			parse: func(t *testing.T, vm *ekuma.VM, cause error) error {
-				_, err := vm.ParseModule(t.Context(), "inner.mjs", longDecimalBigInt())
+			parse: func(t *testing.T, vm *ekuma.VM, cancelOuter context.CancelCauseFunc, cause error) error {
+				src := longDecimalBigInt()
+				timer := time.AfterFunc(20*time.Millisecond, func() { cancelOuter(cause) })
+				defer timer.Stop()
+				_, err := vm.ParseModule(t.Context(), "inner.mjs", src)
 				return err
 			},
 		},
@@ -2412,18 +2409,16 @@ func TestParseContextDoneInFunc(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var vm ekuma.VM
 			cause := errors.New("stopped")
+			outer, cancelOuter := context.WithCancelCause(t.Context())
+			defer cancelOuter(nil)
 			var continued bool
 			parse := vm.FuncOf("parse", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
-				err := tc.parse(t, &vm, cause)
+				err := tc.parse(t, &vm, cancelOuter, cause)
 				continued = errors.Is(err, cause)
 				return nil, err
 			})
 			if err := vm.Global().Set(t.Context(), "parse", parse); err != nil {
 				t.Fatal(err)
-			}
-			outer := t.Context()
-			if tc.outer != nil {
-				outer = tc.outer(t, cause)
 			}
 			if _, err := runScript(outer, &vm, "outer.js", `try { parse(); } catch {} globalThis.after = true;`); !errors.Is(err, cause) {
 				t.Errorf("got %v, want %v", err, cause)
