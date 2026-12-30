@@ -1768,6 +1768,12 @@ func (cx *ExecutionContext) NewNativeWithState(name wtf8.String, length int, f h
 	return heap.RealmNewNativeWithState(cx.realmPart, name, length, f, state)
 }
 
+// NewCrossRealmNativeWithState returns a function object of the native function f whose
+// internal slots may reference another realm and must not be cached in same-realm inline caches.
+func (cx *ExecutionContext) NewCrossRealmNativeWithState(name wtf8.String, length int, f heap.Native, state any) *heap.Object {
+	return heap.RealmNewCrossRealmNativeWithState(cx.realmPart, name, length, f, state)
+}
+
 // shortcutFrame states how a shortcut accounts for the frame that calls of its function show.
 type shortcutFrame uint8
 

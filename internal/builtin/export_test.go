@@ -71,7 +71,7 @@ func ShadowRealmExportGetter(cx *engine.ExecutionContext, target engine.RealmRef
 		target:     target,
 		exportName: name,
 	}
-	return value.ObjectValue(cx.NewNativeWithState("", 1, nativeShadowRealmExportGetter, st))
+	return value.ObjectValue(cx.NewCrossRealmNativeWithState("", 1, nativeShadowRealmExportGetter, st))
 }
 
 func ConcatInputStorage(iter value.Value) weak.Pointer[concatInput] {

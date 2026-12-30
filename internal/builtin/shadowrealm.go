@@ -89,8 +89,8 @@ func shadowRealmImportValue(cx *engine.ExecutionContext, specifier wtf8.String, 
 		specifier:  specifier,
 		exportName: exportName,
 	}
-	onFulfilled := cx.NewNativeWithState("", 1, nativeShadowRealmExportGetter, st)
-	onRejected := cx.NewNativeWithState("", 1, nativeShadowRealmImportRejected, st)
+	onFulfilled := cx.NewCrossRealmNativeWithState("", 1, nativeShadowRealmExportGetter, st)
+	onRejected := cx.NewCrossRealmNativeWithState("", 1, nativeShadowRealmImportRejected, st)
 	c := cx.NewPromiseCapability(value.ObjectValue(cx.Intrinsic(value.IntrinsicPromise)))
 	return cx.PerformPromiseThen(value.ObjectValue(inner), value.ObjectValue(onFulfilled), value.ObjectValue(onRejected), c)
 }

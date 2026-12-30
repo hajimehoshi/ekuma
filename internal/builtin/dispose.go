@@ -217,7 +217,7 @@ func disposableStackAdoptNative(hint engine.DisposeHint) engine.NativeFunc {
 		if !onDispose.IsCallable() {
 			cx.ThrowTypeError(cx.DisplayString(onDispose) + " is not a function")
 		}
-		f := cx.NewNativeWithState("", 0, nativeDisposeAdopted, &adoptedResource{
+		f := cx.NewCrossRealmNativeWithState("", 0, nativeDisposeAdopted, &adoptedResource{
 			value:     v,
 			onDispose: onDispose.Object(),
 		})

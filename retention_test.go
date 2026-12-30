@@ -2887,3 +2887,49 @@ func TestCrossRealmInlineCacheMutatedProtoNoRetention(t *testing.T) {
 		runtime.KeepAlive(&vm)
 	})
 }
+
+func TestRealmFuncOfCrossRealmICRetention(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+	parent := vm.NewRealm()
+
+	warmup, err := runScriptInRealm(ctx, parent, "warmup.js", `(() => {
+		function readV(o) { return o.v; }
+		return function exercise(goFn) {
+			const p = {};
+			Object.defineProperty(p, "v", { get: goFn, configurable: true });
+			const o = Object.create(p);
+			for (let i = 0; i < 6; i++) {
+				readV(o);
+			}
+		};
+	})()`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var wp weak.Pointer[ekuma.Realm]
+	func() {
+		child := vm.NewRealm()
+		wp = weak.Make(child)
+		childObj, err := runScriptInRealm(ctx, child, "child.js", `({ tag: "child" })`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		goFn := parent.FuncOf("captureChild", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+			return childObj, nil
+		})
+		if _, err := warmup.Invoke(ctx, goFn); err != nil {
+			t.Fatal(err)
+		}
+	}()
+
+	if _, err := runScriptInRealm(ctx, parent, "clear.js", "0"); err != nil {
+		t.Fatal(err)
+	}
+
+	waitWeakCollected(t, wp, "Realm.FuncOf closure captured child realm in parent IC")
+	runtime.KeepAlive(&vm)
+	runtime.KeepAlive(parent)
+	runtime.KeepAlive(warmup)
+}

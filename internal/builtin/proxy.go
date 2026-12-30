@@ -33,7 +33,7 @@ var nativeProxyRevoke = engine.RegisterNative(proxyRevoke)
 
 func proxyRevocable(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
 	p := cx.ProxyCreate(arg(args, 0), arg(args, 1))
-	revoke := cx.NewNativeWithState("", 0, nativeProxyRevoke, &proxyRevocation{
+	revoke := cx.NewCrossRealmNativeWithState("", 0, nativeProxyRevoke, &proxyRevocation{
 		revocableProxy: weak.Make(p),
 	})
 	r := cx.NewObjectFromProperties(

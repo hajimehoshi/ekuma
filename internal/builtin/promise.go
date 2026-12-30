@@ -33,7 +33,7 @@ const (
 
 func newCombinatorHandler(cx *engine.ExecutionContext, f rtvalue.Native, el *promiseElement) rtvalue.Value {
 	cx.ChargeAlloc(combinatorHandlerAllocBytes)
-	return rtvalue.ObjectValue(cx.NewNativeWithState("", 1, f, el))
+	return rtvalue.ObjectValue(cx.NewCrossRealmNativeWithState("", 1, f, el))
 }
 
 func invokeCombinatorThen(cx *engine.ExecutionContext, pc *engine.PromiseCapability, next, fulfilled, rejected rtvalue.Value, allSettled bool) {
@@ -310,7 +310,7 @@ func promiseThenFinally(cx *engine.ExecutionContext, this rtvalue.Value, args []
 	value := arg(args, 0)
 	result := cx.Call(f.onFinally, rtvalue.Undefined)
 	p := cx.PromiseResolve(f.constructor, result)
-	valueThunk := cx.NewNativeWithState("", 0, nativePromiseValueThunk, value)
+	valueThunk := cx.NewCrossRealmNativeWithState("", 0, nativePromiseValueThunk, value)
 	return invoke(cx, p, cx.Key(rtvalue.KeyThen), rtvalue.ObjectValue(valueThunk))
 }
 
@@ -322,7 +322,7 @@ func promiseCatchFinally(cx *engine.ExecutionContext, this rtvalue.Value, args [
 	reason := arg(args, 0)
 	result := cx.Call(f.onFinally, rtvalue.Undefined)
 	p := cx.PromiseResolve(f.constructor, result)
-	thrower := cx.NewNativeWithState("", 0, nativePromiseThrower, reason)
+	thrower := cx.NewCrossRealmNativeWithState("", 0, nativePromiseThrower, reason)
 	return invoke(cx, p, cx.Key(rtvalue.KeyThen), rtvalue.ObjectValue(thrower))
 }
 
@@ -528,8 +528,8 @@ func promiseFinallyMethod(cx *engine.ExecutionContext, this rtvalue.Value, args 
 			onFinally:   onFinally.Object(),
 			constructor: c,
 		}
-		thenFinally = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseThenFinally, f))
-		catchFinally = rtvalue.ObjectValue(cx.NewNativeWithState("", 1, nativePromiseCatchFinally, f))
+		thenFinally = rtvalue.ObjectValue(cx.NewCrossRealmNativeWithState("", 1, nativePromiseThenFinally, f))
+		catchFinally = rtvalue.ObjectValue(cx.NewCrossRealmNativeWithState("", 1, nativePromiseCatchFinally, f))
 	}
 	return invoke(cx, this, cx.Key(rtvalue.KeyThen), thenFinally, catchFinally)
 }

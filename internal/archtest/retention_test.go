@@ -1143,3 +1143,194 @@ func TestFuncProtoCacheFieldsPruned(t *testing.T) {
 		}
 	})
 }
+
+// stateTypeMayHoldCrossRealmRef reports whether typ is an interface (such as any), a function
+// type, or contains a strong reference to a watched runtime object/realm/value type.
+func stateTypeMayHoldCrossRealmRef(typ types.Type, visited map[types.Type]bool) bool {
+	if typ == nil {
+		return false
+	}
+	typ = types.Unalias(typ)
+	if visited[typ] {
+		return false
+	}
+	switch t := typ.(type) {
+	case *types.Basic:
+		return false
+	case *types.Interface, *types.Signature:
+		return true
+	case *types.Named:
+		if key, ok := retentionKeyOf(t); ok {
+			if weakRetentionContainers[key] {
+				return false
+			}
+			if watchedRetentionTypes[key] {
+				return true
+			}
+		}
+		visited[t] = true
+		return stateTypeMayHoldCrossRealmRef(t.Underlying(), visited)
+	case *types.Pointer:
+		visited[t] = true
+		return stateTypeMayHoldCrossRealmRef(t.Elem(), visited)
+	case *types.Slice:
+		visited[t] = true
+		return stateTypeMayHoldCrossRealmRef(t.Elem(), visited)
+	case *types.Array:
+		visited[t] = true
+		return stateTypeMayHoldCrossRealmRef(t.Elem(), visited)
+	case *types.Map:
+		visited[t] = true
+		return stateTypeMayHoldCrossRealmRef(t.Key(), visited) || stateTypeMayHoldCrossRealmRef(t.Elem(), visited)
+	case *types.Chan:
+		visited[t] = true
+		return stateTypeMayHoldCrossRealmRef(t.Elem(), visited)
+	case *types.Struct:
+		visited[t] = true
+		for f := range t.Fields() {
+			if stateTypeMayHoldCrossRealmRef(f.Type(), visited) {
+				return true
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+// TestStatefulNativeCrossRealmClassification verifies that every non-test call to a same-realm
+// stateful native constructor whose state argument may hold JS values, objects, realms,
+// interfaces, or Go closures either uses NewCrossRealmNativeWithState /
+// RealmNewCrossRealmNativeWithState or is explicitly allowlisted as realm-local/realm-neutral.
+func TestStatefulNativeCrossRealmClassification(t *testing.T) {
+	t.Parallel()
+	const (
+		valuePath   = modulePath + "/internal/runtime/value"
+		builtinPath = modulePath + "/internal/builtin"
+		intlPath    = modulePath + "/internal/builtin/intl"
+	)
+
+	// stateArgIndex maps each checked stateful native constructor to the 0-based index of its
+	// state parameter.
+	stateArgIndex := map[retentionTypeKey]int{
+		{pkgPath: storagePath, name: "RealmNewNativeWithState"}:              4,
+		{pkgPath: storagePath, name: "RealmNewNativeWithProtoAndState"}:      5,
+		{pkgPath: storagePath, name: "NewDeferredNativeAccessor"}:            3,
+		{pkgPath: enginePath, name: "NewNativeWithState"}:                    3,
+		{pkgPath: enginePath, name: "NewNativeConstructorWithState"}:         3,
+		{pkgPath: enginePath, name: "NewNativeConstructorWithProtoAndState"}: 4,
+		{pkgPath: valuePath, name: "NewDeferredNativeAccessor"}:              3,
+		{pkgPath: builtinPath, name: "methodWithState"}:                      5,
+		{pkgPath: builtinPath, name: "getterWithState"}:                      5,
+		{pkgPath: builtinPath, name: "lazyConstructorWithState"}:             5,
+		{pkgPath: builtinPath, name: "lazyConstructorWithProtoAndState"}:     6,
+	}
+
+	// forwardingWrappers are internal wrappers that forward an opaque state parameter to a
+	// lower-level stateful native constructor; their callers are checked directly above.
+	forwardingWrappers := map[retentionTypeKey]bool{
+		{pkgPath: storagePath, name: "materializeAccessor"}:                  true,
+		{pkgPath: enginePath, name: "NewNativeWithState"}:                    true,
+		{pkgPath: enginePath, name: "NewNativeConstructorWithState"}:         true,
+		{pkgPath: enginePath, name: "NewNativeConstructorWithProtoAndState"}: true,
+		{pkgPath: valuePath, name: "NewDeferredNativeAccessor"}:              true,
+		{pkgPath: builtinPath, name: "methodWithState"}:                      true,
+		{pkgPath: builtinPath, name: "getterWithState"}:                      true,
+		{pkgPath: builtinPath, name: "lazyConstructorWithState"}:             true,
+		{pkgPath: builtinPath, name: "lazyConstructorWithProtoAndState"}:     true,
+	}
+
+	// allowlistedCallers are call sites whose state is statically known to stay realm-neutral
+	// or strictly within the function's own creation realm.
+	allowlistedCallers := map[retentionTypeKey]string{
+		{pkgPath: enginePath, name: "makeAutoAccessor"}:     "ClassPrivateName backing symbol has nil shape realm",
+		{pkgPath: builtinPath, name: "initDate"}:            "package-level static dateGetterSpecs table of pure float64 functions",
+		{pkgPath: builtinPath, name: "<init>"}:              "package-level static legacyStatics table of pure span functions",
+		{pkgPath: builtinPath, name: "initIteratorHelpers"}: "immutable shared string tag for Iterator.prototype[Symbol.toStringTag]",
+		{pkgPath: builtinPath, name: "initJSON"}:            "realm-local JSON.parse/stringify scratch state cleared after each call",
+		{pkgPath: intlPath, name: "collatorCompareGetter"}:  "realm-local Intl.Collator bound compare function",
+		{pkgPath: intlPath, name: "dateTimeFormatFormat"}:   "realm-local Intl.DateTimeFormat bound format function",
+		{pkgPath: intlPath, name: "numberFormatFormat"}:     "realm-local Intl.NumberFormat bound format function",
+		{pkgPath: intlPath, name: "InitStringLocale"}:       "realm-local String.prototype locale method state",
+	}
+
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		usedAllowlist := map[retentionTypeKey]bool{}
+		for _, p := range prog.pkgs {
+			if !strings.HasPrefix(p.path, modulePath) {
+				continue
+			}
+			for _, file := range p.files {
+				fname := p.fset.Position(file.Pos()).Filename
+				if strings.HasSuffix(fname, "_test.go") {
+					continue
+				}
+				inspectCalls := func(enclosingName string, node ast.Node) {
+					enclosingKey := retentionTypeKey{
+						pkgPath: p.path,
+						name:    enclosingName,
+					}
+					if forwardingWrappers[enclosingKey] {
+						return
+					}
+					ast.Inspect(node, func(n ast.Node) bool {
+						call, ok := n.(*ast.CallExpr)
+						if !ok {
+							return true
+						}
+						var callee *types.Func
+						switch fn := ast.Unparen(call.Fun).(type) {
+						case *ast.Ident:
+							callee, _ = p.info.Uses[fn].(*types.Func)
+						case *ast.SelectorExpr:
+							callee, _ = p.info.Uses[fn.Sel].(*types.Func)
+						}
+						if callee == nil || callee.Pkg() == nil {
+							return true
+						}
+						calleeKey := retentionTypeKey{
+							pkgPath: callee.Pkg().Path(),
+							name:    callee.Name(),
+						}
+						argIdx, checked := stateArgIndex[calleeKey]
+						if !checked || argIdx >= len(call.Args) {
+							return true
+						}
+						stateType := p.info.TypeOf(call.Args[argIdx])
+						if !stateTypeMayHoldCrossRealmRef(stateType, map[types.Type]bool{}) {
+							return true
+						}
+						if _, allowed := allowlistedCallers[enclosingKey]; allowed {
+							usedAllowlist[enclosingKey] = true
+							return true
+						}
+						t.Errorf("%v: %s passes state of type %s to %s; use NewCrossRealmNativeWithState / RealmNewCrossRealmNativeWithState or justify in allowlistedCallers",
+							p.fset.Position(call.Pos()),
+							enclosingName,
+							types.TypeString(stateType, func(pkg *types.Package) string { return pkg.Name() }),
+							callee.Name(),
+						)
+						return true
+					})
+				}
+				for _, decl := range file.Decls {
+					switch d := decl.(type) {
+					case *ast.FuncDecl:
+						if d.Body != nil {
+							inspectCalls(d.Name.Name, d.Body)
+						}
+					case *ast.GenDecl:
+						if d.Tok == token.VAR {
+							inspectCalls("<init>", d)
+						}
+					}
+				}
+			}
+		}
+		for k := range allowlistedCallers {
+			if !usedAllowlist[k] {
+				t.Errorf("stale allowlistedCallers entry %s.%s in TestStatefulNativeCrossRealmClassification", k.pkgPath, k.name)
+			}
+		}
+	})
+}

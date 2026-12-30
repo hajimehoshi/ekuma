@@ -235,7 +235,7 @@ func (cx *ExecutionContext) newGoFunction(name wtf8.String, f NativeFunc) *heap.
 	if f == nil {
 		panic("engine: nil function")
 	}
-	return cx.NewNativeWithState(name, 0, nativeGoFunction, f)
+	return cx.NewCrossRealmNativeWithState(name, 0, nativeGoFunction, f)
 }
 
 // goFunction is the code of the functions that newGoFunction makes. Their state is a [NativeFunc].

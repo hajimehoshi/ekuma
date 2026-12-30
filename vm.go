@@ -675,7 +675,7 @@ func funcOf(cx *engine.ExecutionContext, name string, f Func) value.Value {
 	if f == nil {
 		panic("ekuma: FuncOf: nil Func")
 	}
-	return value.ObjectValue(cx.NewNativeWithState(wtf8.CloneUnpolled(engine.HostWTF8Unpolled(name)), 0, nativeHostFunction, f))
+	return value.ObjectValue(cx.NewCrossRealmNativeWithState(wtf8.CloneUnpolled(engine.HostWTF8Unpolled(name)), 0, nativeHostFunction, f))
 }
 
 // nativeHostFunction leads to the code that makes its function objects.

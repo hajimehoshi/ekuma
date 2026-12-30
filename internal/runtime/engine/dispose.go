@@ -97,7 +97,7 @@ func (cx *ExecutionContext) getDisposeMethod(v heap.Value, hint DisposeHint) *he
 	if m == nil {
 		return nil
 	}
-	return cx.NewNativeWithState("", 0, nativeAsyncDisposeFunction, m)
+	return cx.NewCrossRealmNativeWithState("", 0, nativeAsyncDisposeFunction, m)
 }
 
 // asyncDisposeFunction is the code of the functions that GetDisposeMethod makes for a synchronous

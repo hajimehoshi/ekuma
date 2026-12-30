@@ -337,8 +337,8 @@ func (cx *ExecutionContext) createResolvingFunctions(c *PromiseCapability) {
 			s.watch(c)
 		}
 	}
-	c.resolve = cx.NewNativeWithState("", 1, nativePromiseResolveFunction, s)
-	c.reject = cx.NewNativeWithState("", 1, nativePromiseRejectFunction, s)
+	c.resolve = cx.NewCrossRealmNativeWithState("", 1, nativePromiseResolveFunction, s)
+	c.reject = cx.NewCrossRealmNativeWithState("", 1, nativePromiseRejectFunction, s)
 }
 
 // promiseResolveFunction is the code of the promise resolve functions. Their state is a
@@ -386,7 +386,7 @@ func (cx *ExecutionContext) constructPromiseCapability(ctor *heap.Object) *Promi
 		reject:  heap.Undefined,
 	}
 	defer fs.release()
-	executor := cx.NewNativeWithState("", 2, nativeCapabilityExecutor, fs)
+	executor := cx.NewCrossRealmNativeWithState("", 2, nativeCapabilityExecutor, fs)
 	p := cx.Construct(ctor, []heap.Value{heap.RawObjectValue(executor)}, ctor)
 	if !fs.resolve.IsCallable() {
 		cx.ThrowTypeError("promise capability resolve function is not callable")

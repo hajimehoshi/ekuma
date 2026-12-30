@@ -606,7 +606,7 @@ func (cx *ExecutionContext) createDecoratorContextObject(kind int, name heap.Val
 	} else {
 		def("name", name)
 	}
-	def("addInitializer", heap.RawObjectValue(cx.NewNativeWithState("addInitializer", 1, nativeAddInitializerFunction, state)))
+	def("addInitializer", heap.RawObjectValue(cx.NewCrossRealmNativeWithState("addInitializer", 1, nativeAddInitializerFunction, state)))
 	def("metadata", heap.RawObjectValue(metadata))
 	return heap.RawObjectValue(ctx)
 }
@@ -639,14 +639,14 @@ func (cx *ExecutionContext) createDecoratorAccessObject(kind int, name heap.Valu
 	st := &decoratorAccess{
 		name: name,
 	}
-	has := cx.NewNativeWithState("has", 1, nativeDecoratorAccessHas, st)
+	has := cx.NewCrossRealmNativeWithState("has", 1, nativeDecoratorAccessHas, st)
 	cx.CreateDataPropertyOrThrow(access, heap.NamedKey(cx.Intern("has")), heap.RawObjectValue(has))
 	if kind != bytecode.ElemSetter {
-		getter := cx.NewNativeWithState("", 1, nativeDecoratorAccessGetter, st)
+		getter := cx.NewCrossRealmNativeWithState("", 1, nativeDecoratorAccessGetter, st)
 		cx.CreateDataPropertyOrThrow(access, heap.NamedKey(cx.Key(heap.KeyGet)), heap.RawObjectValue(getter))
 	}
 	if kind == bytecode.ElemField || kind == bytecode.ElemAccessor || kind == bytecode.ElemSetter {
-		setter := cx.NewNativeWithState("", 2, nativeDecoratorAccessSetter, st)
+		setter := cx.NewCrossRealmNativeWithState("", 2, nativeDecoratorAccessSetter, st)
 		cx.CreateDataPropertyOrThrow(access, heap.NamedKey(cx.Key(heap.KeySet)), heap.RawObjectValue(setter))
 	}
 	return heap.RawObjectValue(access)

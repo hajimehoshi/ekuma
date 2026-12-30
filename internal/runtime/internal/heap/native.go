@@ -117,6 +117,14 @@ func RealmNewNativeWithState(r *RealmPart, name wtf8.String, length int, f Nativ
 	return r.newNativeWithShape(r.shapes.function, name, length, f, state)
 }
 
+// RealmNewCrossRealmNativeWithState returns a native function of r whose internal state may
+// reference another realm and must not be cached in same-realm inline caches.
+func RealmNewCrossRealmNativeWithState(r *RealmPart, name wtf8.String, length int, f Native, state any) *Object {
+	o := r.newNativeWithShape(r.shapes.function, name, length, f, state)
+	ObjectFn(o).SetCrossRealm()
+	return o
+}
+
 // RealmNewNativeWithProtoAndState returns a native function of r with the given prototype and internal state.
 func RealmNewNativeWithProtoAndState(r *RealmPart, proto *Object, name wtf8.String, length int, f Native, state any) *Object {
 	return r.newNativeWithShape(RealmFunctionShapeFor(r, proto), name, length, f, state)

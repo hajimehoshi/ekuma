@@ -177,6 +177,9 @@ func ownCacheEntry(s *Shape, slot int32, epoch uint64) CacheEntry {
 // isCacheableObject reports whether o itself (ignoring its prototype chain) may be referenced
 // from an inline cache belonging to r without transitively retaining a foreign realm.
 func (r *RealmPart) isCacheableObject(o *Object) bool {
+	if o.shape != nil && o.shape.realm != nil && o.shape.realm != r {
+		return false
+	}
 	switch o.class {
 	case ClassObject,
 		ClassArray,
