@@ -62,6 +62,12 @@ func TestBoundedValidatePanics(t *testing.T) {
 			},
 		},
 		{
+			name: "BeforeAllocForZeroSize",
+			fn: func() {
+				poll.BeforeAllocFor[struct{}](poll.Bounded, poll.Interval+1)
+			},
+		},
+		{
 			name: "Copy",
 			fn: func() {
 				src := make([]block, blockChunk+1)

@@ -30,7 +30,10 @@ func checkBoundedAllocBytes(bytes int64) {
 }
 
 func checkBoundedAllocElems(n int64, elemSize int) {
-	if elemSize > 0 && n > int64(Interval)/int64(elemSize) {
+	if elemSize < 1 {
+		elemSize = 1
+	}
+	if n > int64(Interval)/int64(elemSize) {
 		panic(fmt.Sprintf("poll: Bounded BeforeAllocFor elements %d (size %d) exceeds Interval %d", n, elemSize, Interval))
 	}
 }
