@@ -555,3 +555,140 @@ func TestBeforeAddChargesAllocations(t *testing.T) {
 		t.Errorf("polls = %d, want >= 1 after %d BeforeAdd calls", p.polls, iters)
 	}
 }
+
+func TestUnlinkLastSweepNodeUpdatesEpochAndResumesPeriodicSweeps(t *testing.T) {
+	var lists waiterlist.Lists[int]
+	// Add 65 live waiters so a single sweepStep(64) stops with sweepCur on the last node (w[64]).
+	const n = 65
+	waiters := make([]*waiterlist.Waiter[int], n)
+	for i := range n {
+		waiters[i] = &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(i*4, waiters[i])
+	}
+
+	// MarkNeedsSweep + Remove(waiters[64]) runs sweepStep(64) first (leaving sweepCur on
+	// waiters[64]) and then unlinks waiters[64], completing the sweep inside unlinkNode.
+	lists.MarkNeedsSweep()
+	if !lists.Remove(waiters[n-1]) {
+		t.Fatal("Remove(last waiter) = false, want true")
+	}
+
+	active, lastSweptTotal, lastSweepEpoch := lists.SweepState()
+	if active {
+		t.Error("sweep still active after unlinkNode removed last node")
+	}
+	if lastSweptTotal != n-1 {
+		t.Errorf("lastSweptTotal = %d, want %d", lastSweptTotal, n-1)
+	}
+	if lastSweepEpoch == 0 {
+		t.Error("lastSweepEpoch = 0, want > 0 after sweep completed in unlinkNode")
+	}
+
+	// Remove remaining live waiters, add a dead batch, advance 2 GC cycles, and verify periodic
+	// sweep still triggers and reclaims the dead waiters.
+	for i := range n - 1 {
+		if !lists.Remove(waiters[i]) {
+			t.Fatalf("Remove(%d) = false, want true", i)
+		}
+	}
+	const batch = 64
+	var dropped []weak.Pointer[waiterlist.Waiter[int]]
+	for i := range batch {
+		w := &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(10000+i*4, w)
+		dropped = append(dropped, weak.Make(w))
+	}
+	waitForCollected(t, dropped)
+	runtime.GC()
+	runtime.GC()
+
+	survivor := &waiterlist.Waiter[int]{
+		Data: 9999,
+	}
+	lists.Add(99999, survivor)
+	if got := lists.Len(); got != 1 {
+		t.Errorf("Len after periodic sweep = %d, want 1", got)
+	}
+	runtime.KeepAlive(survivor)
+}
+
+func TestIndexMapPreservesCurPeakDuringIncrementalCompaction(t *testing.T) {
+	var lists waiterlist.Lists[int]
+	// Grow indexMap to 4096 distinct indices, then remove down to 1000 so incremental compaction
+	// begins (1000 <= 4095/4 and > 64) with a large old map.
+	const initial = 4096
+	const keepOld = 1000
+	oldWaiters := make([]*waiterlist.Waiter[int], initial)
+	for i := range initial {
+		oldWaiters[i] = &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(i*4, oldWaiters[i])
+	}
+	for i := keepOld; i < initial; i++ {
+		if !lists.Remove(oldWaiters[i]) {
+			t.Fatalf("Remove(%d) = false, want true", i)
+		}
+	}
+	if !lists.IsCompacting() {
+		t.Fatal("expected indexMap to be in incremental compaction")
+	}
+
+	// Grow cur by adding new indices while old is still non-empty, then abandon most of cur's
+	// entries and reclaim them via SweepStep while old finishes draining.
+	const extra = 32
+	var curDropped []weak.Pointer[waiterlist.Waiter[int]]
+	for i := range extra {
+		w := &waiterlist.Waiter[int]{
+			Data: i,
+		}
+		lists.Add(100000+i*4, w)
+		curDropped = append(curDropped, weak.Make(w))
+	}
+	if !lists.IsCompacting() {
+		t.Fatal("expected indexMap to still be compacting after adding extra indices")
+	}
+
+	// Drop all old waiters except 70 (> minCompactPeak=64, <= curPeak/4) so emptying old leaves
+	// cur oversized; compactStep must immediately start a new incremental shrink pass on cur.
+	const survivors = 70
+	var oldDropped []weak.Pointer[waiterlist.Waiter[int]]
+	for i := survivors; i < keepOld; i++ {
+		oldDropped = append(oldDropped, weak.Make(oldWaiters[i]))
+		oldWaiters[i] = nil
+	}
+	waitForCollected(t, curDropped)
+	waitForCollected(t, oldDropped)
+
+	// Unlink all dead waiters from both cur and old and drain old in one step. Emptying old must
+	// preserve cur's high-water mark (> 4*survivors) rather than clobbering Peak to survivors, so
+	// the next compactStep starts shrinking the oversized cur map.
+	lists.MarkNeedsSweep()
+	lists.SweepStep(initial)
+	if got := lists.Len(); got != survivors {
+		t.Errorf("Len after sweep = %d, want %d", got, survivors)
+	}
+	if lists.IsCompacting() {
+		t.Fatal("expected old map to have emptied after SweepStep(initial)")
+	}
+	if got := lists.Peak(); got <= survivors*4 {
+		t.Errorf("Peak after old emptied = %d, want > %d", got, survivors*4)
+	}
+	lists.SweepStep(16)
+	if !lists.IsCompacting() {
+		t.Fatalf("IsCompacting after triggering shrink of oversized cur = false (Peak=%d), want true", lists.Peak())
+	}
+	for !lists.SweepStep(64) {
+	}
+	if lists.IsCompacting() {
+		t.Error("IsCompacting after finishing shrink = true, want false")
+	}
+	if got := lists.Peak(); got != survivors {
+		t.Errorf("Peak after shrinking cur = %d, want %d", got, survivors)
+	}
+	runtime.KeepAlive(oldWaiters[:survivors])
+}

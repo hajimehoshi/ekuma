@@ -96,9 +96,22 @@ type list[T any] struct {
 
 // indexMap maps byte indices to per-index waiter lists with incremental O(1) compaction.
 type indexMap[T any] struct {
-	cur  map[int]*list[T]
-	old  map[int]*list[T]
-	peak int
+	cur     map[int]*list[T]
+	old     map[int]*list[T]
+	peak    int
+	curPeak int
+}
+
+func (m *indexMap[T]) finishCompaction() {
+	m.old = nil
+	if len(m.cur) == 0 {
+		m.cur = nil
+		m.peak = 0
+		m.curPeak = 0
+		return
+	}
+	m.peak = max(m.curPeak, len(m.cur))
+	m.curPeak = 0
 }
 
 func (m *indexMap[T]) at(index int) *list[T] {
@@ -112,9 +125,11 @@ func (m *indexMap[T]) at(index int) *list[T] {
 				m.cur = map[int]*list[T]{}
 			}
 			m.cur[index] = l
+			if len(m.cur) > m.curPeak {
+				m.curPeak = len(m.cur)
+			}
 			if len(m.old) == 0 {
-				m.old = nil
-				m.peak = len(m.cur)
+				m.finishCompaction()
 			}
 			return l
 		}
@@ -123,18 +138,22 @@ func (m *indexMap[T]) at(index int) *list[T] {
 }
 
 func (m *indexMap[T]) set(index int, l *list[T]) {
-	if m.old != nil {
-		delete(m.old, index)
-		if len(m.old) == 0 {
-			m.old = nil
-		}
-	}
 	if m.cur == nil {
 		m.cur = map[int]*list[T]{}
 	}
 	m.cur[index] = l
-	if n := m.len(); n > m.peak {
-		m.peak = n
+	if m.old != nil {
+		if len(m.cur) > m.curPeak {
+			m.curPeak = len(m.cur)
+		}
+		delete(m.old, index)
+		if len(m.old) == 0 {
+			m.finishCompaction()
+		}
+		return
+	}
+	if len(m.cur) > m.peak {
+		m.peak = len(m.cur)
 	}
 }
 
@@ -143,8 +162,7 @@ func (m *indexMap[T]) delete(index int) {
 	if m.old != nil {
 		delete(m.old, index)
 		if len(m.old) == 0 {
-			m.old = nil
-			m.peak = len(m.cur)
+			m.finishCompaction()
 		}
 	}
 }
@@ -163,6 +181,7 @@ func (m *indexMap[T]) compactStep(budget int) {
 		m.cur = nil
 		m.old = nil
 		m.peak = 0
+		m.curPeak = 0
 		return
 	}
 	if m.old == nil {
@@ -179,6 +198,7 @@ func (m *indexMap[T]) compactStep(budget int) {
 		}
 		m.old = m.cur
 		m.cur = map[int]*list[T]{}
+		m.curPeak = 0
 	}
 	moved := 0
 	//ekuma:bounded-loop bounded by compactStepBudget
@@ -190,9 +210,11 @@ func (m *indexMap[T]) compactStep(budget int) {
 			break
 		}
 	}
+	if len(m.cur) > m.curPeak {
+		m.curPeak = len(m.cur)
+	}
 	if len(m.old) == 0 {
-		m.old = nil
-		m.peak = len(m.cur)
+		m.finishCompaction()
 	}
 }
 
@@ -202,6 +224,7 @@ func (m *indexMap[T]) compactAll() {
 		m.cur = nil
 		m.old = nil
 		m.peak = 0
+		m.curPeak = 0
 		return
 	}
 	if m.old == nil && (m.peak <= minCompactPeak || n > (m.peak-1)/4) {
@@ -216,6 +239,7 @@ func (m *indexMap[T]) compactAll() {
 	m.cur = next
 	m.old = nil
 	m.peak = n
+	m.curPeak = 0
 }
 
 // BeforeAdd charges p for the allocations that [Lists.Add] may perform for one waiter.
@@ -273,11 +297,16 @@ func (s *Lists[T]) maybeStartSweep(checkPeriodic bool) {
 	}
 }
 
+func (s *Lists[T]) finishSweep() {
+	s.sweepCur = nil
+	s.lastSweptTotal = s.totalListed
+	s.lastSweepEpoch = currentGCEpoch()
+	s.addsSinceSweep = 0
+}
+
 func (s *Lists[T]) startSweepPass() {
 	if s.allHead == nil {
-		s.lastSweptTotal = 0
-		s.addsSinceSweep = 0
-		s.lastSweepEpoch = currentGCEpoch()
+		s.finishSweep()
 		return
 	}
 	s.sweepCur = s.allHead
@@ -302,9 +331,7 @@ func (s *Lists[T]) sweepStep(budget int) {
 		}
 	}
 	if s.sweepCur == nil {
-		s.lastSweptTotal = s.totalListed
-		s.lastSweepEpoch = currentGCEpoch()
-		s.addsSinceSweep = 0
+		s.finishSweep()
 	}
 }
 
@@ -325,8 +352,12 @@ func (s *Lists[T]) unlinkNode(n *node[T]) {
 		s.lists.delete(n.index)
 	}
 
+	finishedSweep := false
 	if s.sweepCur == n {
 		s.sweepCur = n.allNext
+		if s.sweepCur == nil || s.sweepCur.sequence > s.sweepMaxSeq {
+			finishedSweep = true
+		}
 	}
 	if n.allPrev != nil {
 		n.allPrev.allNext = n.allNext
@@ -345,6 +376,9 @@ func (s *Lists[T]) unlinkNode(n *node[T]) {
 	n.allNext = nil
 	n.list = nil
 	s.noteRemoved(1)
+	if finishedSweep {
+		s.finishSweep()
+	}
 }
 
 // Add adds w, which must not be in any list, at the end of the list of index.
