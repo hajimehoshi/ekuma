@@ -293,6 +293,10 @@ type generation struct {
 	// next is the generation that followed this one, or nil for the current one.
 	next *generation
 
+	// prev is the generation that preceded this one, held weakly so unreachable ancestors can be
+	// reclaimed while Clear and compaction can walk back to live ones.
+	prev weak.Pointer[generation]
+
 	// removed lists the positions of the deleted entries that the compaction ending this
 	// generation removed, in increasing order.
 	removed []int32
@@ -305,6 +309,9 @@ type generation struct {
 
 	// cursors is the number of unreleased strong cursors pointing directly to this generation.
 	cursors int32
+
+	// weakCount is an upper bound on unreleased weak cursors pointing directly to this generation.
+	weakCount int32
 
 	// weakCursors tracks JS iterator cursors pointing to this generation without retaining them.
 	weakCursors cache.WeakList[Cursor]
@@ -354,6 +361,7 @@ func (c *Cursor) Release() {
 	if c.gen != nil {
 		if c.weak {
 			c.gen.detachWeakCursor(c)
+			c.gen.weakCount--
 		} else {
 			c.gen.cursors--
 		}
@@ -1706,7 +1714,7 @@ func (t *Table) deleteAt(poller poll.Poller, i int) {
 
 func (t *Table) deleteAfter(poller poll.Poller) {
 	if t.live == 0 && t.gen == nil && t.oversized() {
-		t.Clear()
+		t.Clear(poller)
 		return
 	}
 	// Iterations skip the deleted entries before head at once, so a table whose deleted entries
@@ -1749,6 +1757,7 @@ func (t *Table) compact(poller poll.Poller) {
 		hasLive = t.gen.hasLiveCursors(poller)
 		if !hasLive {
 			if t.prevGen == (weak.Pointer[generation]{}) {
+				t.gen.prev = weak.Pointer[generation]{}
 				t.gen.clearWeakCursors()
 				t.gen = nil
 			} else if ep := heap.CurrentGCEpoch(); ep-t.prevGenEpoch >= 2 {
@@ -1757,6 +1766,7 @@ func (t *Table) compact(poller poll.Poller) {
 					t.prevGen = weak.Pointer[generation]{}
 					t.prevLive = 0
 					t.prevGenEpoch = 0
+					t.gen.prev = weak.Pointer[generation]{}
 					t.gen.clearWeakCursors()
 					t.gen = nil
 				}
@@ -1810,22 +1820,129 @@ func (t *Table) compact(poller poll.Poller) {
 	}
 }
 
+func mergeRemoved(poller poll.Poller, dst *generation, removed []int32) {
+	count := sort.Search(len(removed), func(i int) bool {
+		return removed[i] >= dst.live
+	})
+	if count == 0 {
+		return
+	}
+	dst.live -= int32(count)
+	if dst.live == 0 {
+		dst.cleared = true
+		dst.removed = nil
+		dst.next = nil
+		dst.prev = weak.Pointer[generation]{}
+		dst.clearWeakCursors()
+		return
+	}
+	need := len(dst.removed) + count
+	var pacer poll.Pacer
+	if need <= cap(dst.removed) {
+		// Merge in place from back to front using spare capacity.
+		dstSlice := dst.removed[:need]
+		i := len(dst.removed) - 1
+		for j := count - 1; j >= 0; j-- {
+			pacer.Step(poller)
+			r2 := removed[j]
+			for i >= 0 && dstSlice[i] > r2+int32(i) {
+				pacer.Step(poller)
+				dstSlice[i+j+1] = dstSlice[i]
+				i--
+			}
+			dstSlice[i+j+1] = r2 + int32(i+1)
+		}
+		pacer.Flush(poller)
+		dst.removed = dstSlice
+		return
+	}
+	nextCap := min(max(need, cap(dst.removed)*2), max(need, maxEntries))
+	merged := poll.MakeSliceCap[int32](poller, 0, nextCap)
+	var i int
+	for _, r2 := range removed[:count] {
+		pacer.Step(poller)
+		for i < len(dst.removed) && dst.removed[i] <= r2+int32(i) {
+			pacer.Step(poller)
+			merged = append(merged, dst.removed[i])
+			i++
+		}
+		merged = append(merged, r2+int32(i))
+	}
+	pacer.Flush(poller)
+	poll.Copy(poller, merged[len(merged):need], dst.removed[i:])
+	dst.removed = merged[:need]
+}
+
+// collapseGeneration merges the zero-cursor retired generation g into its live predecessor and
+// unlinks g from the chain. It returns the predecessor if it remains live, or nil.
+func (t *Table) collapseGeneration(poller poll.Poller, g *generation) *generation {
+	prev := g.prev.Value()
+	next := g.next
+	if prev == nil || prev.cleared || prev.next != g {
+		if next != nil {
+			next.prev = weak.Pointer[generation]{}
+		}
+		if next == t.gen {
+			t.prevGen = weak.Pointer[generation]{}
+			t.prevLive = 0
+			t.prevGenEpoch = 0
+		}
+		g.prev = weak.Pointer[generation]{}
+		return nil
+	}
+	mergeRemoved(poller, prev, g.removed)
+	g.prev = weak.Pointer[generation]{}
+	if prev.cleared {
+		if next != nil {
+			next.prev = weak.Pointer[generation]{}
+		}
+		if next == t.gen {
+			t.prevGen = weak.Pointer[generation]{}
+			t.prevLive = 0
+			t.prevGenEpoch = 0
+		}
+		return nil
+	}
+	prev.next = next
+	if next != nil {
+		next.prev = weak.Make(prev)
+	}
+	if next == t.gen {
+		t.prevGen = weak.Make(prev)
+		t.prevLive = prev.live
+		t.prevGenEpoch = heap.CurrentGCEpoch()
+	}
+	return prev
+}
+
+func (t *Table) collapseZeroCursorChain(poller poll.Poller) {
+	if t.gen == nil {
+		return
+	}
+	var pacer poll.Pacer
+	for g := t.gen.prev.Value(); g != nil && !g.cleared && g.cursors == 0 && g.weakCount == 0; {
+		pacer.Step(poller)
+		g = t.collapseGeneration(poller, g)
+	}
+	pacer.Flush(poller)
+}
+
 func (t *Table) advanceGeneration(poller poll.Poller, removed []int32, hasLive bool) {
 	if t.gen == nil {
 		return
 	}
 	if t.live == 0 {
-		t.advanceGenerationCleared()
+		t.advanceGenerationCleared(poller)
 		return
 	}
 	if !hasLive {
 		if t.prevGen == (weak.Pointer[generation]{}) {
+			t.gen.prev = weak.Pointer[generation]{}
 			t.gen.clearWeakCursors()
 			t.gen = nil
 			return
 		}
-		count := len(removed)
-		if count == 0 {
+		if len(removed) == 0 {
 			return
 		}
 		t.prevGenEpoch = heap.CurrentGCEpoch()
@@ -1834,62 +1951,37 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32, hasLive b
 			t.prevGen = weak.Pointer[generation]{}
 			t.prevLive = 0
 			t.prevGenEpoch = 0
+			t.gen.prev = weak.Pointer[generation]{}
 			t.gen.clearWeakCursors()
 			t.gen = nil
 			return
 		}
-		t.prevLive -= int32(count)
-		prev.live = t.prevLive
-		if prev.live == 0 {
-			prev.cleared = true
-			prev.removed = nil
-			prev.next = nil
-			prev.clearWeakCursors()
+		mergeRemoved(poller, prev, removed)
+		if prev.cleared {
 			t.prevGen = weak.Pointer[generation]{}
 			t.prevLive = 0
 			t.prevGenEpoch = 0
+			t.gen.prev = weak.Pointer[generation]{}
 			t.gen.clearWeakCursors()
 			t.gen = nil
 			return
 		}
-		need := len(prev.removed) + count
-		var pacer poll.Pacer
-		if need <= cap(prev.removed) {
-			// Merge in place from back to front using spare capacity.
-			dst := prev.removed[:need]
-			i := len(prev.removed) - 1
-			for j := count - 1; j >= 0; j-- {
-				pacer.Step(poller)
-				r2 := removed[j]
-				for i >= 0 && dst[i] > r2+int32(i) {
-					pacer.Step(poller)
-					dst[i+j+1] = dst[i]
-					i--
-				}
-				dst[i+j+1] = r2 + int32(i+1)
-			}
-			pacer.Flush(poller)
-			prev.removed = dst
-			return
+		t.prevLive = prev.live
+		t.collapseZeroCursorChain(poller)
+		if t.prevGen == (weak.Pointer[generation]{}) {
+			t.gen.prev = weak.Pointer[generation]{}
+			t.gen.clearWeakCursors()
+			t.gen = nil
 		}
-		nextCap := min(max(need, cap(prev.removed)*2), max(need, maxEntries))
-		merged := poll.MakeSliceCap[int32](poller, 0, nextCap)
-		var i int
-		for _, r2 := range removed {
-			pacer.Step(poller)
-			for i < len(prev.removed) && prev.removed[i] <= r2+int32(i) {
-				pacer.Step(poller)
-				merged = append(merged, prev.removed[i])
-				i++
-			}
-			merged = append(merged, r2+int32(i))
-		}
-		pacer.Flush(poller)
-		poll.Copy(poller, merged[len(merged):need], prev.removed[i:])
-		prev.removed = merged[:need]
 		return
 	}
-	next := &generation{}
+	t.collapseZeroCursorChain(poller)
+	if t.gen.weakCursors.Active() == 0 {
+		t.gen.weakCount = 0
+	}
+	next := &generation{
+		prev: weak.Make(t.gen),
+	}
 	t.gen.removed = removed
 	t.gen.live = int32(t.live)
 	t.gen.next = next
@@ -1900,26 +1992,23 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32, hasLive b
 	t.gen = next
 }
 
-func (t *Table) advanceGenerationCleared() {
+func (t *Table) advanceGenerationCleared(poller poll.Poller) {
 	if t.gen == nil {
 		return
 	}
-	if t.gen.cursors == 0 && t.gen.weakCursors.Active() == 0 {
-		if t.prevGen != (weak.Pointer[generation]{}) {
-			if ep := heap.CurrentGCEpoch(); ep-t.prevGenEpoch >= 2 {
-				if prev := t.prevGen.Value(); prev != nil {
-					prev.cleared = true
-					prev.removed = nil
-					prev.live = 0
-					prev.next = nil
-					prev.clearWeakCursors()
-				}
-			}
-		}
+	var pacer poll.Pacer
+	for g := t.gen; g != nil; {
+		pacer.Step(poller)
+		prev := g.prev.Value()
+		g.cleared = true
+		g.removed = nil
+		g.live = 0
+		g.next = nil
+		g.prev = weak.Pointer[generation]{}
+		g.clearWeakCursors()
+		g = prev
 	}
-	t.gen.cleared = true
-	t.gen.next = nil
-	t.gen.clearWeakCursors()
+	pacer.Flush(poller)
 	t.prevGen = weak.Pointer[generation]{}
 	t.prevLive = 0
 	t.prevGenEpoch = 0
@@ -1952,7 +2041,7 @@ func (t *Table) trimBlocks(n int) {
 }
 
 // Clear deletes every entry.
-func (t *Table) Clear() {
+func (t *Table) Clear(poller poll.Poller) {
 	t.small, t.blocks = nil, nil
 	t.n = 0
 	t.live = 0
@@ -1961,7 +2050,7 @@ func (t *Table) Clear() {
 	t.indexed = false
 	t.longKeys = false
 	t.slots, t.strs, t.objs = nil, nil, nil
-	t.advanceGenerationCleared()
+	t.advanceGenerationCleared(poller)
 }
 
 // Keys returns the live keys in insertion order. poller, which may be nil, is called now and then
@@ -1996,7 +2085,7 @@ func (t *Table) copyFrom(poller poll.Poller, src *Table) {
 	dst.copyLive(poller, src)
 	// An empty table can still have deleted entries and cursors positioned after them.
 	if t.n != 0 {
-		t.Clear()
+		t.Clear(poller)
 	}
 	dst.gen, dst.prevGen, dst.prevLive, dst.prevGenEpoch = t.gen, t.prevGen, t.prevLive, t.prevGenEpoch
 	*t = dst
@@ -2072,6 +2161,7 @@ func (t *Table) StartWeak(poller poll.Poller, c *Cursor) {
 		weakIdx: -1,
 		weak:    true,
 	}
+	t.gen.weakCount++
 	t.gen.addWeakCursor(poller, c)
 }
 
@@ -2147,14 +2237,20 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 				g = t.gen
 			}
 			if g != c.gen {
+				oldGen := c.gen
 				if c.weak {
-					c.gen.detachWeakCursor(c)
+					oldGen.detachWeakCursor(c)
+					oldGen.weakCount--
 					c.gen = g
+					g.weakCount++
 					g.addWeakCursor(poller, c)
 				} else {
-					c.gen.cursors--
+					oldGen.cursors--
 					g.cursors++
 					c.gen = g
+				}
+				if oldGen != t.gen && !oldGen.cleared && oldGen.cursors == 0 && oldGen.weakCount == 0 {
+					t.collapseGeneration(poller, oldGen)
 				}
 			}
 			c.pos = pos
@@ -2163,16 +2259,24 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 		}
 	}
 	if c.weak {
+		oldGen := c.gen
 		c.Release()
+		if oldGen != nil && oldGen != t.gen && !oldGen.cleared && oldGen.cursors == 0 && oldGen.weakCount == 0 {
+			t.collapseGeneration(poller, oldGen)
+		}
 	} else {
 		if g == nil {
 			t.gen = &generation{}
 			g = t.gen
 		}
 		if g != c.gen {
-			c.gen.cursors--
+			oldGen := c.gen
+			oldGen.cursors--
 			g.cursors++
 			c.gen = g
+			if oldGen != t.gen && !oldGen.cleared && oldGen.cursors == 0 && oldGen.weakCount == 0 {
+				t.collapseGeneration(poller, oldGen)
+			}
 		}
 	}
 	c.pos = pos

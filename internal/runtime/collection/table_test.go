@@ -68,7 +68,7 @@ func TestCursorAcrossCompaction(t *testing.T) {
 
 	c = tab.Start()
 	tab.Next(nil, &c)
-	tab.Clear()
+	tab.Clear(nil)
 	tab.Set(nil, heap.Number(1), heap.Undefined)
 	tab.Set(nil, heap.Number(2), heap.Undefined)
 	if got, want := rest(&tab, &c), []float64{1, 2}; !slices.Equal(got, want) {
@@ -483,7 +483,7 @@ func TestCursorAfterFrontDeletes(t *testing.T) {
 	if got, want := rest(&tab, &c), seq(8, 20); !slices.Equal(got, want) {
 		t.Errorf("after deleting the first entries: got %v, want %v", got, want)
 	}
-	tab.Clear()
+	tab.Clear(nil)
 	tab.Set(nil, heap.Number(1), heap.Undefined)
 	tab.Set(nil, heap.Number(2), heap.Undefined)
 	c = tab.Start()
@@ -600,7 +600,7 @@ func TestGenerationChainBounded(t *testing.T) {
 		var tab collection.Table
 		c := tab.Start()
 		for range 100_000 {
-			tab.Clear()
+			tab.Clear(nil)
 		}
 		if got := collection.GenerationChainLength(&c); got != 1 {
 			t.Errorf("GenerationChainLength = %d, want 1", got)
@@ -613,7 +613,7 @@ func TestGenerationChainBounded(t *testing.T) {
 		k := heap.Number(1)
 		for range 100_000 {
 			tab.Add(nil, k)
-			tab.Clear()
+			tab.Clear(nil)
 		}
 		if got := collection.GenerationChainLength(&c); got > 2 {
 			t.Errorf("GenerationChainLength = %d, want <= 2", got)
@@ -657,14 +657,14 @@ func TestGenerationChainBounded(t *testing.T) {
 		if k, _, ok := tab.Next(nil, &c1); !ok || k.Number() != 1 {
 			t.Fatalf("c1 step 1 = (%v, %t), want (1, true)", k, ok)
 		}
-		tab.Clear()
+		tab.Clear(nil)
 		tab.Add(nil, heap.Number(10))
 		tab.Add(nil, heap.Number(20))
 		c2 := tab.Start()
 		if k, _, ok := tab.Next(nil, &c2); !ok || k.Number() != 10 {
 			t.Fatalf("c2 step 1 = (%v, %t), want (10, true)", k, ok)
 		}
-		tab.Clear()
+		tab.Clear(nil)
 		tab.Add(nil, heap.Number(100))
 		tab.Add(nil, heap.Number(200))
 
@@ -837,7 +837,7 @@ func TestGenerationChainBounded(t *testing.T) {
 		var tab collection.Table
 		tab.Add(nil, heap.Number(1))
 		c1 := tab.Start()
-		tab.Clear()
+		tab.Clear(nil)
 		for round := range 100 {
 			tab.Add(nil, heap.Number(float64(round)))
 			c2 := tab.Start()
@@ -849,7 +849,7 @@ func TestGenerationChainBounded(t *testing.T) {
 			}
 			c2.Release()
 			if round < 99 {
-				tab.Clear()
+				tab.Clear(nil)
 			}
 		}
 		if got := collection.GenerationChainLength(&c1); got != 1 {
@@ -1432,7 +1432,7 @@ func TestClearEmptyTableReleasesStaleGeneration(t *testing.T) {
 	}
 
 	// Clear on an empty table must still detach stale generation and weakCursors.
-	tab.Clear()
+	tab.Clear(nil)
 	if collection.HasGeneration(&tab) {
 		t.Error("Clear on empty table retained stale generation")
 	}
@@ -1443,7 +1443,7 @@ func TestClearEmptyTableReleasesStaleGeneration(t *testing.T) {
 	// A cursor created before Clear on an empty table still sees newly added entries afterward.
 	c := new(collection.Cursor)
 	tab.StartWeak(nil, c)
-	tab.Clear()
+	tab.Clear(nil)
 	tab.Set(nil, heap.Number(7), heap.Number(70))
 	if k, v, ok := tab.Next(nil, c); !ok || k.Number() != 7 || v.Number() != 70 {
 		t.Errorf("Next after empty Clear = (%v, %v, %t), want (7, 70, true)", k, v, ok)
@@ -1786,7 +1786,7 @@ func TestWeakCursorRetiredGenerationAndZeroLiveRelease(t *testing.T) {
 		c := new(collection.Cursor)
 		tab2.StartWeak(nil, c)
 	}
-	tab2.Clear()
+	tab2.Clear(nil)
 	if collection.HasGeneration(&tab2) {
 		t.Error("Clear() retained generation")
 	}
@@ -1813,5 +1813,126 @@ func TestWeakCursorRetiredGenerationAndZeroLiveRelease(t *testing.T) {
 	}
 	if active, length, capacity := collection.WeakCursorStorage(&tab3); active != 0 || length != 0 || capacity != 0 {
 		t.Errorf("weakCursors with 0 live GC'd cursors = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+}
+
+func TestDormantIteratorBoundedGenerationHistory(t *testing.T) {
+	for _, dormantWeak := range []bool{false, true} {
+		name := "strong dormant"
+		if dormantWeak {
+			name = "weak dormant"
+		}
+		t.Run(name, func(t *testing.T) {
+			var tab collection.Table
+			const initial = 32
+			for i := range initial {
+				tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+			}
+			dormant := new(collection.Cursor)
+			if dormantWeak {
+				tab.StartWeak(nil, dormant)
+			} else {
+				*dormant = tab.Start()
+			}
+			// Advance dormant cursor past the first 4 entries.
+			for i := range 4 {
+				k, _, ok := tab.Next(nil, dormant)
+				if !ok || k.Number() != float64(i) {
+					t.Fatalf("initial Next #%d = (%v, %t), want (%d, true)", i, k, ok, i)
+				}
+			}
+
+			// Trigger initial compaction so dormant holds G_0.
+			for i := 4; i < 28; i++ {
+				tab.Delete(nil, heap.Number(float64(i)))
+			}
+
+			// Repeatedly run short-lived strong (forEach-style) and weak (for-of-style)
+			// iterations that add and delete entries, triggering many compactions.
+			const rounds = 60
+			for r := range rounds {
+				base := 1000 + r*32
+				for i := range 32 {
+					tab.Set(nil, heap.Number(float64(base+i)), heap.Number(float64(base+i)))
+				}
+				if r%2 == 0 {
+					c := tab.Start()
+					tab.Next(nil, &c)
+					for i := range 32 {
+						tab.Delete(nil, heap.Number(float64(base+i)))
+					}
+					c.Release()
+				} else {
+					wc := new(collection.Cursor)
+					tab.StartWeak(nil, wc)
+					tab.Next(nil, wc)
+					for i := range 32 {
+						tab.Delete(nil, heap.Number(float64(base+i)))
+					}
+					wc.Release()
+				}
+			}
+
+			if got := collection.GenerationChainLength(dormant); got > 3 {
+				t.Errorf("GenerationChainLength after %d compaction rounds = %d, want <= 3", rounds, got)
+			}
+			// Retained removed indices across the entire chain must stay bounded by table size,
+			// not grow with cumulative deletions (rounds * 32 = 1920).
+			if got := collection.GenerationRemovedLen(dormant); got > initial*3 {
+				t.Errorf("GenerationRemovedLen after %d compaction rounds = %d, want <= %d", rounds, got, initial*3)
+			}
+
+			// Add two new entries and verify exact ECMA-262 insertion order from dormant cursor.
+			tab.Set(nil, heap.Number(9001), heap.Number(9001))
+			tab.Set(nil, heap.Number(9002), heap.Number(9002))
+			want := []float64{28, 29, 30, 31, 9001, 9002}
+			if got := rest(&tab, dormant); !slices.Equal(got, want) {
+				t.Errorf("dormant cursor keys = %v, want %v", got, want)
+			}
+			dormant.Release()
+		})
+
+		t.Run(name+" Clear drops all chained history", func(t *testing.T) {
+			var tab collection.Table
+			for i := range 32 {
+				tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+			}
+			dormant := new(collection.Cursor)
+			if dormantWeak {
+				tab.StartWeak(nil, dormant)
+			} else {
+				*dormant = tab.Start()
+			}
+			// Build a multi-generation chain with live cursors at intermediate generations.
+			var mid []collection.Cursor
+			for r := range 5 {
+				base := 100 + r*32
+				for i := range 32 {
+					tab.Set(nil, heap.Number(float64(base+i)), heap.Number(float64(base+i)))
+				}
+				mid = append(mid, tab.Start())
+				for i := range 30 {
+					tab.Delete(nil, heap.Number(float64(base+i)))
+				}
+			}
+
+			tab.Clear(nil)
+			if got := collection.GenerationChainLength(dormant); got != 1 {
+				t.Errorf("GenerationChainLength after Clear = %d, want 1", got)
+			}
+			if got := collection.GenerationRemovedLen(dormant); got != 0 {
+				t.Errorf("GenerationRemovedLen after Clear = %d, want 0", got)
+			}
+
+			tab.Set(nil, heap.Number(42), heap.Number(42))
+			tab.Set(nil, heap.Number(43), heap.Number(43))
+			if got, want := rest(&tab, dormant), []float64{42, 43}; !slices.Equal(got, want) {
+				t.Errorf("dormant cursor after Clear = %v, want %v", got, want)
+			}
+			dormant.Release()
+			for i := range mid {
+				mid[i].Release()
+			}
+		})
 	}
 }

@@ -57,6 +57,16 @@ func GenerationChainLength(c *Cursor) int {
 	return n
 }
 
+// GenerationRemovedLen returns the total number of removed-index entries retained along the
+// generation chain starting at c.gen.
+func GenerationRemovedLen(c *Cursor) int {
+	n := 0
+	for g := c.gen; g != nil; g = g.next {
+		n += len(g.removed)
+	}
+	return n
+}
+
 // CheckInvariants returns an error when the structure of t is inconsistent.
 func CheckInvariants(t *Table) error {
 	if err := t.checkEntries(); err != nil {

@@ -230,7 +230,7 @@ func mapGroupBy(cx *engine.ExecutionContext, this value.Value, args []value.Valu
 }
 
 func mapClear(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	thisMap(cx, this, "clear").Clear()
+	thisMap(cx, this, "clear").Clear(cx)
 	return value.Undefined
 }
 
@@ -514,7 +514,7 @@ func setAdd(cx *engine.ExecutionContext, this value.Value, args []value.Value) v
 }
 
 func setClear(cx *engine.ExecutionContext, this value.Value, args []value.Value) value.Value {
-	thisSet(cx, this, "clear").Clear()
+	thisSet(cx, this, "clear").Clear(cx)
 	return value.Undefined
 }
 

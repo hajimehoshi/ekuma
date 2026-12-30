@@ -460,7 +460,7 @@ func (r *modelRun) step() {
 	case 21:
 		what = "clear"
 		if arg < 64 {
-			s.table.Clear()
+			s.table.Clear(nil)
 			s.model.clear()
 		}
 	case 22, 23:
