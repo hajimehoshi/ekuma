@@ -500,13 +500,13 @@ func (r *RealmPart) checkCacheEntry(e CacheEntry) {
 	if e == (CacheEntry{}) {
 		return
 	}
-	if !r.canCacheShape(poll.Bounded, e.shape) {
+	if !r.canCacheShape(poll.Noop{}, e.shape) {
 		panic("storage: inline cache entry retains foreign-realm shape")
 	}
-	if !r.canCacheShape(poll.Bounded, e.next) {
+	if !r.canCacheShape(poll.Noop{}, e.next) {
 		panic("storage: inline cache entry retains foreign-realm next shape")
 	}
-	if !r.canCacheObject(poll.Bounded, e.holder) {
+	if !r.canCacheObject(poll.Noop{}, e.holder) {
 		panic("storage: inline cache entry retains foreign-realm holder")
 	}
 }
@@ -516,13 +516,13 @@ func (r *RealmPart) CheckGlobalCache(c *GlobalCache) {
 	if c == nil {
 		return
 	}
-	if !r.canCacheShape(poll.Bounded, c.shape) {
+	if !r.canCacheShape(poll.Noop{}, c.shape) {
 		panic("storage: global cache retains foreign-realm shape")
 	}
-	if !r.canCacheObject(poll.Bounded, c.holder) {
+	if !r.canCacheObject(poll.Noop{}, c.holder) {
 		panic("storage: global cache retains foreign-realm holder")
 	}
-	if !r.canCacheObject(poll.Bounded, c.slotHolder) {
+	if !r.canCacheObject(poll.Noop{}, c.slotHolder) {
 		panic("storage: global cache retains foreign-realm slot holder")
 	}
 }

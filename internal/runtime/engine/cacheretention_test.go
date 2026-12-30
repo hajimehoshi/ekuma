@@ -10,6 +10,7 @@ import (
 	"testing"
 	"weak"
 
+	"github.com/hajimehoshi/ekuma/internal/builtin"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 )
@@ -1056,4 +1057,364 @@ func TestFuncProtoAccessorsSelfSyncCrossRealmEpoch(t *testing.T) {
 		}
 		waitForWeakNil(t, foreignWeak, "Leaf/ReturnedProperty self-sync foreign prototype")
 	})
+}
+
+func TestFuncProtoFieldCachesPrivateOnlyAndShading(t *testing.T) {
+	t.Run("PrivateOnlyDoesNotRegisterFieldCaches", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "private_only_classes.js", `
+			function makePrivateClass() {
+				return class {
+					#x = 1;
+					#m() { return this.#x; }
+					get #a() { return this.#x; }
+					run() { return this.#m() + this.#a; }
+				};
+			}
+			let last;
+			for (let i = 0; i < 64; i++) {
+				const C = makePrivateClass();
+				if (new C().run() !== 2) throw new Error("unexpected result");
+				last = C;
+			}
+			globalThis.__lastPrivateClass = last;
+		`)
+		cls := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__lastPrivateClass")).Object()
+		fp := heap.ObjectFn(cls).Code()
+		if got := fp.FieldCachesActive(); got != 0 {
+			t.Errorf("private-only class FuncProto.FieldCachesActive() = %d, want 0", got)
+		}
+	})
+
+	t.Run("ComputedSymbolAndInitializerReleasedAcrossEpochBumps", func(t *testing.T) {
+		cx := newTestContext(t)
+		var symWeaks []weak.Pointer[heap.Object]
+		var bigWeaks []weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("trackSym"), cx.NewFunction("trackSym", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 {
+				symWeaks = append(symWeaks, weak.Make(heap.ValueRawObject(args[0])))
+			}
+			return args[0]
+		}), heap.FlagsData)
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("trackObj"), cx.NewFunction("trackObj", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				bigWeaks = append(bigWeaks, weak.Make(args[0].Object()))
+			}
+			return args[0]
+		}), heap.FlagsData)
+		evalHelperTestScript(t, cx, "computed_field_shading.js", `
+			function makeClass() {
+				const sym = trackSym(Symbol("k"));
+				const big = trackObj({ payload: 42 });
+				return class {
+					[sym] = () => big.payload;
+				};
+			}
+			(function() {
+				for (let i = 0; i < 32; i++) {
+					const C = makeClass();
+					new C();
+					const o = {};
+					Object.setPrototypeOf(o, new Proxy({}, {}));
+				}
+			})();
+			// Keep makeClass and one final class alive while earlier classes are dead.
+			const keep = makeClass();
+			new keep();
+		`)
+		// All but the last kept class's Symbol and captured object must be collectible.
+		if len(symWeaks) < 2 || len(bigWeaks) < 2 {
+			t.Fatalf("expected tracked symbols/objects, got %d/%d", len(symWeaks), len(bigWeaks))
+		}
+		waitForWeakNil(t, symWeaks[0], "dead class computed Symbol key")
+		waitForWeakNil(t, bigWeaks[0], "dead class field-initializer closure capture")
+	})
+}
+
+func TestCrossRealmStatefulNativeICRetention(t *testing.T) {
+	cases := []struct {
+		name      string
+		setupSrc  string
+		parentSrc string
+	}{
+		{
+			name: "PromiseResolveReject",
+			setupSrc: `(() => {
+				let resolveFn, rejectFn;
+				const p = new Promise((res, rej) => { resolveFn = res; rejectFn = rej; });
+				return [resolveFn, rejectFn, p];
+			})()`,
+			parentSrc: `(() => {
+				function readV(o) { return o.v; }
+				return function exercise(resolveFn, rejectFn) {
+					const p1 = {};
+					Object.defineProperty(p1, "v", { get: resolveFn, configurable: true });
+					const p2 = {};
+					Object.defineProperty(p2, "v", { get: rejectFn, configurable: true });
+					const o1 = Object.create(p1);
+					const o2 = Object.create(p2);
+					for (let i = 0; i < 6; i++) {
+						readV(o1);
+						readV(o2);
+					}
+				};
+			})()`,
+		},
+		{
+			name: "PromiseFinallyHandlers",
+			setupSrc: `(() => {
+				const childObj = { tag: "child" };
+				const childFn = () => childObj.tag;
+				return [childFn, childObj];
+			})()`,
+			parentSrc: `(() => {
+				function readV(o) { return o.v; }
+				return function exercise(childFn) {
+					let capturedThen, capturedCatch;
+					const fakePromise = {
+						then(onF, onR) {
+							capturedThen = onF;
+							capturedCatch = onR;
+							return this;
+						},
+					};
+					Promise.prototype.finally.call(fakePromise, childFn);
+					const p1 = {};
+					Object.defineProperty(p1, "v", { get: capturedThen, configurable: true });
+					const p2 = {};
+					Object.defineProperty(p2, "v", { get: capturedCatch, configurable: true });
+					const o1 = Object.create(p1);
+					const o2 = Object.create(p2);
+					for (let i = 0; i < 6; i++) {
+						try { readV(o1); } catch {}
+						try { readV(o2); } catch {}
+					}
+				};
+			})()`,
+		},
+		{
+			name: "DisposableStackAdoptAndAsyncDispose",
+			setupSrc: `(() => {
+				const childRes = {
+					[Symbol.dispose]() {},
+				};
+				const childDisposer = (v) => v;
+				return [childRes, childDisposer];
+			})()`,
+			parentSrc: `(() => {
+				function readV(o) { return o.v; }
+				return function exercise(childRes, childDisposer) {
+					const s = new DisposableStack();
+					s.adopt(childRes, childDisposer);
+					s.dispose();
+					const a = new AsyncDisposableStack();
+					a.use(childRes);
+					a.adopt(childRes, childDisposer);
+					a.disposeAsync();
+					// Warm parent IC with a plain getter for parity.
+					const p = {};
+					Object.defineProperty(p, "v", { get: childDisposer, configurable: true });
+					const o = Object.create(p);
+					for (let i = 0; i < 6; i++) {
+						readV(o);
+					}
+				};
+			})()`,
+		},
+		{
+			name: "ProxyRevocableRevoke",
+			setupSrc: `(() => {
+				const target = { x: 1 };
+				const handler = {};
+				return [target, handler];
+			})()`,
+			parentSrc: `(() => {
+				function readV(o) { return o.v; }
+				return function exercise(target, handler) {
+					const rev = Proxy.revocable(target, handler);
+					const p = {};
+					Object.defineProperty(p, "v", { get: rev.revoke, configurable: true });
+					const o = Object.create(p);
+					for (let i = 0; i < 6; i++) {
+						readV(o);
+					}
+				};
+			})()`,
+		},
+		{
+			name:     "ChildStatelessBuiltin",
+			setupSrc: `(() => [Array.isArray])()`,
+			parentSrc: `(() => {
+				function readV(o) { return o.v; }
+				return function exercise(childIsArray) {
+					const p = {};
+					Object.defineProperty(p, "v", { get: childIsArray, configurable: true });
+					const o = Object.create(p);
+					for (let i = 0; i < 6; i++) {
+						readV(o);
+					}
+				};
+			})()`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parentCX := newTestContext(t)
+			warmupVal, err := runScript(parentCX, tc.name+"_parent.js", tc.parentSrc)
+			if err != nil {
+				t.Fatalf("parent setup failed: %v", err)
+			}
+
+			var (
+				weakChildCX   weak.Pointer[engine.ExecutionContext]
+				weakChildGlob weak.Pointer[heap.Object]
+			)
+			func() {
+				childCX := parentCX.CreateRealm(builtin.Install)
+				weakChildCX = weak.Make(childCX)
+				weakChildGlob = weak.Make(childCX.Global())
+
+				childArgsVal, err := runScript(childCX, tc.name+"_child.js", tc.setupSrc)
+				if err != nil {
+					t.Fatalf("child setup failed: %v", err)
+				}
+				var args []heap.Value
+				childCX.Run(func() {
+					arrObj := childArgsVal.Object()
+					n := int(childCX.Get(arrObj, heap.NamedKey(childCX.Key(heap.KeyLength))).Number())
+					args = make([]heap.Value, n)
+					for i := range args {
+						args[i] = childCX.Get(arrObj, heap.IndexKey(uint32(i)))
+					}
+				})
+
+				parentCX.Run(func() {
+					if _, ok := parentCX.Completion(func() {
+						parentCX.Call(warmupVal.Object(), heap.Undefined, args...)
+					}); !ok {
+						t.Errorf("parent exercise threw")
+					}
+				})
+				if _, err := parentCX.RunJobs(); err != nil {
+					t.Errorf("RunJobs failed: %v", err)
+				}
+			}()
+
+			if _, err := runScript(parentCX, "clear_stack.js", "0"); err != nil {
+				t.Fatalf("clear stack failed: %v", err)
+			}
+
+			waitForWeakNil(t, weakChildGlob, tc.name+" child global object")
+			waitWeakNil(t, weakChildCX, tc.name+" child ExecutionContext")
+			runtime.KeepAlive(parentCX)
+			runtime.KeepAlive(warmupVal)
+		})
+	}
+
+	t.Run("ExecutionContextNewFunctionClosure", func(t *testing.T) {
+		parentCX := newTestContext(t)
+		warmupVal, err := runScript(parentCX, "hostfn_parent.js", `(() => {
+			function readV(o) { return o.v; }
+			return function exercise(goFn) {
+				const p = {};
+				Object.defineProperty(p, "v", { get: goFn, configurable: true });
+				const o = Object.create(p);
+				for (let i = 0; i < 6; i++) {
+					readV(o);
+				}
+			};
+		})()`)
+		if err != nil {
+			t.Fatalf("parent setup failed: %v", err)
+		}
+
+		var weakChildGlob weak.Pointer[heap.Object]
+		func() {
+			childCX := parentCX.CreateRealm(builtin.Install)
+			childObj := childCX.NewOrdinaryObject()
+			weakChildGlob = weak.Make(childCX.Global())
+
+			goFn := parentCX.NewFunction("captureChild", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+				return heap.RawObjectValue(childObj)
+			})
+			parentCX.Run(func() {
+				if _, ok := parentCX.Completion(func() {
+					parentCX.Call(warmupVal.Object(), heap.Undefined, goFn)
+				}); !ok {
+					t.Errorf("parent exercise threw")
+				}
+			})
+		}()
+
+		if _, err := runScript(parentCX, "clear_stack.js", "0"); err != nil {
+			t.Fatalf("clear stack failed: %v", err)
+		}
+		waitForWeakNil(t, weakChildGlob, "ExecutionContext.NewFunction captured child global")
+		runtime.KeepAlive(parentCX)
+		runtime.KeepAlive(warmupVal)
+	})
+}
+
+func TestClassElementListLimitAndGrowList(t *testing.T) {
+	if got := heap.ListLimit[heap.ClassElement](); got <= 0 || got > heap.MaxValueSliceLen() {
+		t.Errorf("ListLimit[ClassElement]() = %d, want in (0, %d]", got, heap.MaxValueSliceLen())
+	}
+	if got := heap.ListLimit[heap.PropCache](); got <= 0 || got > heap.MaxValueSliceLen() {
+		t.Errorf("ListLimit[PropCache]() = %d, want in (0, %d]", got, heap.MaxValueSliceLen())
+	}
+
+	prev := heap.SetMaxValueSliceLen(4)
+	defer heap.SetMaxValueSliceLen(prev)
+
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "class_limit.js", `
+		let addFieldThrew = false;
+		try {
+			class TooManyFields {
+				a = 1;
+				b = 2;
+				c = 3;
+				d = 4;
+				e = 5;
+			}
+			new TooManyFields();
+		} catch (e) {
+			addFieldThrew = e instanceof RangeError;
+		}
+		if (!addFieldThrew) throw new Error("expected RangeError from AddField limit");
+
+		let addInitThrew = false;
+		try {
+			function dec(_, ctx) {
+				for (let i = 0; i < 6; i++) {
+					ctx.addInitializer(() => {});
+				}
+			}
+			class TooManyInits {
+				@dec m() {}
+			}
+			new TooManyInits();
+		} catch (e) {
+			addInitThrew = e instanceof RangeError;
+		}
+		if (!addInitThrew) throw new Error("expected RangeError from addInitializer limit");
+	`)
+}
+
+func TestDeepPrototypeChainICValidate(t *testing.T) {
+	cx := newTestContext(t)
+	evalHelperTestScript(t, cx, "deep_proto_ic.js", `
+		let base = { x: 42 };
+		let cur = base;
+		for (let i = 0; i < 70000; i++) {
+			cur = Object.create(cur);
+		}
+		function readX(o) { return o.x; }
+		function readMissing(o) { return o.missing; }
+		for (let i = 0; i < 8; i++) {
+			if (readX(cur) !== 42) throw new Error("expected 42");
+			if (readMissing(cur) !== undefined) throw new Error("expected undefined");
+		}
+	`)
 }
