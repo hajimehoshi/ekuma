@@ -281,13 +281,29 @@ func ShrinkSlice[T any](p Poller, s []T, minCap int) []T {
 	return dst
 }
 
+// maxMapInitBytes caps the target initial size of a map allocated by MakeMap so
+// a single allocation stays well below the per-poll allocation budget.
+const maxMapInitBytes = 1 << 20
+
+func mapInitHint[K comparable, V any](n int) int {
+	if n <= 0 {
+		return 0
+	}
+	entrySize := max(int(unsafe.Sizeof(struct {
+		key   K
+		value V
+	}{})), int(unsafe.Sizeof(uintptr(0))))
+	return min(n, max(1, maxMapInitBytes/entrySize))
+}
+
 // MakeMap allocates a map with room for n entries, polling before large allocations.
 func MakeMap[K comparable, V any](p Poller, n int) map[K]V {
+	hint := mapInitHint[K, V](n)
 	BeforeAllocFor[struct {
 		key   K
 		value V
-	}](p, n)
-	return make(map[K]V, n)
+	}](p, hint)
+	return make(map[K]V, hint)
 }
 
 // ShouldShrinkMap reports whether ShrinkMap will release or rebuild a map of size n.

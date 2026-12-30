@@ -7,6 +7,7 @@ import (
 	"math"
 	"strings"
 	"testing"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 )
@@ -667,5 +668,65 @@ func TestBoundedWithinLimit(t *testing.T) {
 	}
 	if !poll.EqualString(poll.Bounded, str, str) {
 		t.Error("EqualString(Bounded) = false, want true")
+	}
+}
+
+func TestMakeMapInitHintCap(t *testing.T) {
+	t.Parallel()
+
+	if got := poll.MapInitHint[uint64, uint64](0); got != 0 {
+		t.Errorf("MapInitHint(0) = %d, want 0", got)
+	}
+	if got := poll.MapInitHint[uint64, uint64](-5); got != 0 {
+		t.Errorf("MapInitHint(-5) = %d, want 0", got)
+	}
+
+	// Below AllocLimit, hint is preserved and exact debt is charged without polling.
+	type entry struct {
+		key   uint64
+		value uint64
+	}
+	small := poll.AllocLimit[entry]() / 2
+	if got := poll.MapInitHint[uint64, uint64](small); got != small {
+		t.Errorf("MapInitHint(%d) = %d, want %d", small, got, small)
+	}
+	dp := &debtPoller{}
+	_ = poll.MakeMap[uint64, uint64](dp, small)
+	if dp.polls != 0 || dp.debt != small*int(unsafe.Sizeof(entry{})) {
+		t.Errorf("small MakeMap: polls=%d debt=%d, want 0/%d", dp.polls, dp.debt, small*int(unsafe.Sizeof(entry{})))
+	}
+
+	// Large hint is capped so initial allocation stays within MaxMapInitBytes while still
+	// exceeding AllocLimit and polling before allocation.
+	const huge = 1 << 24
+	hint := poll.MapInitHint[uint64, uint64](huge)
+	wantCap := poll.MaxMapInitBytes / int(unsafe.Sizeof(entry{}))
+	if hint != wantCap {
+		t.Errorf("MapInitHint(%d) = %d, want %d", huge, hint, wantCap)
+	}
+	if hint <= poll.AllocLimit[entry]() {
+		t.Errorf("capped hint %d <= AllocLimit %d", hint, poll.AllocLimit[entry]())
+	}
+	dpHuge := &debtPoller{}
+	m := poll.MakeMap[uint64, uint64](dpHuge, huge)
+	if dpHuge.polls != 1 {
+		t.Errorf("huge MakeMap polls = %d, want 1", dpHuge.polls)
+	}
+	m[1] = 2
+	if m[1] != 2 {
+		t.Errorf("m[1] = %d, want 2", m[1])
+	}
+
+	// Tiny entry types use at least pointer-sized accounting so hint stays bounded on 32-bit and 64-bit.
+	tinyHint := poll.MapInitHint[uint8, struct{}](huge)
+	wantTinyCap := poll.MaxMapInitBytes / int(unsafe.Sizeof(uintptr(0)))
+	if tinyHint != wantTinyCap {
+		t.Errorf("MapInitHint[uint8, struct{}](%d) = %d, want %d", huge, tinyHint, wantTinyCap)
+	}
+
+	// Oversized entry types clamp hint to 1.
+	type hugeEntry [poll.MaxMapInitBytes + 64]byte
+	if got := poll.MapInitHint[uint64, hugeEntry](100); got != 1 {
+		t.Errorf("MapInitHint[uint64, hugeEntry](100) = %d, want 1", got)
 	}
 }
