@@ -88,14 +88,7 @@ func equalLargeStringMode[P poll.Mode](p P, a, b wtf8.String) bool {
 	if !poll.Enabled[P]() {
 		return a == b
 	}
-	for len(a) > poll.Chunk {
-		if a[:poll.Chunk] != b[:poll.Chunk] {
-			return false
-		}
-		a, b = a[poll.Chunk:], b[poll.Chunk:]
-		p.Poll()
-	}
-	return a == b
+	return poll.EqualString(p, a, b)
 }
 
 func largeStringLookup[P poll.Mode](t *largeStringTable, p P, s wtf8.String) *Object {
@@ -113,11 +106,15 @@ func largeStringLookupHash[P poll.Mode](t *largeStringTable, p P, h uint64, s wt
 	if o := b.only.value(); o != nil && equalLargeStringMode(p, ObjectRawString(o), s) {
 		return o
 	}
+	var pacer poll.Pacer
 	for _, r := range b.extra {
+		poll.Step(&pacer, p)
 		if o := r.value(); o != nil && equalLargeStringMode(p, ObjectRawString(o), s) {
+			poll.Flush(&pacer, p)
 			return o
 		}
 	}
+	poll.Flush(&pacer, p)
 	return nil
 }
 

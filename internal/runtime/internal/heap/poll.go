@@ -308,8 +308,13 @@ func comparedBytes(v Value) int {
 // unchanged except there.
 func appendSlice[T Value | int32 | float64](p *Poller, dst, src []T) []T {
 	if len(src) <= poll.Interval-len(dst) {
-		p.ChargeWork(len(src))
-		//ekuma:bounded-alloc combined length <= poll.Interval, element type restricted to Value, int32 or float64
+		if len(src) > cap(dst)-len(dst) {
+			if p != nil {
+				poll.BeforeAllocFor[T](p, max(len(dst)+len(src), cap(dst)*2))
+			}
+		} else {
+			p.ChargeWork(len(src))
+		}
 		return append(dst, src...)
 	}
 	return appendSliceSlow(p, dst, src)

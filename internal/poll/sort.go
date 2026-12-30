@@ -30,7 +30,14 @@ func SortRuns[E any](poller Poller, s []E, run int, sortRun func(s []E), compare
 		run = Interval
 	}
 	n := len(s)
-	if poller == nil || n <= run {
+	if poller == nil {
+		sortRun(s)
+		return
+	}
+	if n <= run {
+		if n >= WorkThreshold {
+			chargeWork(poller, n)
+		}
 		sortRun(s)
 		return
 	}

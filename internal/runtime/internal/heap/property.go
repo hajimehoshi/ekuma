@@ -5,7 +5,6 @@ package heap
 
 import (
 	"math"
-	"slices"
 	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -574,12 +573,8 @@ func ObjectTakeDataProperties(dst *Object, from *Object) bool {
 		dst.initCombinedElemsAndSlots(buf, ne, ns)
 		return true
 	}
-	switch {
-	case ne > poll.Interval:
+	if ne > 0 {
 		dst.initElems(appendSlice(&s.space.Poller, nil, fromElems))
-	case ne > 0:
-		//ekuma:bounded-stdlib clones object property slot slice
-		dst.initElems(slices.Clone(fromElems))
 	}
 	dst.shape = s
 	dst.fillSlots(fromSlots)
@@ -631,8 +626,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		o.shape = s
 		from.copySlotsInto(buf[:ns], ns)
 		o.initSlots(buf[:ns])
-		//ekuma:bounded-chunk guarded by ne <= poll.Interval
-		o.packNums(slices.Clone(nums))
+		o.packNums(appendSlice(&r.Poller, nil, nums))
 		return o, true
 	}
 	fromElems := from.valueElems()

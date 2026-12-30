@@ -614,6 +614,9 @@ func Chunks(p poll.Poller, s String, maxBytes int) iter.Seq[String] {
 				end = len(s)
 			}
 			if !yield(s[:end]) {
+				if first && end >= poll.WorkThreshold && p != nil {
+					poll.Work(p, end)
+				}
 				return
 			}
 			s = s[end:]
@@ -1241,9 +1244,13 @@ func (b *Buffer) WriteString(poller poll.Poller, s String) {
 			s = s[poll.Chunk:]
 			poller.Poll()
 		}
-	}
-	if cap(b.buf)-len(b.buf) < len(s) {
+		if cap(b.buf)-len(b.buf) < len(s) {
+			b.growSlow(poller, len(s))
+		}
+	} else if cap(b.buf)-len(b.buf) < len(s) {
 		b.growSlow(poller, len(s))
+	} else if poller != nil && poller != poll.Bounded && len(s) >= poll.WorkThreshold {
+		poll.Work(poller, len(s))
 	}
 	b.buf = append(b.buf, s...)
 }
@@ -1273,9 +1280,13 @@ func (b *Buffer) WriteStringBytes(poller poll.Poller, s []byte) {
 			s = s[poll.Chunk:]
 			poller.Poll()
 		}
-	}
-	if cap(b.buf)-len(b.buf) < len(s) {
+		if cap(b.buf)-len(b.buf) < len(s) {
+			b.growSlow(poller, len(s))
+		}
+	} else if cap(b.buf)-len(b.buf) < len(s) {
 		b.growSlow(poller, len(s))
+	} else if poller != nil && poller != poll.Bounded && len(s) >= poll.WorkThreshold {
+		poll.Work(poller, len(s))
 	}
 	b.buf = append(b.buf, s...)
 }
