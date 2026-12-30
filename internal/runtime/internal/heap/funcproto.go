@@ -274,9 +274,10 @@ type FuncProto struct {
 	//ekuma:retention-policy fixed-size per-function global inline caches sized at link time; lifetime matches FuncProto
 	globals []GlobalCache
 
-	// fieldCaches tracks live classFields owned by constructors sharing this FuncProto so
-	// PruneInlineCaches and ClearInlineCaches can evict stale ClassElement.Cache entries.
-	fieldCaches cache.WeakList[classFields]
+	// fieldCaches tracks live classFieldCaches owned by constructors sharing this FuncProto so
+	// PruneInlineCaches and ClearInlineCaches can evict stale public-field PropCache entries
+	// without shading classFields or ClassElement keys/initializers.
+	fieldCaches cache.WeakList[classFieldCaches]
 
 	// plainFunction is the initial state of ordinary closures without upvalues.
 	plainFunction *Function
@@ -465,13 +466,16 @@ func (p *FuncProto) Globals() []GlobalCache {
 
 func (p *FuncProto) CrossRealmEpoch() uint64 { return p.crossRealmEpoch }
 
-// registerClassFields records cf weakly on p so inline-cache pruning and clearing cover its
-// ClassElement.Cache entries without retaining dead constructor closures.
-func (p *FuncProto) registerClassFields(poller poll.Poller, cf *classFields) {
-	if cf == nil {
+// FieldCachesActive returns the number of active classFieldCaches tracked by p.
+func (p *FuncProto) FieldCachesActive() int { return p.fieldCaches.Active() }
+
+// registerClassFieldCaches records fc weakly on p so inline-cache pruning and clearing cover its
+// public-field PropCache entries without retaining or shading dead constructor closures.
+func (p *FuncProto) registerClassFieldCaches(poller poll.Poller, fc *classFieldCaches) {
+	if fc == nil {
 		return
 	}
-	p.fieldCaches.Add(poller, cf)
+	p.fieldCaches.Add(poller, fc)
 }
 
 // PruneInlineCaches evicts stale or foreign-realm inline-cache entries in p and records the
@@ -496,8 +500,8 @@ func (p *FuncProto) PruneInlineCaches() {
 	}
 	PollerFinishPollAt(&r.Poller, int64(len(p.globals)))
 	if p.fieldCaches.Active() != 0 {
-		p.fieldCaches.ForEach(&r.Poller, func(cf *classFields) {
-			cf.pruneCaches(r)
+		p.fieldCaches.ForEach(&r.Poller, func(fc *classFieldCaches) {
+			fc.pruneCaches(r)
 		})
 	}
 	if sc := p.simpleCtor; sc != nil && (sc.cachedEpoch != r.protoEpoch || !r.canCacheShape(&r.Poller, sc.cachedRoot) || !r.canCacheShape(&r.Poller, sc.cachedOut)) {
@@ -518,16 +522,8 @@ func (p *FuncProto) ClearInlineCaches(poller poll.Poller) {
 	poll.Clear(poller, p.caches)
 	poll.Clear(poller, p.globals)
 	if p.fieldCaches.Active() != 0 {
-		p.fieldCaches.ForEach(poller, func(cf *classFields) {
-			var pacer poll.Pacer
-			for j := range cf.elems {
-				pacer.Step(poller)
-				p.realm.clearPropCache(&cf.elems[j].Cache)
-			}
-			pacer.Flush(poller)
-			if p.realm != nil && p.realm.Space != nil {
-				cf.crossRealmEpoch = p.realm.Space.crossRealmProtoEpoch
-			}
+		p.fieldCaches.ForEach(poller, func(fc *classFieldCaches) {
+			fc.clearCaches(poller, p.realm)
 		})
 	}
 	if sc := p.simpleCtor; sc != nil {

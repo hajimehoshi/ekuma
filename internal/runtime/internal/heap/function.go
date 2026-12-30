@@ -9,6 +9,41 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
+// classFieldCaches holds the public-field inline caches for a class constructor,
+// separate from classFields so FuncProto.fieldCaches can prune them without strongly
+// referencing or shading ClassElement keys, initializers, or decorator closures.
+type classFieldCaches struct {
+	//ekuma:retention-policy fixed-size per-class public-field inline caches; pruned on cross-realm epoch advance
+	caches []PropCache
+
+	// crossRealmEpoch is the SpaceCrossRealmProtoEpoch at which caches were last
+	// known to be free of foreign-realm references.
+	crossRealmEpoch uint64
+}
+
+func (fc *classFieldCaches) pruneCaches(r *RealmPart) {
+	for j := range fc.caches {
+		PollerPollAtIndex(&r.Poller, int64(j))
+		r.prunePropCache(&fc.caches[j])
+	}
+	PollerFinishPollAt(&r.Poller, int64(len(fc.caches)))
+	if r.Space != nil {
+		fc.crossRealmEpoch = r.Space.crossRealmProtoEpoch
+	}
+}
+
+func (fc *classFieldCaches) clearCaches(poller poll.Poller, r *RealmPart) {
+	var pacer poll.Pacer
+	for j := range fc.caches {
+		pacer.Step(poller)
+		r.clearPropCache(&fc.caches[j])
+	}
+	pacer.Flush(poller)
+	if r != nil && r.Space != nil {
+		fc.crossRealmEpoch = r.Space.crossRealmProtoEpoch
+	}
+}
+
 type classFields struct {
 	//ekuma:retention-policy class constructor owns its instance elements for its lifetime
 	elems []ClassElement
@@ -16,20 +51,8 @@ type classFields struct {
 	//ekuma:retention-policy maps only private accessor keys already stored in elems; lifetime matches class constructor
 	accessors map[*Object]int
 
-	// crossRealmEpoch is the SpaceCrossRealmProtoEpoch at which elems' inline caches were last
-	// known to be free of foreign-realm references.
-	crossRealmEpoch uint64
-}
-
-func (cf *classFields) pruneCaches(r *RealmPart) {
-	for j := range cf.elems {
-		PollerPollAtIndex(&r.Poller, int64(j))
-		r.prunePropCache(&cf.elems[j].Cache)
-	}
-	PollerFinishPollAt(&r.Poller, int64(len(cf.elems)))
-	if r.Space != nil {
-		cf.crossRealmEpoch = r.Space.crossRealmProtoEpoch
-	}
+	// caches holds the public-field inline caches, or nil when the class has no public fields.
+	caches *classFieldCaches
 }
 
 // Function is the state of a callable object.
@@ -96,20 +119,25 @@ func (f *Function) Fields() []ClassElement {
 	return f.fields.elems
 }
 
-// SyncedFields returns the class elements added to every instance of f after pruning any
-// stale cross-realm inline caches when the space's cross-realm prototype epoch has advanced.
-func (f *Function) SyncedFields() []ClassElement {
+// SyncedFields returns the class elements and public-field inline caches added to every instance
+// of f after pruning any stale cross-realm inline caches when the space's cross-realm prototype
+// epoch has advanced.
+func (f *Function) SyncedFields() ([]ClassElement, []PropCache) {
 	cf := f.fields
 	if cf == nil {
-		return nil
+		return nil, nil
+	}
+	fc := cf.caches
+	if fc == nil {
+		return cf.elems, nil
 	}
 	if f.code != nil && f.code.realm != nil && f.code.realm.Space != nil {
 		r := f.code.realm
-		if cf.crossRealmEpoch != r.Space.crossRealmProtoEpoch {
-			cf.pruneCaches(r)
+		if fc.crossRealmEpoch != r.Space.crossRealmProtoEpoch {
+			fc.pruneCaches(r)
 		}
 	}
-	return cf.elems
+	return cf.elems, fc.caches
 }
 
 func (f *Function) currentCrossRealmEpoch() uint64 {
@@ -123,30 +151,58 @@ func (f *Function) SetHome(home *Object)        { f.home = home }
 func (f *Function) SetConstructor(v bool)       { f.constructor = v }
 func (f *Function) Scopes() *[]*Object          { return f.scopes }
 func (f *Function) SetScopes(scopes *[]*Object) { f.scopes = scopes }
-func (f *Function) SetFields(poller poll.Poller, fields []ClassElement) {
+func (f *Function) SetFields(poller poll.Poller, fields []ClassElement) bool {
 	if fields == nil {
 		f.fields = nil
-		return
+		return true
+	}
+	if int64(len(fields)) > ListLimit[ClassElement]() {
+		return false
+	}
+	nPublic := 0
+	var pacer poll.Pacer
+	for i := range fields {
+		pacer.Step(poller)
+		fields[i].cacheSlot = 0
+		if fields[i].isPublicField() {
+			nPublic++
+		}
+	}
+	pacer.Flush(poller)
+	if int64(nPublic) > ListLimit[PropCache]() {
+		return false
+	}
+	var fc *classFieldCaches
+	if nPublic > 0 {
+		fc = &classFieldCaches{
+			caches:          poll.MakeSlice[PropCache](poller, nPublic),
+			crossRealmEpoch: f.currentCrossRealmEpoch(),
+		}
+		var slot int32
+		for i := range fields {
+			pacer.Step(poller)
+			if fields[i].isPublicField() {
+				slot++
+				fields[i].cacheSlot = slot
+			}
+		}
+		pacer.Flush(poller)
 	}
 	f.fields = &classFields{
-		elems:           fields,
-		crossRealmEpoch: f.currentCrossRealmEpoch(),
+		elems:  fields,
+		caches: fc,
 	}
-	if f.code != nil {
-		f.code.registerClassFields(poller, f.fields)
+	if fc != nil && f.code != nil {
+		f.code.registerClassFieldCaches(poller, fc)
 	}
+	return true
 }
 func (f *Function) SetScript(script any) { f.script = script }
 
 // EnsureAccessorIndex returns the private accessor index map for f's fields, building it on first use.
 func (f *Function) EnsureAccessorIndex(poller poll.Poller) map[*Object]int {
 	if f.fields == nil {
-		f.fields = &classFields{
-			crossRealmEpoch: f.currentCrossRealmEpoch(),
-		}
-		if f.code != nil {
-			f.code.registerClassFields(poller, f.fields)
-		}
+		f.fields = &classFields{}
 	}
 	if f.fields.accessors == nil {
 		m := poll.MakeMap[*Object, int](poller, 0)
@@ -164,32 +220,94 @@ func (f *Function) EnsureAccessorIndex(poller poll.Poller) map[*Object]int {
 }
 
 // AddField appends e to the class elements of f.
-func (f *Function) AddField(poller poll.Poller, e ClassElement) {
+// It reports false without modifying f when the class element or cache list limit is reached.
+func (f *Function) AddField(poller poll.Poller, e ClassElement) bool {
+	elemLimit := ListLimit[ClassElement]()
+	isPublic := e.isPublicField()
+	e.cacheSlot = 0
+	var cacheLimit int64
+	if isPublic {
+		cacheLimit = ListLimit[PropCache]()
+	}
 	if f.fields == nil {
+		if elemLimit <= 0 || (isPublic && cacheLimit <= 0) {
+			return false
+		}
+		var fc *classFieldCaches
+		if isPublic {
+			fc = &classFieldCaches{
+				caches:          poll.MakeSlice[PropCache](poller, 1),
+				crossRealmEpoch: f.currentCrossRealmEpoch(),
+			}
+			e.cacheSlot = 1
+		}
 		f.fields = &classFields{
-			elems:           []ClassElement{e},
-			crossRealmEpoch: f.currentCrossRealmEpoch(),
+			elems:  []ClassElement{e},
+			caches: fc,
 		}
-		if f.code != nil {
-			f.code.registerClassFields(poller, f.fields)
+		if fc != nil && f.code != nil {
+			f.code.registerClassFieldCaches(poller, fc)
 		}
-		return
+		return true
 	}
 	elems := f.fields.elems
-	if len(elems) == cap(elems) {
-		newCap := max(1, cap(elems)*2)
-		if cap(elems) >= 8 {
-			newCap = cap(elems) + cap(elems)/2
+	if int64(len(elems)) >= elemLimit {
+		return false
+	}
+	if isPublic {
+		nCaches := 0
+		if f.fields.caches != nil {
+			nCaches = len(f.fields.caches.caches)
 		}
+		if int64(nCaches) >= cacheLimit {
+			return false
+		}
+	}
+	if len(elems) == cap(elems) {
+		newCap := max(int64(1), int64(cap(elems))*2)
+		if cap(elems) >= 8 {
+			newCap = int64(cap(elems)) + int64(cap(elems))/2
+		}
+		newCap = min(newCap, elemLimit)
 		grown := poll.MakeSliceCap[ClassElement](poller, len(elems), newCap)
 		poll.Copy(poller, grown, elems)
 		elems = grown
+	}
+	if isPublic {
+		fc := f.fields.caches
+		if fc == nil {
+			fc = &classFieldCaches{
+				caches:          poll.MakeSlice[PropCache](poller, 1),
+				crossRealmEpoch: f.currentCrossRealmEpoch(),
+			}
+			f.fields.caches = fc
+			if f.code != nil {
+				f.code.registerClassFieldCaches(poller, fc)
+			}
+			e.cacheSlot = 1
+		} else {
+			caches := fc.caches
+			if len(caches) == cap(caches) {
+				newCap := max(int64(1), int64(cap(caches))*2)
+				if cap(caches) >= 8 {
+					newCap = int64(cap(caches)) + int64(cap(caches))/2
+				}
+				newCap = min(newCap, cacheLimit)
+				grown := poll.MakeSliceCap[PropCache](poller, len(caches), newCap)
+				poll.Copy(poller, grown, caches)
+				caches = grown
+			}
+			caches = append(caches, PropCache{})
+			fc.caches = caches
+			e.cacheSlot = int32(len(caches))
+		}
 	}
 	elems = append(elems, e)
 	f.fields.elems = elems
 	if f.fields.accessors != nil && e.Kind == bytecode.ElemAccessor {
 		f.fields.accessors[ValueRawObject(e.Key)] = len(elems) - 1
 	}
+	return true
 }
 
 // NewProxyFunction returns the function state of a callable proxy.

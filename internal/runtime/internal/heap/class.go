@@ -3,6 +3,8 @@
 
 package heap
 
+import "github.com/hajimehoshi/ekuma/internal/bytecode"
+
 // ClassElement is an element that the constructor of a class adds to every instance.
 type ClassElement struct {
 	Kind int
@@ -18,8 +20,20 @@ type ClassElement struct {
 	// Dec is what the decorators of a field add to it, or nil.
 	Dec *FieldDecoration
 
-	// Cache is the shape transition that defining a public field takes.
-	Cache PropCache
+	// cacheSlot is the 1-based index into classFieldCaches.caches, or 0 when uncached.
+	cacheSlot int32
+}
+
+func (e *ClassElement) isPublicField() bool {
+	return e.Kind == bytecode.ElemField && (e.Key.o == nil || e.Key.o.class != ClassPrivateName)
+}
+
+// PropCache returns the public-field inline cache for e from caches, or nil when e has none.
+func (e *ClassElement) PropCache(caches []PropCache) *PropCache {
+	if e.cacheSlot <= 0 {
+		return nil
+	}
+	return &caches[e.cacheSlot-1]
 }
 
 // FieldDecoration is what the decorators of a field or an auto-accessor add to it.

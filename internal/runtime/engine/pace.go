@@ -139,6 +139,7 @@ func MakeValuesInitialCap(cx *ExecutionContext, n int64) []heap.Value {
 
 // GrowList gives a full list room for another item or throws if it has reached limit.
 func GrowList[S any](cx *ExecutionContext, list []S, limit int64) []S {
+	limit = min(limit, heap.ListLimit[S]())
 	n := int64(len(list))
 	if n >= limit {
 		cx.ThrowRangeError("invalid array length")

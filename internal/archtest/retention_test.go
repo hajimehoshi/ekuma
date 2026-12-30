@@ -1029,7 +1029,7 @@ var funcProtoCacheTypeNames = map[string]bool{
 	"simpleCtor":       true,
 	"forwardCtor":      true,
 	"simpleNewWrapper": true,
-	"classFields":      true,
+	"classFieldCaches": true,
 }
 
 func typeReferencesFuncProtoCache(typ types.Type, visited map[types.Type]bool) bool {

@@ -950,7 +950,7 @@ func TestSharedFuncProtoClassFieldsCrossRealmPruning(t *testing.T) {
 		`)
 		subObj := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__Sub")).Object()
 		// Calling SyncedFields directly prunes ClassElement.Cache even without re-entering Sub's FuncProto.
-		_ = heap.ObjectFn(subObj).SyncedFields()
+		_, _ = heap.ObjectFn(subObj).SyncedFields()
 		waitForWeakNil(t, foreignWeak, "direct SyncedFields ClassElement.Cache foreign prototype")
 	})
 }

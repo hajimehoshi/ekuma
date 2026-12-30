@@ -281,6 +281,9 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 	// methods, the initializers of the methods and then the fields.
 	var fields []heap.ClassElement
 	if len(instanceMethodInitializers) > 0 {
+		if int64(len(instanceMethodInitializers)) > heap.ListLimit[heap.ClassElement]() {
+			cx.ThrowRangeError("too many class elements")
+		}
 		fields = poll.MakeSliceCap[heap.ClassElement](cx, 0, len(instanceMethodInitializers))
 	}
 	for i, init := range instanceMethodInitializers {
@@ -300,7 +303,9 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 	}
 	cx.FinishPollAt(int64(len(st.elements)))
 	if fields != nil {
-		heap.ObjectOwnFunction(f).SetFields(cx, fields)
+		if !heap.ObjectOwnFunction(f).SetFields(cx, fields) {
+			cx.ThrowRangeError("too many class elements")
+		}
 	}
 
 	// Step 33: InitializePrivateMethods(F, staticPrivateMethods) runs on the original
@@ -320,7 +325,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 	}
 	for i := range staticPrivate {
 		cx.PollAt(int64(i))
-		cx.defineClassElement(fVal, &staticPrivate[i])
+		cx.defineClassElement(fVal, &staticPrivate[i], nil)
 	}
 	cx.FinishPollAt(int64(len(staticPrivate)))
 
@@ -549,7 +554,7 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f heap.Value) {
 			for j, c := range elems {
 				cx.PollAt(int64(j))
 				if c.Kind == bytecode.ElemField {
-					cx.defineClassElement(f, &c)
+					cx.defineClassElement(f, &c, nil)
 				}
 			}
 			cx.FinishPollAt(int64(len(elems)))
@@ -617,11 +622,12 @@ func addInitializerFunction(cx *ExecutionContext, this heap.Value, args []heap.V
 	if !init.IsCallable() {
 		cx.ThrowTypeError("an initializer must be a function")
 	}
-	if int64(len(*st.initializers)) >= heap.MaxValueSliceLen() {
+	limit := heap.ListLimit[*heap.Object]()
+	if int64(len(*st.initializers)) >= limit {
 		cx.ThrowRangeError("too many initializers")
 	}
 	if len(*st.initializers) == cap(*st.initializers) {
-		*st.initializers = GrowList(cx, *st.initializers, heap.MaxValueSliceLen())
+		*st.initializers = GrowList(cx, *st.initializers, limit)
 	}
 	*st.initializers = append(*st.initializers, heap.ValueRawObject(init))
 	return heap.Undefined

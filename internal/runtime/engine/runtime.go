@@ -1078,7 +1078,7 @@ func (cx *ExecutionContext) addClassElement(ctor *heap.Object, key, v, v2 heap.V
 		}
 	}
 	if kind&bytecode.ElemStatic != 0 {
-		cx.defineClassElement(heap.RawObjectValue(ctor), &e)
+		cx.defineClassElement(heap.RawObjectValue(ctor), &e, nil)
 		return
 	}
 	fn := heap.ObjectOwnFunction(ctor)
@@ -1113,12 +1113,14 @@ func (cx *ExecutionContext) addClassElement(ctor *heap.Object, key, v, v2 heap.V
 			cx.FinishPollAt(int64(len(fields)))
 		}
 	}
-	fn.AddField(cx, e)
+	if !fn.AddField(cx, e) {
+		cx.ThrowRangeError("too many class elements")
+	}
 }
 
 // initFields defines the instance elements of the class ctor on this.
 func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
-	fields := heap.ObjectFn(ctor).SyncedFields()
+	fields, caches := heap.ObjectFn(ctor).SyncedFields()
 	// Private methods and accessors exist before any field initializer runs.
 	checked := false
 	for i := range fields {
@@ -1128,7 +1130,7 @@ func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
 				cx.ensureCanAddPrivate(this, heap.ValueRawObject(e.Key))
 				checked = true
 			}
-			cx.defineClassElement(this, e)
+			cx.defineClassElement(this, e, nil)
 		}
 	}
 	cx.FinishPollAt(int64(len(fields)))
@@ -1136,7 +1138,7 @@ func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
 		cx.PollAt(int64(i))
 		switch e := &fields[i]; e.Kind {
 		case bytecode.ElemField:
-			cx.defineClassElement(this, e)
+			cx.defineClassElement(this, e, e.PropCache(caches))
 		case elemInitializer:
 			cx.Call(e.Val, this)
 		}
@@ -1144,7 +1146,7 @@ func (cx *ExecutionContext) initFields(ctor *heap.Object, this heap.Value) {
 	cx.FinishPollAt(int64(len(fields)))
 }
 
-func (cx *ExecutionContext) defineClassElement(this heap.Value, e *heap.ClassElement) {
+func (cx *ExecutionContext) defineClassElement(this heap.Value, e *heap.ClassElement, cache *heap.PropCache) {
 	private := !e.Key.IsUndefined() && heap.ObjectClass(heap.ValueRawObject(e.Key)) == heap.ClassPrivateName
 	switch e.Kind {
 	case bytecode.ElemField:
@@ -1163,7 +1165,7 @@ func (cx *ExecutionContext) defineClassElement(this heap.Value, e *heap.ClassEle
 			cx.ensureCanAddPrivate(this, heap.ValueRawObject(e.Key))
 			cx.definePrivate(this, heap.ValueRawObject(e.Key), v)
 		} else {
-			cx.definePublicField(heap.ValueRawObject(this), e.Key, v, &e.Cache)
+			cx.definePublicField(heap.ValueRawObject(this), e.Key, v, cache)
 		}
 		if e.Dec != nil {
 			for i, init := range e.Dec.Extra {
@@ -1202,7 +1204,7 @@ func (cx *ExecutionContext) defineFieldK(o *heap.Object, key *heap.Object, val h
 // definePublicField implements CreateDataPropertyOrThrow for the public class field k of o.
 // c caches the shape transition of the field, whose key is always k.
 func (cx *ExecutionContext) definePublicField(o *heap.Object, k, val heap.Value, c *heap.PropCache) {
-	if heap.ObjectIsPlainFieldTarget(o) {
+	if c != nil && heap.ObjectIsPlainFieldTarget(o) {
 		if e := c.EntryAt(heap.ObjectShape(o), heap.SpaceProtoEpoch(cx.space)); e != nil && e.Kind() == heap.CacheAdd {
 			if validateExec {
 				cx.checkDefineHit(nil, 0, o, cx.ToPropertyKey(k).Key(), e.AddedShape())
