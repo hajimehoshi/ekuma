@@ -485,7 +485,11 @@ func (vm *VM) hostErrorMessageWithLimit(p poll.Poller, err error, limit int) wtf
 		}
 		if b.Len() == 0 && (len(pending) == 0 || len(message) >= limit) {
 			pacer.Flush(p)
-			return wtf8.NewBackedString(p, clipUTF8(message, limit), len(message))
+			clipped := clipUTF8(message, limit)
+			if len(clipped) > 0 && len(clipped) <= limits.MinDetachBackingBytes {
+				return wtf8.OwnedBackedString(wtf8.Clone(p, clipped))
+			}
+			return wtf8.NewBackedString(p, clipped, len(message))
 		}
 		if len(pending) == 0 {
 			writeClippedErrorMessage(p, &pacer, &b, message, limit)

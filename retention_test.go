@@ -3071,3 +3071,49 @@ func TestSuspendDeadObjectGC(t *testing.T) {
 		runtime.KeepAlive(&vm)
 	})
 }
+
+type slicedBackingHostError struct {
+	n  int
+	wp *weak.Pointer[byte]
+}
+
+func (e *slicedBackingHostError) Error() string {
+	big := strings.Repeat("a", 2<<20)
+	*e.wp = weak.Make(unsafe.StringData(big))
+	return big[:e.n]
+}
+
+func TestHostErrorShortSliceNoRetention(t *testing.T) {
+	ctx := t.Context()
+	for _, n := range []int{4, 32} {
+		t.Run(fmt.Sprintf("len=%d", n), func(t *testing.T) {
+			var vm ekuma.VM
+			var wp weak.Pointer[byte]
+			var se *ekuma.ScriptError
+			func() {
+				fn := vm.FuncOf("fail", func(context.Context, ekuma.Value, []ekuma.Value) (any, error) {
+					return nil, &slicedBackingHostError{
+						n:  n,
+						wp: &wp,
+					}
+				})
+				_, err := fn.Invoke(ctx)
+				var ok bool
+				se, ok = errors.AsType[*ekuma.ScriptError](err)
+				if !ok {
+					t.Fatalf("Invoke returned %T (%v), want *ScriptError", err, err)
+				}
+			}()
+			waitWeakCollected(t, wp, fmt.Sprintf("host error %d-byte slice backing buffer", n))
+			msg, err := se.Value.Get(ctx, "message")
+			if err != nil {
+				t.Fatalf("Get message: %v", err)
+			}
+			if got, want := msg.String(), strings.Repeat("a", n); got != want {
+				t.Errorf("message = %q, want %q", got, want)
+			}
+			runtime.KeepAlive(se)
+			runtime.KeepAlive(&vm)
+		})
+	}
+}
