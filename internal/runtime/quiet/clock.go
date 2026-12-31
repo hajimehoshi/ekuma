@@ -12,6 +12,11 @@ var maxSystemTime = time.Unix(8.64e12, 0)
 
 var minSystemTime = time.Unix(-8.64e12, 0)
 
+// MaxSystemTime returns the upper bound of clamped system time values.
+func MaxSystemTime() time.Time {
+	return maxSystemTime
+}
+
 // ClampSystemTime returns t clamped to the range of time values.
 func ClampSystemTime(t time.Time) time.Time {
 	if t.After(maxSystemTime) {

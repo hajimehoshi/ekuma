@@ -1218,6 +1218,15 @@ func PruneOrphanWaiters(cx *ExecutionContext, poller poll.Poller) {
 	cx.asyncWaiters.pruneOrphanWaiters(poller)
 }
 
+func SharedDataBlockWaiterListLen(blk *heap.SharedDataBlock) int {
+	blk.Lock()
+	defer blk.Unlock()
+	if state := waiterListsOf(blk); state != nil {
+		return state.Len()
+	}
+	return 0
+}
+
 // TestDedupCleanupTable exposes dedupCleanupTable for black-box unit tests.
 type TestDedupCleanupTable[K comparable, Owner comparable] struct {
 	table dedupCleanupTable[K, Owner]

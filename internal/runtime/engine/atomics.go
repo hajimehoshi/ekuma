@@ -225,12 +225,7 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 	byteIndex := t.ByteOffset() + i*t.ElementType().Size()
 	var waitDuration time.Duration
 	var hasDeadline bool
-	if async {
-		// A finite timeout beyond the full supported clock span can never expire.
-		if !math.IsInf(timeout, 1) && timeout <= quiet.MaxClockSpanMillis {
-			hasDeadline = true
-		}
-	} else {
+	if !async {
 		// A synchronous timeout that a time.Duration cannot hold, about 292 years, never expires.
 		waitDuration, hasDeadline = timeoutDuration(timeout)
 	}
@@ -243,8 +238,13 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 	if timeout == 0 {
 		return heap.ObjectValue(cx.Intern("timed-out")), false
 	}
+	var deadline time.Time
 	if async {
 		cx.pruneOrphanWaiters()
+		// A finite timeout beyond the reachable system clock range can never expire.
+		if !math.IsInf(timeout, 1) && timeout <= quiet.MaxClockSpanMillis {
+			deadline, hasDeadline = asyncDeadline(cx.Now(), timeout)
+		}
 		// Charge all allocations for this async waiter strictly outside blk.Lock()
 		// and before compareAndAdd publishes w to blk's waiter list.
 		cx.asyncWaiters.beforeAdd(cx, blk, hasDeadline)
@@ -260,6 +260,7 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 			agent:       cx.agent,
 			block:       weak.Make(blk),
 			hasDeadline: hasDeadline,
+			deadline:    deadline,
 			timedIndex:  -1,
 		},
 	}
@@ -268,13 +269,8 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 		w.Data.promiseContext = cx
 	} else {
 		w.Data.done = make(chan struct{})
-	}
-	if hasDeadline {
-		now := cx.Now()
-		if async {
-			w.Data.deadline = addAsyncTimeout(now, timeout)
-		} else {
-			w.Data.deadline = now.Add(waitDuration)
+		if hasDeadline {
+			w.Data.deadline = cx.Now().Add(waitDuration)
 		}
 	}
 	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v) {
@@ -307,6 +303,17 @@ func timeoutDuration(timeout float64) (time.Duration, bool) {
 		return 0, false
 	}
 	return time.Duration(d + tail), true
+}
+
+// asyncDeadline adds a finite non-negative millisecond timeout within
+// [0, quiet.MaxClockSpanMillis] to now and reports whether the resulting
+// deadline is reachable by the clamped system clock.
+func asyncDeadline(now time.Time, timeout float64) (time.Time, bool) {
+	deadline := addAsyncTimeout(now, timeout)
+	if deadline.After(quiet.MaxSystemTime()) {
+		return time.Time{}, false
+	}
+	return deadline, true
 }
 
 // addAsyncTimeout advances now by a finite non-negative millisecond timeout within
@@ -827,20 +834,14 @@ func (s *asyncWaiterBlocks) sweepBlock(blk *heap.SharedDataBlock) {
 	}
 	state.MarkNeedsSweep()
 	//ekuma:bounded-loop GC cleanup goroutine with no execution context; releases blk.Lock() between bounded steps
-	for {
-		done, locked := sweepBlockStep(blk, state)
-		if !locked || done {
-			return
-		}
+	for !sweepBlockStep(blk, state) {
 	}
 }
 
-func sweepBlockStep(blk *heap.SharedDataBlock, state *blockWaiterState) (done, locked bool) {
-	if !blk.TryLock() {
-		return false, false
-	}
+func sweepBlockStep(blk *heap.SharedDataBlock, state *blockWaiterState) bool {
+	blk.Lock()
 	defer blk.Unlock()
-	return state.SweepStep(64), true
+	return state.SweepStep(64)
 }
 
 const (

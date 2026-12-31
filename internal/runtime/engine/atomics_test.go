@@ -18,6 +18,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+	"github.com/hajimehoshi/ekuma/internal/runtime/quiet"
 )
 
 func TestNotifyDuringDiscard(t *testing.T) {
@@ -911,4 +912,145 @@ func TestNotifyWaitersLargeQueueFIFOAndBoundedDeadScan(t *testing.T) {
 		}
 	}
 	runtime.KeepAlive(liveCx)
+}
+
+func TestWaitAsyncUnreachableDeadlineTreatedAsInfinite(t *testing.T) {
+	t.Run("BeyondMaxSystemTime", func(t *testing.T) {
+		cx := newTestContext(t)
+		cx.SetClock(func() time.Time {
+			return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		})
+
+		var blockWeak weak.Pointer[heap.SharedDataBlock]
+		func() {
+			block := heap.NewSharedDataBlock(nil, 4, -1)
+			blockWeak = weak.Make(block)
+			b := cx.NewSharedArrayBufferObject(nil, block)
+			ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
+			// 1e16 ms is <= quiet.MaxClockSpanMillis (1.728e16), but 2026 + 1e16 ms > MaxSystemTime.
+			if _, ok := cx.Wait(ta, 0, 0, 1e16, true); !ok {
+				t.Fatal("waitAsync did not register a waiter")
+			}
+		}()
+
+		_, _, timedLen, _, _ := engine.AsyncWaitersStats(cx)
+		if timedLen != 0 {
+			t.Errorf("timed waiters = %d, want 0 for unreachable deadline", timedLen)
+		}
+
+		// Once the unreachable SharedDataBlock is collected, AwaitJobs must return promptly
+		// instead of hanging forever on an unreachable timed deadline.
+		deadline := time.Now().Add(5 * time.Second)
+		for blockWeak.Value() != nil {
+			if time.Now().After(deadline) {
+				t.Fatal("SharedDataBlock was not collected")
+			}
+			runtime.GC()
+		}
+
+		done := make(chan error, 1)
+		go func() {
+			_, err := cx.AwaitJobs()
+			done <- err
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("AwaitJobs returned error: %v", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("AwaitJobs hung on unreachable finite waitAsync deadline")
+		}
+		allLen, _, timedLen, _, _ := engine.AsyncWaitersStats(cx)
+		if allLen != 0 || timedLen != 0 {
+			t.Errorf("asyncWaiters after AwaitJobs: all=%d timed=%d, want 0/0", allLen, timedLen)
+		}
+	})
+
+	t.Run("ExactMaxSystemTimeBoundary", func(t *testing.T) {
+		cx := newTestContext(t)
+		var nowSec atomic.Int64
+		start := quiet.MaxSystemTime().Add(-time.Second)
+		nowSec.Store(start.Unix())
+		cx.SetClock(func() time.Time {
+			return time.Unix(nowSec.Load(), 0).UTC()
+		})
+		block := heap.NewSharedDataBlock(nil, 4, -1)
+		b := cx.NewSharedArrayBufferObject(nil, block)
+		ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
+
+		// 1001 ms pushes past MaxSystemTime: must not enter timed heap.
+		if _, ok := cx.Wait(ta, 0, 0, 1001, true); !ok {
+			t.Fatal("waitAsync(1001) did not register")
+		}
+		if _, _, timedLen, _, _ := engine.AsyncWaitersStats(cx); timedLen != 0 {
+			t.Errorf("timed waiters after 1001ms = %d, want 0", timedLen)
+		}
+
+		// 1000 ms lands exactly on MaxSystemTime: must enter timed heap and expire at MaxSystemTime.
+		if _, ok := cx.Wait(ta, 0, 0, 1000, true); !ok {
+			t.Fatal("waitAsync(1000) did not register")
+		}
+		if _, _, timedLen, _, _ := engine.AsyncWaitersStats(cx); timedLen != 1 {
+			t.Errorf("timed waiters after 1000ms = %d, want 1", timedLen)
+		}
+		nowSec.Store(quiet.MaxSystemTime().Unix())
+		if _, err := cx.RunJobs(); err != nil {
+			t.Fatalf("RunJobs: %v", err)
+		}
+		if _, _, timedLen, _, _ := engine.AsyncWaitersStats(cx); timedLen != 0 {
+			t.Errorf("timed waiters after reaching MaxSystemTime = %d, want 0", timedLen)
+		}
+		runtime.KeepAlive(block)
+	})
+}
+
+func TestSweepBlockUnderLockContention(t *testing.T) {
+	block := heap.NewSharedDataBlock(nil, 4*512, -1)
+	for range 2 {
+		func() {
+			cx, _ := engine.NewExecutionContext(nil)
+			b := cx.NewSharedArrayBufferObject(nil, block)
+			ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 512)).(*heap.TypedArray)
+			for i := range 512 {
+				if _, ok := cx.Wait(ta, i, 0, math.Inf(1), true); !ok {
+					t.Fatalf("waitAsync %d did not register", i)
+				}
+			}
+		}()
+	}
+
+	// Contend on block.Lock() while GC triggers sweepAgentBlocks.
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				block.Lock()
+				time.Sleep(50 * time.Microsecond)
+				block.Unlock()
+			}
+		}
+	})
+
+	deadline := time.Now().Add(10 * time.Second)
+	reclaimed := false
+	for !reclaimed {
+		if time.Now().After(deadline) {
+			break
+		}
+		runtime.GC()
+		time.Sleep(time.Millisecond)
+		if engine.SharedDataBlockWaiterListLen(block) == 0 {
+			reclaimed = true
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if !reclaimed {
+		t.Errorf("waiter lists not reclaimed under lock contention: len = %d, want 0", engine.SharedDataBlockWaiterListLen(block))
+	}
 }
