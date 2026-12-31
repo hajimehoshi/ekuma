@@ -78,9 +78,9 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 			return true
 		})
 	}
-	// The registers of a generator or an async function do not live on the stack, where a read
-	// finds the arguments.
-	reads := !node.Generator && !node.Async
+	// The registers of a generator or an async function do not live on the stack, where an
+	// indexed read finds the surplus arguments. Reading length uses only the frame's argc.
+	indexReads := !node.Generator && !node.Async
 	ok = true
 	depth := 0
 	var visit func(ast.Node) bool
@@ -153,7 +153,7 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 			markNotRead(n.Target)
 		case *ast.MemberExpr:
 			id, isID := n.Object.(*ast.Identifier)
-			if !isID || depth > 0 || !reads || n.Optional || notRead[n] {
+			if !isID || depth > 0 || n.Optional || notRead[n] {
 				break
 			}
 			isArgs := id.Name == "arguments"
@@ -169,9 +169,16 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 				}
 				break
 			}
+			if s, isString := n.Property.(*ast.StringLit); isString && s.Value == "length" {
+				allowed[id] = true
+				break
+			}
+			if !indexReads {
+				break
+			}
 			// The alias is not taken for a constant key other than length or an index, which a
 			// read of the object finds through an inline cache.
-			if s, isString := n.Property.(*ast.StringLit); isAlias && isString && s.Value != "length" {
+			if s, isString := n.Property.(*ast.StringLit); isAlias && isString {
 				if _, isIndex := int32Index(s.Value); !isIndex {
 					break
 				}

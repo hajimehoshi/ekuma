@@ -282,6 +282,10 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpGetArgsLength, bytecode.OpGetArgsIndex, bytecode.OpGetArgsIndexInt:
 			receiver = regs[i.B]
 			if receiver.IsUndefined() {
+				if i.Op == bytecode.OpGetArgsLength {
+					heap.SetNumber(&regs[i.A], float64(curFr.argc))
+					continue
+				}
 				// A prototype getter must see the arguments object shared by later reads.
 				receiver = ag.active.forwardedArguments(i.B)
 				fp.SyncSpaceEpoch(&ag.space)

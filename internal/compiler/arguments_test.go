@@ -45,6 +45,31 @@ func TestArgumentsReads(t *testing.T) {
 			src:     `function f() { var a = arguments; return a["x"]; }`,
 			created: true,
 		},
+		{
+			name:    "generator length",
+			src:     `function* f(a) { yield 1; return arguments.length; }`,
+			lengths: 1,
+		},
+		{
+			name:    "async length",
+			src:     `async function f(a) { await a; return arguments.length; }`,
+			lengths: 1,
+		},
+		{
+			name:    "async generator length key",
+			src:     `async function* f(a) { yield await a; return arguments["length"]; }`,
+			lengths: 1,
+		},
+		{
+			name:    "generator alias length",
+			src:     `function* f(a) { const args = arguments; yield 1; return args.length; }`,
+			lengths: 1,
+		},
+		{
+			name:    "generator index read materializes",
+			src:     `function* f(a) { yield 1; return arguments[0]; }`,
+			created: true,
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {

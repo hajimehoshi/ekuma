@@ -68,10 +68,15 @@ func (f *fn) clearDeadAtSuspensions() {
 	words := (numRegs + 63) / 64
 
 	pinned := poll.MakeSlice[uint64](f.c.poll, words)
+	var mappedAt []bool
 	if pinAllRegs {
 		setRangeBits(f.c, pinned, numRegs)
-	} else if mappedArgs {
-		setRangeBits(f.c, pinned, min(b.NumParams, numRegs))
+	} else if mappedArgs && b.NumParams > 0 {
+		var ok bool
+		mappedAt, ok = f.computeMappedArgs(pcs)
+		if !ok {
+			setRangeBits(f.c, pinned, min(b.NumParams, numRegs))
+		}
 	}
 	hasByRefCapture := len(b.EvalScopes) > 0 || len(b.EvalEnvs) > 0
 	if !hasByRefCapture {
@@ -396,6 +401,9 @@ func (f *fn) clearDeadAtSuspensions() {
 				}
 			}
 			poll.Copy(f.c.poll, outBuf, pinned)
+			if mappedAt != nil && mappedAt[pc] {
+				setRangeBits(f.c, outBuf, min(b.NumParams, numRegs))
+			}
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
 			}
@@ -432,6 +440,9 @@ func (f *fn) clearDeadAtSuspensions() {
 			orBits(f.c, outBuf, pinned)
 			if origC >= 0 && origC < numRegs {
 				clearRangeBitsFrom(f.c, outBuf, origC, numRegs)
+			}
+			if mappedAt != nil && mappedAt[pc] {
+				setRangeBits(f.c, outBuf, min(b.NumParams, numRegs))
 			}
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
@@ -499,7 +510,7 @@ func markEvalScopeRegs(c *compiler, es *bytecode.EvalScope, dst []uint64, numReg
 }
 
 func readsParamRegs(in bytecode.Instr) bool {
-	if in.Op.UsesForwardedArgs() {
+	if in.Op.UsesForwardedArgs() && in.Op != bytecode.OpGetArgsLength {
 		return true
 	}
 	switch in.Op {
@@ -516,7 +527,7 @@ func mayMapParams(in bytecode.Instr, b *bytecode.Func, pc int) bool {
 	if in.Op == bytecode.OpArguments {
 		return in.B != 0
 	}
-	if !b.Strict && in.Op.UsesForwardedArgs() {
+	if !b.Strict && in.Op.UsesForwardedArgs() && in.Op != bytecode.OpGetArgsLength {
 		return true
 	}
 	if !b.Strict && isDirectEvalOp(in.Op) {
@@ -754,6 +765,146 @@ func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int) ([]uint64, bool) {
 		}
 		if !changed {
 			return openAt, true
+		}
+	}
+	return nil, false
+}
+
+// computeMappedArgs runs a forward may-analysis to determine, for each instruction pc, whether
+// a mapped arguments object may have been materialized on some path reaching pc.
+func (f *fn) computeMappedArgs(pcs []int) ([]bool, bool) {
+	b := f.f
+	code := b.Code
+	var hOrder []int32
+	if len(b.Handlers) > 0 {
+		hOrder = poll.MakeSliceCap[int32](f.c.poll, 0, len(b.Handlers))
+		for i, h := range b.Handlers {
+			f.c.step()
+			start := max(int(h.Start), 0)
+			end := min(int(h.End), len(code))
+			if start < end && h.Target >= 0 && int(h.Target) < len(code) {
+				hOrder = append(hOrder, int32(i))
+			}
+		}
+		poll.SortFunc(f.c.poll, hOrder, poll.Interval, func(a, c int32) int {
+			ha, hc := b.Handlers[a], b.Handlers[c]
+			if d := cmp.Compare(ha.Start, hc.Start); d != 0 {
+				return d
+			}
+			if d := cmp.Compare(hc.End, ha.End); d != 0 {
+				return d
+			}
+			return cmp.Compare(c, a)
+		})
+		var checkStack []int32
+		for _, hi := range hOrder {
+			f.c.step()
+			h := b.Handlers[hi]
+			for len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End <= h.Start {
+				f.c.step()
+				checkStack = checkStack[:len(checkStack)-1]
+			}
+			if len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End < h.End {
+				return nil, false
+			}
+			checkStack = append(checkStack, hi)
+		}
+	}
+
+	mappedAt := poll.MakeSlice[bool](f.c.poll, len(code))
+	var hMapped []bool
+	var active []int32
+	if len(hOrder) > 0 {
+		hMapped = poll.MakeSlice[bool](f.c.poll, len(b.Handlers))
+		active = poll.MakeSliceCap[int32](f.c.poll, 0, len(hOrder))
+	}
+
+	const maxMappedIters = 32
+	for range maxMappedIters {
+		changed := false
+		active = active[:0]
+		nextH := 0
+		popHandler := func() {
+			hi := active[len(active)-1]
+			active = active[:len(active)-1]
+			if !hMapped[hi] {
+				return
+			}
+			if len(active) > 0 {
+				hMapped[active[len(active)-1]] = true
+			}
+			h := b.Handlers[hi]
+			if !mappedAt[h.Target] {
+				mappedAt[h.Target] = true
+				changed = true
+			}
+		}
+
+		for _, pc := range pcs {
+			f.c.step()
+			for len(active) > 0 && int(b.Handlers[active[len(active)-1]].End) <= pc {
+				f.c.step()
+				popHandler()
+			}
+			for nextH < len(hOrder) && int(b.Handlers[hOrder[nextH]].Start) <= pc {
+				f.c.step()
+				hi := hOrder[nextH]
+				nextH++
+				if int(b.Handlers[hi].End) > pc {
+					hMapped[hi] = false
+					active = append(active, hi)
+				}
+			}
+
+			in := code[pc]
+			after := mappedAt[pc] || mayMapParams(in, b, pc)
+			if !after {
+				continue
+			}
+			if len(active) > 0 {
+				hMapped[active[len(active)-1]] = true
+			}
+			if flow := in.Op.Flow(); flow != bytecode.FlowEnd {
+				if next := bytecode.NextPC(code, pc); next < len(code) {
+					if !mappedAt[next] {
+						mappedAt[next] = true
+						changed = true
+					}
+					if flow == bytecode.FlowNextOrSkip {
+						if skip := bytecode.NextPC(code, next); skip < len(code) && !mappedAt[skip] {
+							mappedAt[skip] = true
+							changed = true
+						}
+					}
+				}
+			}
+			for mask := in.Op.Operands().TargetMask(); mask != 0; mask &= mask - 1 {
+				f.c.step()
+				var t int
+				switch flowFields[bits.TrailingZeros8(mask)] {
+				case bytecode.FieldA:
+					t = int(in.A)
+				case bytecode.FieldB:
+					t = int(in.B)
+				case bytecode.FieldC:
+					t = int(in.C)
+				case bytecode.FieldXA:
+					t = int(code[pc+1].A)
+				case bytecode.FieldXB:
+					t = int(code[pc+1].B)
+				}
+				if t >= 0 && t < len(code) && !mappedAt[t] {
+					mappedAt[t] = true
+					changed = true
+				}
+			}
+		}
+		for len(active) > 0 {
+			f.c.step()
+			popHandler()
+		}
+		if !changed {
+			return mappedAt, true
 		}
 	}
 	return nil, false

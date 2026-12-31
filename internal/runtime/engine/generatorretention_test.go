@@ -1812,3 +1812,167 @@ func TestAwaitUsingDisposeErrorReleasesReturnValue(t *testing.T) {
 		`)
 	})
 }
+
+func TestMappedArgumentsFlowSensitiveRetention(t *testing.T) {
+	t.Run("ExclusiveApplyBranch", func(t *testing.T) {
+		cx := newTestContext(t)
+		var tracked weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				tracked = weak.Make(args[0].Object())
+			}
+			return args[0]
+		}), heap.FlagsData)
+
+		evalHelperTestScript(t, cx, "mapped-apply.js", `
+			function sum(a, b) { return a + b; }
+			function* gen(flag, p) {
+				if (flag) {
+					let n = p.v;
+					yield n;
+					return n + 1;
+				}
+				return sum.apply(this, arguments);
+			}
+			var g = gen(true, track({ v: 10 }));
+			if (g.next().value !== 10) throw new Error("unexpected yield");
+		`)
+
+		waitForWeakNil(t, tracked, "dead parameter in branch without mapped arguments")
+
+		evalHelperTestScript(t, cx, "mapped-apply2.js", `
+			if (g.next().value !== 11) throw new Error("unexpected return");
+			var g2 = gen(false, 20);
+			if (g2.next().value !== 20) throw new Error("unexpected apply branch result");
+		`)
+	})
+
+	t.Run("ExclusiveEvalBranch", func(t *testing.T) {
+		cx := newTestContext(t)
+		var tracked weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				tracked = weak.Make(args[0].Object())
+			}
+			return args[0]
+		}), heap.FlagsData)
+
+		evalHelperTestScript(t, cx, "mapped-eval.js", `
+			function* gen(flag, p) {
+				if (flag) {
+					let n = p.v;
+					yield n;
+					return n + 1;
+				}
+				return eval("arguments[1]");
+			}
+			var g = gen(true, track({ v: 7 }));
+			if (g.next().value !== 7) throw new Error("unexpected yield");
+		`)
+
+		waitForWeakNil(t, tracked, "dead parameter in branch without direct eval")
+
+		evalHelperTestScript(t, cx, "mapped-eval2.js", `
+			if (g.next().value !== 8) throw new Error("unexpected return");
+			var g2 = gen(false, 99);
+			if (g2.next().value !== 99) throw new Error("unexpected eval branch result");
+		`)
+	})
+}
+
+func TestCoroutineArgumentsLengthReleasesArgs(t *testing.T) {
+	cases := []struct {
+		name   string
+		strict string
+	}{
+		{
+			name:   "Sloppy",
+			strict: "",
+		},
+		{
+			name:   "Strict",
+			strict: `"use strict";`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run("Generator"+tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			var tracked []weak.Pointer[heap.Object]
+			cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+				if len(args) > 0 && args[0].IsObject() {
+					tracked = append(tracked, weak.Make(args[0].Object()))
+				}
+				return args[0]
+			}), heap.FlagsData)
+
+			evalHelperTestScript(t, cx, "gen-arglen.js", fmt.Sprintf(`
+				function* gen(a) {
+					%s
+					yield a.v;
+					return arguments.length;
+				}
+				var g = gen(track({ v: 5 }), track({ surplus: 1 }));
+				if (g.next().value !== 5) throw new Error("unexpected yield");
+			`, tc.strict))
+
+			waitForAllWeakNil(t, tracked, "generator arguments across yield when only reading arguments.length")
+
+			evalHelperTestScript(t, cx, "gen-arglen2.js", `
+				var r = g.next();
+				if (!r.done || r.value !== 2) throw new Error("unexpected arguments.length: " + r.value);
+			`)
+		})
+
+		t.Run("Async"+tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			var tracked []weak.Pointer[heap.Object]
+			cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+				if len(args) > 0 && args[0].IsObject() {
+					tracked = append(tracked, weak.Make(args[0].Object()))
+				}
+				return args[0]
+			}), heap.FlagsData)
+
+			evalHelperTestScript(t, cx, "async-arglen.js", fmt.Sprintf(`
+				var resolveP;
+				var pending = new Promise(r => { resolveP = r; });
+				async function run(a) {
+					%s
+					let n = a.v;
+					await pending;
+					return n + arguments.length;
+				}
+				var out = run(track({ v: 10 }), track({ surplus: 1 }));
+			`, tc.strict))
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatalf("RunJobs: %v", err)
+				}
+				if !ran {
+					break
+				}
+			}
+
+			waitForAllWeakNil(t, tracked, "async function arguments across await when only reading arguments.length")
+
+			evalHelperTestScript(t, cx, "async-arglen2.js", `
+				var res = 0;
+				out.then(v => { res = v; });
+				resolveP();
+			`)
+			for {
+				ran, err := cx.RunJobs()
+				if err != nil {
+					t.Fatalf("RunJobs: %v", err)
+				}
+				if !ran {
+					break
+				}
+			}
+			evalHelperTestScript(t, cx, "async-arglen3.js", `
+				if (res !== 12) throw new Error("unexpected async result: " + res);
+			`)
+		})
+	}
+}
