@@ -420,6 +420,7 @@ func (f *fn) disposing(async bool, body func()) {
 	f.emit(bytecode.OpDisposeBegin, sc.dispose, fin.valueReg, fin.kindReg)
 	top := f.pc()
 	step := f.emit(bytecode.OpDisposeStep, v, sc.dispose, 0)
+	f.emit(bytecode.OpExtra, fin.valueReg, 0, 0)
 	if async {
 		awaitStart := f.pc()
 		f.emit(bytecode.OpAwait, v, v, v)
@@ -427,6 +428,7 @@ func (f *fn) disposing(async bool, body func()) {
 		f.jumpTo(top)
 		f.addHandler(awaitStart, awaitEnd, f.pc(), v, false)
 		f.emit(bytecode.OpDisposeError, sc.dispose, v, 0)
+		f.emit(bytecode.OpLoadUndef, fin.valueReg, 0, 0)
 		f.jumpTo(top)
 	}
 	f.patchC(step)

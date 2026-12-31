@@ -232,14 +232,19 @@ func (ag *agent) execDisposeOp(cx *ExecutionContext, fp *heap.FuncProto, i *byte
 	case bytecode.OpDisposeBegin:
 		beginDisposeOp(regs[i.A], regs[i.B], regs[i.C])
 	case bytecode.OpDisposeStep:
+		clearReg := fp.Code()[pc].A
 		d := regs[i.B]
 		regs[i.A] = heap.Undefined
-		v, await := cx.disposeStepOp(d)
+		v, await, thrown := cx.disposeStepOp(d)
 		regs = ag.reload(regs, ag.frameBase(), fp)
+		if thrown && clearReg >= 0 {
+			regs[clearReg] = heap.Undefined
+		}
 		if !await {
 			return int(i.C), regs, false
 		}
 		regs[i.A] = v
+		return pc + 1, regs, false
 	case bytecode.OpDisposeError:
 		cx.disposeError(heap.ObjectExtState(heap.ValueRawObject(regs[i.A])).(*DisposeCapability), regs[i.B])
 	case bytecode.OpDisposeEnd:

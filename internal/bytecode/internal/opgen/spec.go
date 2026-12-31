@@ -1836,8 +1836,8 @@ var Specs = []Spec{
 	},
 	{
 		Name:              "OpDisposeStep",
-		Doc:               "a = the next value to await in disposing the capability b; jump to c when there is none, clearing a",
-		Operands:          "valueOrJumpOperands",
+		Doc:               "a = the next value to await in disposing the capability b; jump to c when there is none, clearing a. When xa is a register and disposal has thrown, xa becomes undefined",
+		Operands:          "operands{\n\tA:\toperandReg,\n\tB:\toperandReg,\n\tC:\tOperandTarget,\n\tExtra:\ttrue,\n\tXA:\toperandOptReg,\n\tReads:\tregB,\n\tWrites:\t[]Regs{{At: FieldA, Len: 1}, {At: FieldXA, Len: 1}},\n}",
 		Flow:              "flowNext",
 		UnconditionalDefA: true,
 	},

@@ -240,11 +240,14 @@ func beginDisposeOp(d, v, k heap.Value) {
 }
 
 // disposeStepOp is disposeStep on the dispose capability that the register value d holds, if any.
-func (cx *ExecutionContext) disposeStepOp(d heap.Value) (heap.Value, bool) {
+// It also reports whether disposal has recorded a thrown completion.
+func (cx *ExecutionContext) disposeStepOp(d heap.Value) (heap.Value, bool, bool) {
 	if d.IsUndefined() {
-		return heap.Undefined, false
+		return heap.Undefined, false, false
 	}
-	return cx.disposeStep(heap.ObjectExtState(heap.ValueRawObject(d)).(*DisposeCapability))
+	dc := heap.ObjectExtState(heap.ValueRawObject(d)).(*DisposeCapability)
+	v, await := cx.disposeStep(dc)
+	return v, await, dc.thrown
 }
 
 // endDisposeOp is endDispose on the dispose capability that the register value d holds.

@@ -677,8 +677,19 @@ func TestClearUnconditionalWrites(t *testing.T) {
 			want: ^uint64(1<<2) & 0xff,
 		},
 		{
-			name: "OpDisposeStep clears A",
-			code: []bytecode.Instr{{Op: bytecode.OpDisposeStep, A: 4, B: 1, C: 0}},
+			name: "OpDisposeStep clears only A, not conditional XA",
+			code: []bytecode.Instr{
+				{
+					Op: bytecode.OpDisposeStep,
+					A:  4,
+					B:  1,
+					C:  0,
+				},
+				{
+					Op: bytecode.OpExtra,
+					A:  5,
+				},
+			},
 			want: ^uint64(1<<4) & 0xff,
 		},
 		{

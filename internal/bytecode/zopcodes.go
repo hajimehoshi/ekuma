@@ -245,7 +245,7 @@ const (
 	OpIterNextPair                      // step b, b+1 when it yields a pair, writing its elements to a, x.a and jumping to c when destructuring is plain; otherwise write the pair as the value of the following OpIterNext, a write that [operands.Writes] leaves out, and skip it, or leave it to step the iterator; b becomes undefined when the iterator is done
 	OpUsing                             // add the resource b with the Dispose hint c to the dispose capability a, which is created when a is undefined
 	OpDisposeBegin                      // start disposing the capability a for the completion b, which is a throw when c holds the integer 1
-	OpDisposeStep                       // a = the next value to await in disposing the capability b; jump to c when there is none, clearing a
+	OpDisposeStep                       // a = the next value to await in disposing the capability b; jump to c when there is none, clearing a. When xa is a register and disposal has thrown, xa becomes undefined
 	OpDisposeError                      // record that disposing a resource of the capability a threw b
 	OpDisposeEnd                        // end disposing the capability a and throw its completion when it is a throw; a becomes undefined
 	OpWith                              // push the object a as a with scope
@@ -2175,10 +2175,18 @@ var opcodes = [NumOpcodes]struct {
 		flow:     flowNext,
 	},
 	OpDisposeStep: {
-		name:     "OpDisposeStep",
-		operands: valueOrJumpOperands,
-		flow:     flowNext,
-		meta:     metaUnconditionalDefA,
+		name: "OpDisposeStep",
+		operands: operands{
+			A:      operandReg,
+			B:      operandReg,
+			C:      OperandTarget,
+			Extra:  true,
+			XA:     operandOptReg,
+			Reads:  regB,
+			Writes: []Regs{{At: FieldA, Len: 1}, {At: FieldXA, Len: 1}},
+		},
+		flow: flowNext,
+		meta: metaUnconditionalDefA,
 	},
 	OpDisposeError: {
 		name:     "OpDisposeError",

@@ -1704,3 +1704,111 @@ func TestSuspendedReleasesExitedBlockIteratorsAndEvalDefs(t *testing.T) {
 		})
 	}
 }
+
+func TestAwaitUsingDisposeErrorReleasesReturnValue(t *testing.T) {
+	t.Run("AsyncRejection", func(t *testing.T) {
+		cx := newTestContext(t)
+		var tracked weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				tracked = weak.Make(args[0].Object())
+			}
+			return args[0]
+		}), heap.FlagsData)
+
+		evalHelperTestScript(t, cx, "dispose-reject.js", `
+			var rejectB, resolveA;
+			var pB = new Promise((_, rej) => { rejectB = rej; });
+			var pA = new Promise(res => { resolveA = res; });
+			var errB = new Error("reject-b");
+			async function run() {
+				await using a = { [Symbol.asyncDispose]() { return pA; } };
+				await using b = { [Symbol.asyncDispose]() { return pB; } };
+				return track({ big: new Array(1024) });
+			}
+			var out = run();
+			rejectB(errB);
+		`)
+		for {
+			ran, err := cx.RunJobs()
+			if err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+			if !ran {
+				break
+			}
+		}
+
+		waitForWeakNil(t, tracked, "invalidated return value across pending disposal after async rejection")
+
+		evalHelperTestScript(t, cx, "dispose-reject2.js", `
+			var caught;
+			out.catch(e => { caught = e; });
+			resolveA();
+		`)
+		for {
+			ran, err := cx.RunJobs()
+			if err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+			if !ran {
+				break
+			}
+		}
+		evalHelperTestScript(t, cx, "dispose-reject3.js", `
+			if (caught !== errB) throw new Error("expected errB rejection");
+		`)
+	})
+
+	t.Run("SyncThrow", func(t *testing.T) {
+		cx := newTestContext(t)
+		var tracked weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				tracked = weak.Make(args[0].Object())
+			}
+			return args[0]
+		}), heap.FlagsData)
+
+		evalHelperTestScript(t, cx, "dispose-sync.js", `
+			var resolveA;
+			var pA = new Promise(res => { resolveA = res; });
+			var errB = new Error("sync-b");
+			async function run() {
+				await using a = { [Symbol.asyncDispose]() { return pA; } };
+				await using b = { [Symbol.asyncDispose]() { throw errB; } };
+				return track({ big: new Array(1024) });
+			}
+			var out = run();
+		`)
+		for {
+			ran, err := cx.RunJobs()
+			if err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+			if !ran {
+				break
+			}
+		}
+
+		waitForWeakNil(t, tracked, "invalidated return value across pending disposal after sync throw")
+
+		evalHelperTestScript(t, cx, "dispose-sync2.js", `
+			var caught;
+			out.catch(e => { caught = e; });
+			resolveA();
+		`)
+		for {
+			ran, err := cx.RunJobs()
+			if err != nil {
+				t.Fatalf("RunJobs: %v", err)
+			}
+			if !ran {
+				break
+			}
+		}
+		evalHelperTestScript(t, cx, "dispose-sync3.js", `
+			if (caught !== errB) throw new Error("expected errB rejection");
+		`)
+	})
+}

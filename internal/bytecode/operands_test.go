@@ -176,6 +176,7 @@ func TestResultConvention(t *testing.T) {
 		"OpIterNextPair":    true,
 		"OpIterRest":        true,
 		"OpIterReturn":      true,
+		"OpDisposeStep":     true,
 	}
 	for i, name := range opcodeNames(t) {
 		ops := bytecode.Opcode(i).Operands()
