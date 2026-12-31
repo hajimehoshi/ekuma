@@ -519,6 +519,36 @@ func TestSuspendedGeneratorReleasesExtraArgs(t *testing.T) {
 	evalHelperTestScript(t, cx, "extra-eval-annexb2.js", `
 		if (g5.next().value !== 5) throw new Error("unexpected eval Annex B arguments return");
 	`)
+
+	// 6. Non-strict generator with lazy arguments overwritten before yield and a post-yield
+	// direct eval releases gen.extra at suspension without needing eval to reference arguments.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-eval-post-yield-overwritten.js", `
+		function* genEvalPostYieldOverwritten(a) {
+			arguments = 1;
+			yield a;
+			let x = eval("2");
+			return x + eval("arguments");
+		}
+		var g6 = genEvalPostYieldOverwritten(6, track({ big: 11 }), track({ big: 12 }));
+		if (g6.next().value !== 6) throw new Error("unexpected post-yield overwritten arguments yield");
+	`)
+	waitForAllWeakNil(t, tracked, "extra args when lazy arguments overwritten before yield with post-yield eval")
+	evalHelperTestScript(t, cx, "extra-eval-post-yield-overwritten2.js", `
+		if (g6.next().value !== 3) throw new Error("unexpected post-yield overwritten arguments return");
+	`)
+
+	// 7. Non-strict generator with lazy arguments not overwritten before yield still preserves
+	// extra args for a post-yield direct eval that reads arguments.
+	evalHelperTestScript(t, cx, "extra-eval-post-yield-live.js", `
+		function* genEvalPostYieldLive(a) {
+			yield a;
+			return eval("arguments[1]");
+		}
+		var g7 = genEvalPostYieldLive(7, 77);
+		if (g7.next().value !== 7) throw new Error("unexpected post-yield live arguments yield");
+		if (g7.next().value !== 77) throw new Error("unexpected post-yield live arguments return");
+	`)
 }
 
 func TestForInDeletedKeysNotRetainedAcrossProto(t *testing.T) {

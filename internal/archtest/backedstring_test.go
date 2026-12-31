@@ -103,7 +103,6 @@ var builderStringReturnAllow = map[string]string{
 	"parser.parser.scanIdentName":            "builds escaped identifier name during parsing",
 	"parser.parser.stripUnderscores":         "strips numeric separator underscores during parsing",
 	"poll.StringBuilder.String":              "StringBuilder.String method itself",
-	"runtime/engine.requestKey":              "builds internal map key for module request cache",
 	"wtf8.Buffer.String":                     "Buffer.String method itself",
 	"wtf8.Builder.OwnString":                 "Builder.OwnString method itself",
 	"wtf8.Builder.String":                    "Builder.String method itself",

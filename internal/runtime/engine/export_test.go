@@ -1317,9 +1317,9 @@ func RemoveDeadToken(r *FinalizationRegistry, poller poll.Poller, w weak.Pointer
 	r.removeDeadToken(poller, w)
 }
 
-// RequestKeyForTest calls requestKey for testing allocation polling.
-func RequestKeyForTest(p poll.Poller, r ModuleRequest) string {
-	return requestKey(p, r)
+// HashModuleRequestForTest calls hashModuleRequest for testing polling.
+func HashModuleRequestForTest(p poll.Poller, r ModuleRequest) uint64 {
+	return hashModuleRequest(p, r)
 }
 
 // FinalizationRegistryConsistent checks internal invariants of r's cells, targets, and tokens maps.

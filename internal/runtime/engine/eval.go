@@ -146,8 +146,21 @@ func (ag *agent) insertHotCodeCache(poller poll.Poller, e codeCacheEntry) {
 // cx must be the context of the realm of k, and script the ScriptOrModule of k.
 func (cx *ExecutionContext) getCodeCache(k codeCacheKey, script *scriptOrModule) *heap.FuncProto {
 	c := &cx.codeCache
+	if !c.hasEntries() {
+		return nil
+	}
+	n := len(k.params) + len(k.body)
+	if n >= poll.WorkThreshold {
+		poll.Work(cx, n)
+	}
 	e, ok := c.hot[k]
 	if !ok {
+		if len(c.cold) == 0 {
+			return nil
+		}
+		if n >= poll.WorkThreshold {
+			poll.Work(cx, n)
+		}
 		if e, ok = c.cold[k]; !ok {
 			return nil
 		}
@@ -546,16 +559,20 @@ func (cx *ExecutionContext) createLazyArguments(fr *frame, es *bytecode.EvalScop
 		}
 		reg = es.Vars[i].Index
 	}
+	regs := cx.frameRegs(fr)
+	if heap.ValueRawObject(regs[reg]) != tdzObject {
+		if fr.gen != nil {
+			fr.gen.extra = nil
+		}
+		return
+	}
 	for i, d := range p.Upvals {
 		cx.PollAt(int64(i))
 		if !(d.EnvDepth == 0 && d.Local && d.Index == reg || d.EnvDepth == 1 && d.Index < 0) {
 			continue
 		}
 		cx.FinishPollAt(int64(i + 1))
-		regs := cx.frameRegs(fr)
-		if heap.ValueRawObject(regs[reg]) == tdzObject {
-			regs[reg] = heap.RawObjectValue(cx.newArguments(fr, true))
-		}
+		regs[reg] = heap.RawObjectValue(cx.newArguments(fr, true))
 		if fr.gen != nil {
 			fr.gen.extra = nil
 		}
@@ -631,25 +648,25 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 	}
 	if es.Bindings != nil {
 		var seenPriv map[string]struct{}
-		var steps int64
+		var pacer poll.Pacer
 		for node := es.Bindings; node != nil; node = node.Parent {
-			cx.PollAt(steps)
-			steps++
+			pacer.Step(cx)
 			for _, v := range node.Vars {
-				cx.PollAt(steps)
-				steps++
+				pacer.Step(cx)
 				if name, ok := strings.CutPrefix(v.Name, "#"); ok {
 					if seenPriv == nil {
 						seenPriv = map[string]struct{}{}
 					}
+					pacer.Steps(cx, len(name))
 					if _, dup := seenPriv[name]; !dup {
+						pacer.Steps(cx, len(name))
 						seenPriv[name] = struct{}{}
 						opts.PrivateNames = poll.Append(cx, opts.PrivateNames, name)
 					}
 				}
 			}
 		}
-		cx.FinishPollAt(steps)
+		pacer.Flush(cx)
 	} else {
 		for i, v := range es.Vars {
 			cx.PollAt(int64(i))
@@ -920,11 +937,10 @@ func (cx *ExecutionContext) CreateDynamicFunction(kind functionKind, args []heap
 		}
 		fp = cx.getCodeCache(k, script)
 	}
-	if fp != nil {
-		if heap.PollerInterrupted(&cx.space.Poller) {
-			cx.Poll()
-		}
-	} else {
+	if heap.PollerInterrupted(&cx.space.Poller) {
+		cx.Poll()
+	}
+	if fp == nil {
 		bc, err := cx.compileFunction("<anonymous>", params, body, pkind)
 		if err != nil {
 			cx.throwCompileError("<anonymous>", err)

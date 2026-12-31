@@ -4,9 +4,10 @@
 package engine
 
 import (
+	"encoding/binary"
 	"errors"
+	"hash/maphash"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
@@ -33,9 +34,14 @@ type scriptOrModule struct {
 	// realm is the [[Realm]] of the script or module, or the realm itself.
 	realm *realm
 
-	// loaded is the [[LoadedModules]], by requestKey.
+	// loaded is the [[LoadedModules]], indexed by a polled 64-bit hash of the ModuleRequest.
 	//ekuma:retention-policy spec [[LoadedModules]] table; lifetime matches owning script or module
-	loaded map[string]*Module
+	loaded map[uint64][]loadedModuleEntry
+}
+
+type loadedModuleEntry struct {
+	req    ModuleRequest
+	module *Module
 }
 
 func (s *scriptOrModule) realmPart() *heap.RealmPart {
@@ -51,24 +57,82 @@ type ModuleRequest struct {
 	Attributes []bytecode.ImportAttribute
 }
 
-// requestKey returns the key of r in [[LoadedModules]]: requests are equal when their keys are.
-func requestKey(p poll.Poller, r ModuleRequest) string {
-	var b poll.StringBuilder
-	var pacer poll.Pacer
-	var lenBuf [24]byte
-	add := func(s wtf8.String) {
-		b.Write(p, strconv.AppendInt(lenBuf[:0], int64(len(s)), 10))
-		b.AppendByte(p, ':')
-		b.WriteString(p, string(s))
+var moduleRequestSeed = maphash.MakeSeed()
+
+func writeModuleRequestHashString(p poll.Poller, h *maphash.Hash, s wtf8.String) {
+	var lenBuf [8]byte
+	binary.LittleEndian.PutUint64(lenBuf[:], uint64(len(s)))
+	h.Write(lenBuf[:])
+	for chunk := range wtf8.Chunks(p, s, poll.Interval) {
+		h.WriteString(string(chunk))
 	}
-	add(r.Specifier)
+}
+
+// hashModuleRequest hashes r with periodic polling over long specifiers and attribute strings.
+func hashModuleRequest(p poll.Poller, r ModuleRequest) uint64 {
+	var h maphash.Hash
+	h.SetSeed(moduleRequestSeed)
+	writeModuleRequestHashString(p, &h, r.Specifier)
+	var countBuf [8]byte
+	binary.LittleEndian.PutUint64(countBuf[:], uint64(len(r.Attributes)))
+	h.Write(countBuf[:])
+	var pacer poll.Pacer
 	for _, a := range r.Attributes {
 		pacer.Step(p)
-		add(a.Key)
-		add(a.Value)
+		writeModuleRequestHashString(p, &h, a.Key)
+		writeModuleRequestHashString(p, &h, a.Value)
 	}
 	pacer.Flush(p)
-	return b.String()
+	return h.Sum64()
+}
+
+func equalModuleRequest(p poll.Poller, a, b ModuleRequest) bool {
+	if len(a.Attributes) != len(b.Attributes) || !wtf8.Equal(p, a.Specifier, b.Specifier) {
+		return false
+	}
+	var pacer poll.Pacer
+	for i := range a.Attributes {
+		pacer.Step(p)
+		if !wtf8.Equal(p, a.Attributes[i].Key, b.Attributes[i].Key) ||
+			!wtf8.Equal(p, a.Attributes[i].Value, b.Attributes[i].Value) {
+			pacer.Flush(p)
+			return false
+		}
+	}
+	pacer.Flush(p)
+	return true
+}
+
+func findLoadedModule(p poll.Poller, entries []loadedModuleEntry, req ModuleRequest) *Module {
+	var pacer poll.Pacer
+	for i := range entries {
+		pacer.Step(p)
+		if equalModuleRequest(p, entries[i].req, req) {
+			pacer.Flush(p)
+			return entries[i].module
+		}
+	}
+	pacer.Flush(p)
+	return nil
+}
+
+func cloneModuleRequest(p poll.Poller, r ModuleRequest) ModuleRequest {
+	out := ModuleRequest{
+		Specifier: wtf8.Clone(p, r.Specifier),
+	}
+	if len(r.Attributes) > 0 {
+		out.Attributes = poll.MakeSlice[bytecode.ImportAttribute](p, len(r.Attributes))
+		var pacer poll.Pacer
+		for i, a := range r.Attributes {
+			pacer.Step(p)
+			out.Attributes[i] = bytecode.ImportAttribute{
+				Key:   wtf8.Clone(p, a.Key),
+				Value: wtf8.Clone(p, a.Value),
+			}
+		}
+		pacer.Flush(p)
+	}
+	return out
 }
 
 // hostLoadImportedModuleFunc implements HostLoadImportedModule synchronously: it returns the
@@ -527,8 +591,8 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 	if len(ref.loaded) == 0 && cx.modules.load == nil {
 		return nil, cx.NewError(ErrorKindType, "cannot import '"+wtf8.DisplayUTF8(req.Specifier)+"': there is no module loader"), false
 	}
-	k := requestKey(cx, req)
-	if m := ref.loaded[k]; m != nil {
+	h := hashModuleRequest(cx, req)
+	if m := findLoadedModule(cx, ref.loaded[h], req); m != nil {
 		return m, heap.Undefined, true
 	}
 	if cx.modules.load == nil {
@@ -549,16 +613,19 @@ func (cx *ExecutionContext) loadImportedModule(ref *scriptOrModule, req ModuleRe
 	if crossesShadowRealm(r, m.ref.realm) {
 		return nil, cx.NewError(ErrorKindType, "cannot import module from another realm across a ShadowRealm boundary"), false
 	}
-	if prev := ref.loaded[k]; prev != nil {
+	if prev := findLoadedModule(cx, ref.loaded[h], req); prev != nil {
 		if prev != m {
 			return nil, cx.NewError(ErrorKindType, "module loader returned a different module for '"+wtf8.DisplayUTF8(req.Specifier)+"'"), false
 		}
 		return prev, heap.Undefined, true
 	}
 	if ref.loaded == nil {
-		ref.loaded = map[string]*Module{}
+		ref.loaded = map[uint64][]loadedModuleEntry{}
 	}
-	ref.loaded[k] = m
+	ref.loaded[h] = poll.Append(cx, ref.loaded[h], loadedModuleEntry{
+		req:    cloneModuleRequest(cx, req),
+		module: m,
+	})
 	return m, heap.Undefined, true
 }
 

@@ -180,7 +180,7 @@ func TestModuleEvalAllocPolling(t *testing.T) {
 	})
 }
 
-func TestRequestKeyAllocPolling(t *testing.T) {
+func TestHashModuleRequestPolling(t *testing.T) {
 	val := wtf8.String(strings.Repeat("v", 512))
 	attrCount := max(16, (poll.AllocLimit[byte]()+1)/len(val)+4)
 	attrs := make([]bytecode.ImportAttribute, attrCount)
@@ -197,12 +197,12 @@ func TestRequestKeyAllocPolling(t *testing.T) {
 
 	t.Run("Watchdog", func(t *testing.T) {
 		cx, host := engine.NewExecutionContext(nil)
-		var key string
+		var h uint64
 		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
-			key = engine.RequestKeyForTest(engine.PollerOf(cx), req)
+			h = engine.HashModuleRequestForTest(engine.PollerOf(cx), req)
 		})
-		if key == "" {
-			t.Error("requestKey returned empty string")
+		if h == 0 {
+			t.Error("hashModuleRequest returned 0")
 		}
 		if polls == 0 {
 			t.Error("polls = 0, want > 0")
@@ -211,7 +211,7 @@ func TestRequestKeyAllocPolling(t *testing.T) {
 
 	t.Run("Interrupt", func(t *testing.T) {
 		cx, host := engine.NewExecutionContext(nil)
-		cause := errors.New("requestKey poll budget")
+		cause := errors.New("hashModuleRequest poll budget")
 		var gotErr error
 		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
 			defer func() {
@@ -219,10 +219,219 @@ func TestRequestKeyAllocPolling(t *testing.T) {
 					gotErr = cx.RecoverInterrupt(r)
 				}
 			}()
-			_ = engine.RequestKeyForTest(engine.PollerOf(cx), req)
+			_ = engine.HashModuleRequestForTest(engine.PollerOf(cx), req)
 		})
 		if !errors.Is(gotErr, cause) {
-			t.Errorf("requestKey interrupt error = %v (polls=%d), want %v", gotErr, polls, cause)
+			t.Errorf("hashModuleRequest interrupt error = %v (polls=%d), want %v", gotErr, polls, cause)
+		}
+	})
+}
+
+func evalScriptForPollTest(cx *engine.ExecutionContext, name, src string) (heap.Value, error) {
+	u, err := engine.ParseUnboundScript(nil, cx.UnicodeVersion(), name, src)
+	if err != nil {
+		return heap.Undefined, err
+	}
+	v, _, err := cx.BindScript(u).ScriptEvaluation()
+	return v, err
+}
+
+func TestLoadImportedModulePolling(t *testing.T) {
+	hugeSpec := strings.Repeat("m", poll.Interval*2+17)
+
+	newVM := func(t *testing.T) (*engine.ExecutionContext, *engine.Host, *int) {
+		t.Helper()
+		cx, host := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		var loads int
+		engine.SetModuleLoaderForTest(cx, func(_ *engine.ExecutionContext, _ *engine.Module, _ string, _ *engine.ExecutionContext, req engine.ModuleRequest) (*engine.Module, error) {
+			loads++
+			if string(req.Specifier) != hugeSpec {
+				return nil, fmt.Errorf("unexpected specifier len %d", len(req.Specifier))
+			}
+			if len(req.Attributes) > 0 && string(req.Attributes[0].Key) == "type" && string(req.Attributes[0].Value) == "json" {
+				return cx.ParseModule(nil, "huge-json.mjs", "export default 'json';", nil)
+			}
+			return cx.ParseModule(nil, "huge.mjs", "export default 'js';", nil)
+		})
+		return cx, host, &loads
+	}
+
+	t.Run("SemanticsAndWatchdog", func(t *testing.T) {
+		cx, host, loads := newVM(t)
+		src := fmt.Sprintf(`
+			const spec = %q;
+			globalThis.res = Promise.all([
+				import(spec),
+				import(spec),
+				import(spec, { with: { type: "json" } }),
+			]).then(([a, b, c]) => (a === b ? "same" : "diff") + ":" + a.default + ":" + c.default);
+		`, hugeSpec)
+		u, err := engine.ParseUnboundScript(nil, cx.UnicodeVersion(), "dyn-import.js", src)
+		if err != nil {
+			t.Fatalf("ParseUnboundScript: %v", err)
+		}
+		script := cx.BindScript(u)
+		var evalErr error
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			if _, _, evalErr = script.ScriptEvaluation(); evalErr == nil {
+				_, evalErr = host.AwaitJobs()
+			}
+		})
+		if evalErr != nil {
+			t.Fatalf("ScriptEvaluation/AwaitJobs: %v", evalErr)
+		}
+		if polls == 0 {
+			t.Error("polls = 0, want > 0")
+		}
+		if *loads != 2 {
+			t.Errorf("loader calls = %d, want 2 (cached same request, distinct attributes)", *loads)
+		}
+		if _, err := evalScriptForPollTest(cx, "check.js", `var out; res.then(v => { out = v; });`); err != nil {
+			t.Fatalf("check.js: %v", err)
+		}
+		if _, err := host.AwaitJobs(); err != nil {
+			t.Fatalf("AwaitJobs: %v", err)
+		}
+		val, err := evalScriptForPollTest(cx, "read.js", `out`)
+		if err != nil {
+			t.Fatalf("read.js: %v", err)
+		}
+		if string(val.String()) != "same:js:json" {
+			t.Errorf("result = %q, want %q", val.String(), "same:js:json")
+		}
+	})
+
+	t.Run("Interrupt", func(t *testing.T) {
+		cx, host, _ := newVM(t)
+		setup := fmt.Sprintf(`globalThis.hugeSpec = %q;`, hugeSpec)
+		if _, err := evalScriptForPollTest(cx, "setup.js", setup); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		if _, err := evalScriptForPollTest(cx, "prime.js", `import(hugeSpec);`); err != nil {
+			t.Fatalf("prime: %v", err)
+		}
+		if _, err := host.AwaitJobs(); err != nil {
+			t.Fatalf("prime AwaitJobs: %v", err)
+		}
+		u, err := engine.ParseUnboundScript(nil, cx.UnicodeVersion(), "cached-import.js", `import(hugeSpec);`)
+		if err != nil {
+			t.Fatalf("ParseUnboundScript: %v", err)
+		}
+		script := cx.BindScript(u)
+		cause := errors.New("loadImportedModule poll budget")
+		var evalErr error
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			_, _, evalErr = script.ScriptEvaluation()
+		})
+		if !errors.Is(evalErr, cause) {
+			t.Errorf("cached import error = %v (polls=%d), want %v", evalErr, polls, cause)
+		}
+	})
+}
+
+func TestCodeCacheLookupPolling(t *testing.T) {
+	t.Run("LargeKeyInterrupt", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		// Body size between poll.Interval (64 KiB) and maxFuncCacheSource (128 KiB).
+		body := "/*" + strings.Repeat("x", poll.Interval+1024) + "*/return 1;"
+		setup := fmt.Sprintf(`globalThis.bigBody = %q; new Function(bigBody);`, body)
+		if _, err := evalScriptForPollTest(cx, "setup.js", setup); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		u, err := engine.ParseUnboundScript(nil, cx.UnicodeVersion(), "lookup.js", `new Function(bigBody);`)
+		if err != nil {
+			t.Fatalf("ParseUnboundScript: %v", err)
+		}
+		script := cx.BindScript(u)
+		cause := errors.New("code cache lookup poll budget")
+		var evalErr error
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			_, _, evalErr = script.ScriptEvaluation()
+		})
+		if !errors.Is(evalErr, cause) {
+			t.Errorf("cached Function lookup error = %v (polls=%d), want %v", evalErr, polls, cause)
+		}
+	})
+
+	t.Run("CumulativeMediumKeyWork", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		// Body size between poll.WorkThreshold (1 KiB) and poll.Interval (64 KiB).
+		body := "/*" + strings.Repeat("y", 16<<10) + "*/return 1;"
+		setup := fmt.Sprintf(`globalThis.medBody = %q; new Function(medBody);`, body)
+		if _, err := evalScriptForPollTest(cx, "setup.js", setup); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		u, err := engine.ParseUnboundScript(nil, cx.UnicodeVersion(), "loop.js", `
+			for (let i = 0; i < 8; i++) {
+				new Function(medBody);
+			}
+		`)
+		if err != nil {
+			t.Fatalf("ParseUnboundScript: %v", err)
+		}
+		script := cx.BindScript(u)
+		var evalErr error
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			_, _, evalErr = script.ScriptEvaluation()
+		})
+		if evalErr != nil {
+			t.Errorf("loop.js: %v", evalErr)
+		}
+		if polls == 0 {
+			t.Error("polls = 0, want > 0 for cumulative 128 KiB code-cache lookups")
+		}
+	})
+}
+
+func TestCompileEvalPrivateNamesPolling(t *testing.T) {
+	cx, host := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	longPriv := "#" + strings.Repeat("p", poll.Interval+1024)
+	setup := fmt.Sprintf(`
+		class C {
+			%s = 1;
+			m(code) { return eval(code); }
+		}
+		globalThis.inst = new C();
+	`, longPriv)
+	if _, err := evalScriptForPollTest(cx, "setup.js", setup); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	t.Run("Watchdog", func(t *testing.T) {
+		u, err := engine.ParseUnboundScript(nil, cx.UnicodeVersion(), "eval.js", `inst.m("1 + 1")`)
+		if err != nil {
+			t.Fatalf("ParseUnboundScript: %v", err)
+		}
+		script := cx.BindScript(u)
+		var evalErr error
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			_, _, evalErr = script.ScriptEvaluation()
+		})
+		if evalErr != nil {
+			t.Errorf("eval.js: %v", evalErr)
+		}
+		if polls == 0 {
+			t.Error("polls = 0, want > 0 for long private name in compileEval")
+		}
+	})
+
+	t.Run("Interrupt", func(t *testing.T) {
+		u, err := engine.ParseUnboundScript(nil, cx.UnicodeVersion(), "eval-interrupt.js", `inst.m("2 + 2")`)
+		if err != nil {
+			t.Fatalf("ParseUnboundScript: %v", err)
+		}
+		script := cx.BindScript(u)
+		cause := errors.New("compileEval private name poll budget")
+		var evalErr error
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			_, _, evalErr = script.ScriptEvaluation()
+		})
+		if !errors.Is(evalErr, cause) {
+			t.Errorf("compileEval interrupt error = %v (polls=%d), want %v", evalErr, polls, cause)
 		}
 	})
 }
