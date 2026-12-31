@@ -109,7 +109,7 @@ func arrayFromAsync(cx *engine.ExecutionContext, this value.Value, args []value.
 	}
 	items := arg(args, 0)
 	custom := this.IsCallable() && cx.IsConstructor(this.Object())
-	cx.IfAbruptRejectPromise(pc, func() {
+	if e, ok := cx.Completion(func() {
 		if !s.mapper.IsUndefined() && !s.mapper.IsCallable() {
 			cx.ThrowTypeError(cx.DisplayString(s.mapper) + " is not a function")
 		}
@@ -138,19 +138,48 @@ func arrayFromAsync(cx *engine.ExecutionContext, this value.Value, args []value.
 			s.array = cx.ArrayCreate(uint32(s.length), cx.Intrinsic(value.IntrinsicArrayPrototype))
 		}
 		s.stepArrayLike(cx)
-	})
+	}); !ok {
+		s.reject(cx, e)
+	}
 	return pc.Promise()
 }
 
-// reject rejects the promise with e.
+// clear drops retained object and value references once the operation settles.
+func (s *fromAsync) clear() {
+	s.pc = nil
+	s.array = nil
+	s.mapper = value.Undefined
+	s.thisArg = value.Undefined
+	s.it = value.Undefined
+	s.next = value.Undefined
+	s.arrayLike = nil
+}
+
+// resolve resolves the promise with v and clears retained state.
+func (s *fromAsync) resolve(cx *engine.ExecutionContext, v value.Value) {
+	pc := s.pc
+	s.clear()
+	cx.ResolveCapability(pc, v)
+}
+
+// reject rejects the promise with e and clears retained state.
 func (s *fromAsync) reject(cx *engine.ExecutionContext, e value.Value) {
-	cx.RejectCapability(s.pc, e)
+	pc := s.pc
+	s.clear()
+	cx.RejectCapability(pc, e)
 }
 
 // closeAndReject closes the iterator and then rejects the promise with e, as
 // IfAbruptCloseAsyncIterator does.
 func (s *fromAsync) closeAndReject(cx *engine.ExecutionContext, e value.Value) {
-	cx.AsyncIteratorClose(s.it, e, true, func(cx *engine.ExecutionContext, v value.Value, thrown bool) {
+	it := s.it
+	s.array = nil
+	s.mapper = value.Undefined
+	s.thisArg = value.Undefined
+	s.it = value.Undefined
+	s.next = value.Undefined
+	s.arrayLike = nil
+	cx.AsyncIteratorClose(it, e, true, func(cx *engine.ExecutionContext, v value.Value, thrown bool) {
 		s.reject(cx, v)
 	})
 }
@@ -187,7 +216,7 @@ func (s *fromAsync) onNext(cx *engine.ExecutionContext, r value.Value, rejected 
 		return
 	}
 	if done {
-		cx.ResolveCapability(s.pc, value.ObjectValue(s.array))
+		s.resolve(cx, value.ObjectValue(s.array))
 		return
 	}
 	if s.mapper.IsUndefined() {
@@ -231,7 +260,7 @@ func (s *fromAsync) define(cx *engine.ExecutionContext, v value.Value) {
 func (s *fromAsync) stepArrayLike(cx *engine.ExecutionContext) {
 	if s.k >= s.length {
 		setLength(cx, s.array, s.length)
-		cx.ResolveCapability(s.pc, value.ObjectValue(s.array))
+		s.resolve(cx, value.ObjectValue(s.array))
 		return
 	}
 	v := getAt(cx, s.arrayLike, s.k)
@@ -239,24 +268,32 @@ func (s *fromAsync) stepArrayLike(cx *engine.ExecutionContext) {
 }
 
 func (s *fromAsync) onArrayLikeValue(cx *engine.ExecutionContext, v value.Value, rejected bool) {
-	cx.IfAbruptRejectPromise(s.pc, func() {
-		if rejected {
-			cx.Throw(v)
-		}
+	if rejected {
+		s.reject(cx, v)
+		return
+	}
+	if e, ok := cx.Completion(func() {
 		if s.mapper.IsUndefined() {
 			s.defineArrayLike(cx, v)
 			return
 		}
 		mapped := cx.Call(s.mapper.Object(), s.thisArg, v, value.Number(float64(s.k)))
-		cx.Await(mapped, func(cx *engine.ExecutionContext, v value.Value, rejected bool) {
-			cx.IfAbruptRejectPromise(s.pc, func() {
-				if rejected {
-					cx.Throw(v)
-				}
-				s.defineArrayLike(cx, v)
-			})
-		})
-	})
+		cx.Await(mapped, s.onArrayLikeMapped)
+	}); !ok {
+		s.reject(cx, e)
+	}
+}
+
+func (s *fromAsync) onArrayLikeMapped(cx *engine.ExecutionContext, v value.Value, rejected bool) {
+	if rejected {
+		s.reject(cx, v)
+		return
+	}
+	if e, ok := cx.Completion(func() {
+		s.defineArrayLike(cx, v)
+	}); !ok {
+		s.reject(cx, e)
+	}
 }
 
 func (s *fromAsync) defineArrayLike(cx *engine.ExecutionContext, v value.Value) {
