@@ -17,18 +17,21 @@ import (
 // categoryOrder are the plural categories in the order of ECMA-402.
 var categoryOrder = []string{"zero", "one", "two", "few", "many", "other"}
 
-// lookupKey returns the matching locale key and data of m for the CLDR locale l: that of l,
-// one of its ancestors other than the root locale, its language, or the root locale.
+// lookupKey returns the matching locale key and data of m for the CLDR locale l using
+// the standalone CLDR plurals parent chain (right-to-left subtag truncation to "und").
 func lookupKey(m cldr.Map, l locale.CLDR) (locale.CLDR, string, bool) {
-	//ekuma:bounded-loop walks resolved CLDR locale parent chain (at most ~4 steps)
-	for p, ok := l, true; ok && p != "und"; p, ok = locale.Parent(p) {
-		if v, ok := m.Lookup(string(p)); ok {
-			return p, v, true
+	s := string(l)
+	//ekuma:bounded-loop walks truncated CLDR locale subtags (at most ~4 steps)
+	for s != "" && s != "und" {
+		if v, ok := m.Lookup(s); ok {
+			return locale.CLDR(s), v, true
 		}
-	}
-	lang, _, _ := strings.Cut(string(l), "-")
-	if v, ok := m.Lookup(lang); ok {
-		return locale.CLDR(lang), v, true
+		//ekuma:bounded-stdlib strips subtags from a resolved CLDR locale tag
+		i := strings.LastIndexByte(s, '-')
+		if i < 0 {
+			break
+		}
+		s = s[:i]
 	}
 	if v, ok := m.Lookup("und"); ok {
 		return "und", v, true
