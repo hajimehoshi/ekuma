@@ -126,6 +126,9 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 		}
 		s.order = append(s.order, key)
 		s.count++
+		if !s.hasLargeIndex && isLargeIndexKey(key) {
+			s.hasLargeIndex = true
+		}
 	} else {
 		if poll.Enabled[P]() && !sp.builtins.building && ObjectSlotCount(o) == o.slotRoom() {
 			poll.BeforeAllocFor[Value](p, max(1, o.slotRoom()*2))
@@ -594,6 +597,7 @@ func RealmCloneOrdinaryObject(r *RealmPart, from *Object) (*Object, bool) {
 		return nil, false
 	}
 	ns := int(s.count)
+	r.Poller.ChargeAlloc(int(unsafe.Sizeof(plainObject{}) + uintptr(ns)*unsafe.Sizeof(Value{})))
 	if from.isPacked() {
 		if !from.isPackedNums() {
 			return nil, false
@@ -1310,14 +1314,15 @@ func SpaceRemove(sp *Space, o, key *Object) {
 	// Otherwise removing a property moves the later ones, so the object gets a shape that no
 	// inline cache has seen.
 	s := &Shape{
-		id:      sp.allocShapeID(),
-		space:   old.space,
-		realm:   old.realm,
-		proto:   old.proto,
-		family:  old.family,
-		table:   poll.MakeMap[*Object, Prop](&sp.Poller, int(old.count)),
-		order:   poll.MakeSliceCap[*Object](&sp.Poller, 0, max(0, int(old.count)-1)),
-		private: true,
+		id:            sp.allocShapeID(),
+		space:         old.space,
+		realm:         old.realm,
+		proto:         old.proto,
+		family:        old.family,
+		table:         poll.MakeMap[*Object, Prop](&sp.Poller, int(old.count)),
+		order:         poll.MakeSliceCap[*Object](&sp.Poller, 0, max(0, int(old.count)-1)),
+		private:       true,
+		hasLargeIndex: old.hasLargeIndex,
 	}
 	slots := poll.MakeSliceCap[Value](&sp.Poller, 0, ObjectSlotCount(o))
 	var pacer poll.Pacer

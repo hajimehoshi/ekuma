@@ -13,6 +13,9 @@ import (
 // NewRegExpObject returns a new RegExp object with the shape s, whose only property is lastIndex,
 // and the internal state state.
 func NewRegExpObject(s *Shape, state *RegExpState) *Object {
+	if s.space != nil {
+		s.space.Poller.ChargeAlloc(int(unsafe.Sizeof(PropertyObject{}) + unsafe.Sizeof(Value{})))
+	}
 	o, slots := newTailObjectWithStorage(1)
 	o.kind = KindObject
 	o.class = ClassRegExp

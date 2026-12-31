@@ -520,3 +520,82 @@ func TestJoinStringsSeparatorScan(t *testing.T) {
 		}
 	})
 }
+
+func TestFindUnitsPollCharging(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	// Build a non-ASCII string of surrogate pairs and search for a lone low surrogate at the end
+	// so mayMatchInsidePair routes to findUnits and scans UTF-16 units with wtf8.Seek.
+	text := r.NewString(wtf8.String(strings.Repeat("\U0001F600", poll.Interval/2+64)))
+	// Lone low surrogate encoded in WTF-8 (U+DE01, which does not match U+DE00 of U+1F600).
+	sub := r.NewString(wtf8.String("\xed\xb8\x81"))
+
+	cause := errors.New("findUnits interrupted")
+	heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+	heap.PollerSetInterrupted(&r.Space.Poller, true)
+
+	sig := catchInterrupt(func() {
+		_ = text.UnitIndexOf(&r.Space.Poller, sub, 0)
+	})
+	if sig == nil || !errors.Is(sig.Cause, cause) {
+		t.Errorf("findUnits interrupt = %v, want cause %v", sig, cause)
+	}
+}
+
+func TestLargeIndexCacheScalingAndBounds(t *testing.T) {
+	t.Run("NoLargeIndexSkipsScan", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		o := heap.NewObject(heap.RealmObjectShape(r))
+		for i := range 2000 {
+			k := r.Intern(wtf8.String("p" + strconv.Itoa(i)))
+			heap.SpaceAdd(r.Space, o, k, heap.Number(float64(i)), heap.FlagsData)
+		}
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		for range 500 {
+			if _, ok := heap.LargeIndexCacheNextGEForTest(r.Space, o, int64(heap.MaxArrayIndex)+1); ok {
+				t.Fatal("unexpected large index found")
+			}
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls != 0 {
+			t.Errorf("polls = %d for 500 queries on shape with no large indices, want 0", polls)
+		}
+		if got := heap.LargeIndexCacheCountForTest(r.Space); got != 0 {
+			t.Errorf("largeIndexCache count = %d, want 0", got)
+		}
+	})
+
+	t.Run("ClearedAfterDelete", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		o := heap.NewObject(heap.RealmObjectShape(r))
+		for i := range 1000 {
+			k := r.Intern(wtf8.String("p" + strconv.Itoa(i)))
+			heap.SpaceAdd(r.Space, o, k, heap.Number(float64(i)), heap.FlagsData)
+		}
+		largeKey := r.Intern(wtf8.String(strconv.FormatInt(int64(heap.MaxArrayIndex)+10, 10)))
+		heap.SpaceAdd(r.Space, o, largeKey, heap.Number(1), heap.FlagsData)
+
+		if idx, ok := heap.LargeIndexCacheNextGEForTest(r.Space, o, int64(heap.MaxArrayIndex)+1); !ok || idx != int64(heap.MaxArrayIndex)+10 {
+			t.Fatalf("LargeIndexCacheNextGEForTest = (%d, %v), want (%d, true)", idx, ok, int64(heap.MaxArrayIndex)+10)
+		}
+		if deleted, handled := heap.SpaceDeletePlainNamed(r.Space, o, largeKey); !deleted || !handled {
+			t.Fatalf("SpaceDeletePlainNamed = (%v, %v), want (true, true)", deleted, handled)
+		}
+
+		heap.PollerResetAllocDebt(&r.Space.Poller)
+		heap.PollerStartPollWatchdog(&r.Space.Poller, 0, nil)
+		for range 500 {
+			if _, ok := heap.LargeIndexCacheNextGEForTest(r.Space, o, int64(heap.MaxArrayIndex)+1); ok {
+				t.Fatal("unexpected large index after delete")
+			}
+		}
+		polls, _ := heap.PollerStopPollWatchdog(&r.Space.Poller)
+		if polls != 0 {
+			t.Errorf("polls = %d after deleting sole large index, want 0", polls)
+		}
+		if got := heap.LargeIndexCacheCountForTest(r.Space); got != 0 {
+			t.Errorf("largeIndexCache count after delete = %d, want 0", got)
+		}
+	})
+}

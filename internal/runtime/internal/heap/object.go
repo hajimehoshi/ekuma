@@ -1079,6 +1079,9 @@ func NewSimpleInstance(finalShape *Shape, sc *simpleCtor, args []Value) *Object 
 // vals (1 <= len(vals) <= 4).
 func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 	nf := len(vals)
+	if finalShape.space != nil {
+		finalShape.space.Poller.ChargeAlloc(int(unsafe.Sizeof(plainObject{}) + uintptr(nf)*unsafe.Sizeof(Value{})))
+	}
 	if finalShape.extraSlots == 0 {
 		switch nf {
 		case 1:
@@ -1181,7 +1184,10 @@ func NewObjectLit(finalShape *Shape, vals []Value) *Object {
 // RealmNewEmptyObjectWithRoom returns a new empty ordinary object whose prototype is %Object.prototype%,
 // with room for n properties.
 func RealmNewEmptyObjectWithRoom(r *RealmPart, n int) *Object {
-	poll.BeforeAllocFor[Value](r, n)
+	r.Poller.ChargeAlloc(int(unsafe.Sizeof(plainObject{})))
+	if n > 0 {
+		poll.BeforeAllocFor[Value](r, n)
+	}
 	o, slots := newObjectWithStorage(n)
 	o.kind = KindObject
 	o.shape = r.shapes.object
@@ -1192,7 +1198,10 @@ func RealmNewEmptyObjectWithRoom(r *RealmPart, n int) *Object {
 // RealmNewOrdinaryObjectWithTailRoom returns a new empty ordinary object with an inline objectTail
 // and inline room for n named properties, avoiding a second allocation when elements are added.
 func RealmNewOrdinaryObjectWithTailRoom(r *RealmPart, n int) *Object {
-	poll.BeforeAllocFor[Value](r, n)
+	r.Poller.ChargeAlloc(int(unsafe.Sizeof(PropertyObject{})))
+	if n > 0 {
+		poll.BeforeAllocFor[Value](r, n)
+	}
 	o, slots := newTailObjectWithStorage(n)
 	o.kind = KindObject
 	o.pinned &^= pinnedElems

@@ -473,6 +473,7 @@ func (o *Object) findUnits(poller poll.Poller, sub wtf8.String, m, from int, bac
 		pattern.base = m - 1
 	}
 	text.pos = o.seek(poller, text.base)
+	var seekPace poll.Pacer
 	index := xstrings.TwoWayIndex(poller, length, m, text, pattern, func(c *cursor, i int) uint16 {
 		if backward {
 			i = -i
@@ -486,9 +487,15 @@ func (o *Object) findUnits(poller poll.Poller, sub wtf8.String, m, from int, bac
 			c.pos = wtf8.Seek(c.s, c.pos, c.pos.Unit-poll.Interval)
 			poller.Poll()
 		}
+		if d := target - c.pos.Unit; d > 0 {
+			seekPace.Steps(poller, d)
+		} else if d < 0 {
+			seekPace.Steps(poller, -d)
+		}
 		c.pos = wtf8.Seek(c.s, c.pos, target)
 		return wtf8.At(c.s, c.pos)
 	})
+	seekPace.Flush(poller)
 	if index < 0 {
 		return -1
 	}

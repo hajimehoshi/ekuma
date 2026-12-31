@@ -4,6 +4,8 @@
 package heap
 
 import (
+	"unsafe"
+
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -28,6 +30,9 @@ type closureObjectWith[U, C any] struct {
 // upvalues are nil, and the storage for its copied upvalues.
 func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 	if len(p.Upvals) == 0 && !p.IsMethod && !p.isClassConstructor {
+		if p.realm != nil {
+			p.realm.Poller.ChargeAlloc(int(unsafe.Sizeof(PropertyObject{})))
+		}
 		if p.plainFunction == nil {
 			p.plainFunction = &Function{
 				code:        p,
@@ -45,6 +50,11 @@ func NewClosure(p *FuncProto) (*Object, []Upvalue) {
 	var poller poll.Poller
 	if p.realm != nil {
 		poller = &p.realm.Poller
+		if len(p.Upvals) <= 32 && p.ncopied <= 8 {
+			p.realm.Poller.ChargeAlloc(int(unsafe.Sizeof(closureObject{}) + uintptr(len(p.Upvals))*unsafe.Sizeof((*Upvalue)(nil)) + uintptr(p.ncopied)*unsafe.Sizeof(Upvalue{})))
+		} else {
+			p.realm.Poller.ChargeAlloc(int(unsafe.Sizeof(closureObject{})))
+		}
 	}
 	o, copies := newClosureObject(poller, len(p.Upvals), p.ncopied)
 	o.kind = kindFunction

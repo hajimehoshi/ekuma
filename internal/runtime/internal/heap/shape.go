@@ -114,6 +114,10 @@ type Shape struct {
 	// property with FlagsData.
 	plainData bool
 
+	// hasLargeIndex is set when this shape may contain a canonical integer property key in
+	// [minLargeIndex, maxLargeIndex].
+	hasLargeIndex bool
+
 	// extraSlots is the number of extra property slots reserved for new instances of this shape,
 	// up to maxInstanceSlots.
 	extraSlots uint8
@@ -557,18 +561,19 @@ func shapeWithNewMode[P poll.Mode](s *Shape, p P, key *Object, flags uint8) *Sha
 		transSlot = sp.nextTransSlot
 	}
 	t := &Shape{
-		id:        sp.allocShapeID(),
-		space:     sp,
-		realm:     s.realm,
-		proto:     s.proto,
-		family:    s.family,
-		parent:    s,
-		root:      s.root,
-		key:       key,
-		flags:     flags,
-		count:     s.count + 1,
-		plainData: s.plainData && flags == FlagsData && key.kind == KindString,
-		transSlot: transSlot,
+		id:            sp.allocShapeID(),
+		space:         sp,
+		realm:         s.realm,
+		proto:         s.proto,
+		family:        s.family,
+		parent:        s,
+		root:          s.root,
+		key:           key,
+		flags:         flags,
+		count:         s.count + 1,
+		plainData:     s.plainData && flags == FlagsData && key.kind == KindString,
+		hasLargeIndex: s.hasLargeIndex || isLargeIndexKey(key),
+		transSlot:     transSlot,
 	}
 	if t.count <= smallShapeSize {
 		//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
@@ -828,8 +833,9 @@ func privateCopyBuiltMode[P poll.Mode](s *Shape, p P, exact, seal, freeze bool) 
 		family: s.family,
 		count:  s.count,
 		//ekuma:bounded-alloc shared shape bounded by PrivateShapeThreshold (128)
-		table:   make(map[*Object]Prop, hint),
-		private: true,
+		table:         make(map[*Object]Prop, hint),
+		private:       true,
+		hasLargeIndex: s.hasLargeIndex,
 	}
 	if s.count == 0 {
 		return t
@@ -955,15 +961,16 @@ func handOverMode[P poll.Mode](s *Shape, p P) *Shape {
 		poll.BeforeAllocFor[Shape](p, 1)
 	}
 	t := &Shape{
-		id:      s.space.allocShapeID(),
-		space:   s.space,
-		realm:   s.realm,
-		proto:   s.proto,
-		family:  s.family,
-		count:   s.count,
-		table:   s.table,
-		private: true,
-		order:   s.order,
+		id:            s.space.allocShapeID(),
+		space:         s.space,
+		realm:         s.realm,
+		proto:         s.proto,
+		family:        s.family,
+		count:         s.count,
+		table:         s.table,
+		private:       true,
+		hasLargeIndex: s.hasLargeIndex,
+		order:         s.order,
 	}
 	s.table = nil
 	s.order = nil
@@ -1095,22 +1102,23 @@ func (s *Shape) packedNumShape() *Shape {
 	}
 	s.space.nextShapeID++
 	ps := &Shape{
-		id:         s.space.nextShapeID,
-		space:      s.space,
-		realm:      s.realm,
-		proto:      s.proto,
-		parent:     s.parent,
-		root:       s.root,
-		key:        s.key,
-		flags:      s.flags,
-		family:     s.family,
-		enumerable: s.enumerable,
-		count:      s.count,
-		table:      s.table,
-		small:      s.small,
-		flatBased:  s.flatBased,
-		plainData:  s.plainData,
-		unpacked:   s,
+		id:            s.space.nextShapeID,
+		space:         s.space,
+		realm:         s.realm,
+		proto:         s.proto,
+		parent:        s.parent,
+		root:          s.root,
+		key:           s.key,
+		flags:         s.flags,
+		family:        s.family,
+		enumerable:    s.enumerable,
+		count:         s.count,
+		table:         s.table,
+		small:         s.small,
+		flatBased:     s.flatBased,
+		plainData:     s.plainData,
+		hasLargeIndex: s.hasLargeIndex,
+		unpacked:      s,
 	}
 	s.packedNum = ps
 	return ps

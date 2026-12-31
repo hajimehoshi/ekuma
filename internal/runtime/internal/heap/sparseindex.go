@@ -309,6 +309,10 @@ func (t *sparseIndexTree[K]) collect(p poll.Poller) []K {
 // sparseIndexCacheSlots is the maximum LRU capacity of sparseIndexCache and largeIndexCache.
 const sparseIndexCacheSlots = 64
 
+// maxIndexCacheTotal bounds the total number of cached large-index entries retained across
+// multiple shapes in largeIndexCache.
+const maxIndexCacheTotal = 1 << 18
+
 type sparseIndexEntry struct {
 	check sparseIndexCheckState
 
@@ -447,6 +451,10 @@ func (c *sparseIndexCache) insert(s *Shape, tree sparseIndexTree[uint32]) *spars
 	c.byID[s.id] = int(id)
 	c.count++
 	c.total += tree.length
+	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+	for c.count > 1 && c.total > maxIndexCacheTotal {
+		c.unlinkAndFree(c.tail)
+	}
 	return &c.entries[id-1]
 }
 
@@ -633,6 +641,13 @@ func sparseIndexCacheAdd[P poll.Mode](c *sparseIndexCache, p P, old *Shape, oldC
 		c.byID[s.id] = id
 	}
 	e.count = s.count
+	if c.count > 1 && c.total > maxIndexCacheTotal {
+		c.moveToFront(int32(id))
+		//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+		for c.count > 1 && c.total > maxIndexCacheTotal {
+			c.unlinkAndFree(c.tail)
+		}
+	}
 }
 
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
@@ -696,6 +711,14 @@ func largeStringIndex(s wtf8.String) (int64, bool) {
 		return 0, false
 	}
 	return n, true
+}
+
+func isLargeIndexKey(key *Object) bool {
+	if key == nil || key.kind != KindString {
+		return false
+	}
+	_, ok := largeStringIndex(ObjectRawString(key))
+	return ok
 }
 
 type largeIndexEntry struct {
@@ -823,6 +846,10 @@ func (c *largeIndexCache) insert(s *Shape, tree sparseIndexTree[int64]) *largeIn
 	c.byID[s.id] = int(id)
 	c.count++
 	c.total += tree.length
+	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+	for c.count > 1 && c.total > maxIndexCacheTotal {
+		c.unlinkAndFree(c.tail)
+	}
 	return &c.entries[id-1]
 }
 
@@ -840,7 +867,7 @@ func (c *largeIndexCache) sweepStale() {
 
 func (c *largeIndexCache) ensure(o *Object) *largeIndexEntry {
 	s := o.shape
-	if s.count == 0 {
+	if s.count == 0 || !s.hasLargeIndex {
 		return nil
 	}
 	if id, ok := c.byID[s.id]; ok {
@@ -902,6 +929,7 @@ func (c *largeIndexCache) ensure(o *Object) *largeIndexEntry {
 		PollerFinishPollAt(&s.space.Poller, steps)
 	}
 	if tree.length == 0 {
+		s.hasLargeIndex = false
 		return nil
 	}
 	return c.insert(s, tree)
@@ -956,6 +984,13 @@ func largeIndexCacheAdd[P poll.Mode](c *largeIndexCache, p P, old *Shape, oldCou
 		c.byID[s.id] = id
 	}
 	e.count = s.count
+	if c.count > 1 && c.total > maxIndexCacheTotal {
+		c.moveToFront(int32(id))
+		//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+		for c.count > 1 && c.total > maxIndexCacheTotal {
+			c.unlinkAndFree(c.tail)
+		}
+	}
 }
 
 // remove updates the cache for the deletion of key from the shape old, which made the shape s.
@@ -976,6 +1011,7 @@ func (c *largeIndexCache) remove(old, s *Shape, key *Object) {
 		}
 	}
 	if e.tree.length == 0 {
+		s.hasLargeIndex = false
 		c.unlinkAndFree(int32(id))
 		return
 	}

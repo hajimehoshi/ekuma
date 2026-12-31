@@ -4,6 +4,8 @@
 package heap
 
 import (
+	"unsafe"
+
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/cache"
 	"github.com/hajimehoshi/ekuma/internal/poll"
@@ -613,6 +615,9 @@ func (p *FuncProto) Prepare() {
 		p.plainReturn = len(p.code) < PollReturnCodeLen
 		if sc := p.Shortcuts; sc != nil {
 			if sc.Leaf != nil {
+				if p.realm != nil {
+					p.realm.Poller.ChargeAlloc(int(unsafe.Sizeof(LeafInfo{})))
+				}
 				d := sc.Leaf
 				li := &LeafInfo{
 					kind:   d.Kind,
@@ -660,9 +665,15 @@ func (p *FuncProto) Prepare() {
 						val:   p.resolveConstSpec(spec.Default),
 					}
 				}
+				if p.realm != nil {
+					p.realm.Poller.ChargeAlloc(int(unsafe.Sizeof(simpleCtor{})))
+				}
 				p.simpleCtor = newSimpleCtor(fields)
 			}
 			if sc.ForwardCtor != nil {
+				if p.realm != nil {
+					p.realm.Poller.ChargeAlloc(int(unsafe.Sizeof(forwardCtor{})))
+				}
 				p.forwardCtor = &forwardCtor{
 					owner:     p,
 					methodKey: p.keys[sc.ForwardCtor.MethodKey],
@@ -670,6 +681,9 @@ func (p *FuncProto) Prepare() {
 				}
 			}
 			if sc.SimpleNewWrapper != nil {
+				if p.realm != nil {
+					p.realm.Poller.ChargeAlloc(int(unsafe.Sizeof(simpleNewWrapper{})))
+				}
 				p.simpleNewWrapper = &simpleNewWrapper{
 					global:         &p.globals[sc.SimpleNewWrapper.Global],
 					site:           &p.caches[sc.SimpleNewWrapper.Site],
