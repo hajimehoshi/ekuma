@@ -28,6 +28,9 @@ func RealmFillElements(r *RealmPart, o *Object, n, start, end int64, v Value) (f
 	//ekuma:bounded-narrow start bounded by o.ElemCount() and end by denseSliceLimit
 	s, e := int(start), int(end)
 	if !o.elemsFit(int64(max(e, ObjectElemCount(o))), v.o == numberObject) {
+		if v.o != numberObject || o.flags != 0 || e <= packElemsThreshold || e < ObjectElemCount(o) {
+			return false, true
+		}
 		return false, false
 	}
 	if e > ObjectElemCount(o) {

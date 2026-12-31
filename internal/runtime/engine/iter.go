@@ -471,16 +471,22 @@ func (cx *ExecutionContext) iteratorCloseAll(its []heap.Value, pending bool) {
 	}
 }
 
-// closePlainArrayIterator materializes an array iterator at nextIndex if looking up return
-// can expose it to JavaScript.
-func (cx *ExecutionContext) closePlainArrayIterator(o *heap.Object, nextIndex uint32, pending bool) {
+// arrayIterHasNoReturn reports whether %ArrayIteratorPrototype% and its prototype chain
+// have no return property.
+func (cx *ExecutionContext) arrayIterHasNoReturn() bool {
 	if heap.RealmArrayIterFastNoReturn(&cx.realm.realmPart, heap.SpaceProtoEpoch(cx.space)) {
 		if validateExec {
 			heap.RealmCheckNoIteratorReturn(cx.realmPart)
 		}
-		return
+		return true
 	}
-	if heap.SpaceNoArrayIteratorReturn(cx.space, cx.Intrinsic(heap.IntrinsicArrayIteratorPrototype)) {
+	return heap.SpaceNoArrayIteratorReturn(cx.space, cx.Intrinsic(heap.IntrinsicArrayIteratorPrototype))
+}
+
+// closePlainArrayIterator materializes an array iterator at nextIndex if looking up return
+// can expose it to JavaScript.
+func (cx *ExecutionContext) closePlainArrayIterator(o *heap.Object, nextIndex uint32, pending bool) {
+	if cx.arrayIterHasNoReturn() {
 		return
 	}
 	it := cx.newArrayIterator(o, quiet.IterateValues, int64(nextIndex))
@@ -665,7 +671,7 @@ func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit i
 		plain := heap.RealmArrayIterationPlain(cx.realmPart, s)
 		if limit >= 0 && plain && (heap.ObjectElementsPlain(s) || (!heap.ObjectIsSparse(s) && heap.ObjectHolesAreAbsent(s))) &&
 			int64(heap.ObjectElemCount(o))+int64(heap.ObjectLength(s)) > int64(limit) {
-			if heap.RealmArrayIterFastNoReturn(&cx.realm.realmPart, heap.SpaceProtoEpoch(cx.space)) || heap.SpaceNoArrayIteratorReturn(cx.space, cx.Intrinsic(heap.IntrinsicArrayIteratorPrototype)) {
+			if cx.arrayIterHasNoReturn() {
 				cx.ThrowRangeError("too many arguments")
 			}
 		} else if limit < 0 || int64(heap.ObjectElemCount(o))+int64(heap.ObjectElemCount(s)) <= int64(limit) {
@@ -674,7 +680,9 @@ func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit i
 				case heap.FastOK:
 					return
 				case heap.FastOverflow:
-					cx.ThrowRangeError("invalid array length")
+					if cx.arrayIterHasNoReturn() {
+						cx.ThrowRangeError("invalid array length")
+					}
 				}
 			}
 			heap.RealmReserveElementsForIteration(cx.realmPart, o, s)

@@ -1099,17 +1099,16 @@ func RealmAddIndex(r *RealmPart, o *Object, i uint32, val Value, flags uint8) bo
 	if o.isPacked() {
 		var extra int
 		if flags == FlagsData && uint(i) == uint(o.elemsLen) {
-			if val.o == numberObject {
-				if o.elemsLen >= denseSliceLimit() {
-					return false
-				}
+			if val.o == numberObject && o.elemsLen < denseSliceLimit() {
 				o.appendNum(val.n)
 				if o.kind == KindArray {
 					o.length = max(o.length, i+1)
 				}
 				return true
 			}
-			extra = 1
+			if int64(o.elemsLen) < maxDenseValueSliceLen.Load() {
+				extra = 1
+			}
 		}
 		if !o.elemsFit(int64(o.elemsLen)+int64(extra), false) {
 			return false

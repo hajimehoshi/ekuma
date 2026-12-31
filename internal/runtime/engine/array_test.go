@@ -967,3 +967,129 @@ func TestSparseArrayTruncationLinear(t *testing.T) {
 		})
 	}
 }
+
+func TestSpreadFastOverflowClosesIterator(t *testing.T) {
+	prev := heap.SetMaxValueSliceLen(4)
+	defer heap.SetMaxValueSliceLen(prev)
+
+	cx := newTestContext(t)
+	v, err := runScript(cx, "spread_overflow_close.js", `
+		const iterProto = Object.getPrototypeOf([][Symbol.iterator]());
+		let closed = 0;
+		iterProto.return = function() {
+			closed++;
+			return { done: true, value: undefined };
+		};
+		let err1 = false;
+		try {
+			const s = ["a", "b", "c", "d", "e"];
+			[...s];
+		} catch (e) {
+			err1 = e instanceof RangeError;
+		}
+		let err2 = false;
+		try {
+			const s = ["a", "b", "c"];
+			["x", "y", ...s];
+		} catch (e) {
+			err2 = e instanceof RangeError;
+		}
+		delete iterProto.return;
+		let err3 = false;
+		try {
+			const s = ["a", "b", "c", "d", "e"];
+			[...s];
+		} catch (e) {
+			err3 = e instanceof RangeError;
+		}
+		err1 && err2 && err3 && closed === 2;
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if !v.IsBool() || !heap.ToBoolean(v) {
+		t.Errorf("spread FastOverflow IteratorClose check = %v, want true", v)
+	}
+}
+
+func TestDenseArrayLimitConsistency(t *testing.T) {
+	prev := heap.SetMaxValueSliceLen(20)
+	defer heap.SetMaxValueSliceLen(prev)
+
+	cx := newTestContext(t)
+	v, err := runScript(cx, "dense_limit.js", `
+		const limit = 20;
+		function assertRangeError(name, fn) {
+			try {
+				fn();
+				throw new Error(name + ": expected RangeError");
+			} catch (e) {
+				if (!(e instanceof RangeError)) {
+					throw new Error(name + ": got " + e);
+				}
+			}
+		}
+		function makeBoxedAtLimit() {
+			const a = [];
+			for (let i = 0; i < limit; i++) a[i] = "x" + i;
+			return a;
+		}
+
+		// Direct element writes and defineProperty consistently transition to sparse storage past the dense limit.
+		{
+			const a = makeBoxedAtLimit();
+			a[limit] = "i";
+			if (a.length !== limit + 1 || a[limit] !== "i") throw new Error("index write");
+		}
+		{
+			const a = makeBoxedAtLimit();
+			Object.defineProperty(a, limit, { value: "i", writable: true, enumerable: true, configurable: true });
+			if (a.length !== limit + 1 || a[limit] !== "i") throw new Error("defineProperty");
+		}
+
+		// Dense bulk push, fill, and dense array builders consistently throw RangeError past the dense limit.
+		assertRangeError("push", () => { const a = makeBoxedAtLimit(); a.push("i"); });
+		assertRangeError("fill", () => new Array(limit + 1).fill("x"));
+		assertRangeError("concat", () => { const a = makeBoxedAtLimit(); a.concat(["i"]); });
+		assertRangeError("spread", () => { const a = makeBoxedAtLimit(); [...a, "i"]; });
+		assertRangeError("Array.from", () => Array.from({ length: limit + 1 }, (_, i) => "x" + i));
+		assertRangeError("toReversed", () => new Array(limit + 1).fill("x", 1).toReversed());
+		assertRangeError("toSpliced", () => makeBoxedAtLimit().toSpliced(0, 0, "z"));
+
+		// Sparse high-index assignment remains allowed.
+		const sparse = [];
+		sparse[100] = "ok";
+		if (sparse[100] !== "ok" || sparse.length !== 101) throw new Error("sparse");
+
+		// Non-extensible and frozen-length arrays at the limit still refuse writes with TypeError.
+		const frozen = Object.preventExtensions(makeBoxedAtLimit());
+		(() => {
+			"use strict";
+			try {
+				frozen[limit] = "i";
+				throw new Error("frozen: expected TypeError");
+			} catch (e) {
+				if (!(e instanceof TypeError)) throw new Error("frozen: got " + e);
+			}
+		})();
+		const lockedLen = makeBoxedAtLimit();
+		Object.defineProperty(lockedLen, "length", { writable: false });
+		(() => {
+			"use strict";
+			try {
+				lockedLen[limit] = "i";
+				throw new Error("lockedLen: expected TypeError");
+			} catch (e) {
+				if (!(e instanceof TypeError)) throw new Error("lockedLen: got " + e);
+			}
+		})();
+
+		true;
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if !v.IsBool() || !heap.ToBoolean(v) {
+		t.Errorf("dense array limit consistency = %v, want true", v)
+	}
+}

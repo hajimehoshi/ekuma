@@ -778,11 +778,8 @@ func ObjectElemOverflows(o *Object, i uint32, v Value, flags uint8) bool {
 
 func (o *Object) packedElemOverflows(i uint32, v Value, flags uint8) bool {
 	n := int64(o.elemsLen)
-	if flags == FlagsData && v.o == numberObject && int64(i) <= n {
-		return int64(i) >= int64(denseSliceLimit())
-	}
-	if int64(i) == n {
-		n++
+	if flags == FlagsData && v.o == numberObject && (int64(i) < n || int64(i) == n && n < int64(denseSliceLimit())) {
+		return false
 	}
 	return n > maxDenseValueSliceLen.Load()
 }
