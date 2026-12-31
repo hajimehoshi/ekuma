@@ -470,6 +470,12 @@ func (r *FinalizationRegistry) Register(poller poll.Poller, target, held, token 
 		r.targets.BeforeSet(poller)
 	}
 	r.cells.BeforeSet(poller)
+	if !token.IsUndefined() && len(ids) == cap(ids) {
+		poll.BeforeAllocFor[uint64](poller, max(1, cap(ids)*2))
+	}
+	if len(tids) == cap(tids) {
+		poll.BeforeAllocFor[uint64](poller, max(1, cap(tids)*2))
+	}
 
 	r.lastID++
 	id := r.lastID

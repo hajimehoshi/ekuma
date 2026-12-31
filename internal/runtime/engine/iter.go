@@ -798,6 +798,7 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 				if steps > 0 {
 					cx.FinishPollAt(steps)
 				}
+				cx.PollStep()
 				return cx.indexString(i), true
 			}
 			cx.PollAt(steps)
@@ -810,6 +811,7 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 			}
 			if d.Enumerable() {
 				cx.FinishPollAt(steps)
+				cx.PollStep()
 				return cx.indexString(i), true
 			}
 		}
@@ -836,6 +838,10 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 				continue
 			}
 			if it.visited != nil {
+				poll.BeforeAllocFor[struct {
+					key   heap.PropKey
+					value struct{}
+				}](cx, 1)
 				it.visited[k] = struct{}{}
 			}
 			if !d.enumerable {
@@ -845,6 +851,7 @@ func (cx *ExecutionContext) forInNext(o *heap.Object) (heap.Value, bool) {
 			if steps > 0 {
 				cx.FinishPollAt(steps)
 			}
+			cx.PollStep()
 			return cx.KeyValue(k), true
 		}
 		cx.forInNextObject(it)
@@ -959,7 +966,7 @@ func (ag *agent) forInVisitReceiver(it *forIn) {
 		it.missing = slices.Clip(poll.ShrinkSlice(&ag.Poller, it.missing[:n], 64))
 	}
 	if len(it.visited) == 0 && len(it.keys) > 0 {
-		it.visited = make(map[heap.PropKey]struct{})
+		it.visited = poll.MakeMap[heap.PropKey, struct{}](&ag.Poller, 0)
 	} else if len(it.keys) > 64 && len(it.visited)*4 <= len(it.keys) {
 		shrunk := poll.MakeMap[heap.PropKey, struct{}](&ag.Poller, len(it.visited))
 		var i int64

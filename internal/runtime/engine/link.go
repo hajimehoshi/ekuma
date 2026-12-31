@@ -93,10 +93,8 @@ func (cx *ExecutionContext) linkFunc(poller poll.Poller, f *bytecode.Func, scrip
 	templates := p.Templates()
 	for i, t := range f.Templates {
 		pacer.Steps(poller, linkPollWeight)
-		//ekuma:bounded-alloc template literal cooked/raw slices bounded by parser AST
-		cooked := make([]heap.Value, len(t.Cooked))
-		//ekuma:bounded-alloc template literal cooked/raw slices bounded by parser AST
-		raw := make([]heap.Value, len(t.Raw))
+		cooked := poll.MakeSlice[heap.Value](poller, len(t.Cooked))
+		raw := poll.MakeSlice[heap.Value](poller, len(t.Raw))
 		for j, s := range t.Cooked {
 			pacer.Step(poller)
 			if t.HasCooked[j] {

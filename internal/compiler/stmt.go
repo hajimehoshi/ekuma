@@ -14,6 +14,7 @@ import (
 func (f *fn) stmts(list []ast.Stmt) {
 	mark := f.top
 	for _, s := range list {
+		f.maybePollCheckpoint()
 		f.stmt(s, nil)
 		f.assertTop(mark, "after statement")
 	}

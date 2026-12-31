@@ -298,6 +298,9 @@ type fn struct {
 	// firstEmptyObject is the instruction index plus one of the first object literal with no slot hint.
 	firstEmptyObject int32
 
+	// lastPollPC is the PC of the last emitted backward jump or straight-line poll checkpoint.
+	lastPollPC int
+
 	upvals []*binding
 
 	// upvalSaves holds, for every binding in upvals, its capFn and capIndex before f captured it.
@@ -1351,11 +1354,26 @@ func (f *fn) patchC(i int) {
 	f.f.Code[i].C = f.pc()
 }
 
+// straightLinePollInterval is the maximum number of instructions emitted between
+// poll checkpoints in a straight-line basic block without backward jumps.
+const straightLinePollInterval = 4096
+
+func (f *fn) maybePollCheckpoint() {
+	if int(f.pc())-f.lastPollPC >= straightLinePollInterval {
+		nextPC := f.pc() + 1
+		f.emit(bytecode.OpJump, nextPC, 0, 0)
+		f.lastPollPC = int(nextPC)
+	}
+}
+
 func (f *fn) jump() int {
 	return f.emit(bytecode.OpJump, 0, 0, 0)
 }
 
 func (f *fn) jumpTo(pc int32) {
+	if pc <= f.pc() {
+		f.lastPollPC = int(f.pc()) + 1
+	}
 	f.emit(bytecode.OpJump, pc, 0, 0)
 }
 

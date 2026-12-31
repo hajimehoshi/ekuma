@@ -1242,3 +1242,157 @@ func itoa(n int) string {
 	}
 	return string(buf[i:])
 }
+
+func TestForInVisitedAllocAndPollStep(t *testing.T) {
+	t.Run("PollStepOnEnumerable", func(t *testing.T) {
+		cx := newTestContext(t)
+		cause := errors.New("forin-stop")
+		stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			cx.Interrupt(cause)
+			return heap.Undefined
+		})
+		if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
+			t.Fatal(err)
+		}
+		visitsKey := cx.Intern("visits")
+		src := `
+			var proto = {};
+			for (var i = 0; i < 64; i++) proto["k" + i] = i;
+			var obj = { __proto__: proto, a: 1 };
+			var visits = 0;
+			for (var k in obj) {
+				visits++;
+				if (visits === 2) stop();
+			}
+		`
+		if _, err := runScript(cx, "forin_pollstep", src); !errors.Is(err, cause) {
+			t.Errorf("got %v, want %v", err, cause)
+		}
+		v, ok := heap.DiagnosticDataProperty(cx.GlobalObject().Object(), visitsKey)
+		if !ok || !v.IsNumber() || v.Number() != 2 {
+			t.Errorf("visits = %v (ok=%v), want 2", v, ok)
+		}
+	})
+
+	t.Run("VisitedMapAllocAccounting", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		// Enough prototype keys to cross poll.Interval bytes of visited map entry accounting.
+		n := poll.AllocLimit[heap.PropKey]() + 64
+		src := `
+			var proto = {};
+			for (var i = 0; i < ` + itoa(n) + `; i++) proto["p" + i] = i;
+			var obj = { __proto__: proto, a: 1 };
+		`
+		if _, err := runScript(cx, "forin_setup", src); err != nil {
+			t.Fatalf("setup: %v", err)
+		}
+		cause := errors.New("forin-visited-alloc")
+		var evalErr error
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			_, evalErr = runScript(cx, "forin_loop", `for (var k in obj) {}`)
+		})
+		if !errors.Is(evalErr, cause) {
+			t.Errorf("for..in error = %v (polls=%d), want %v", evalErr, polls, cause)
+		}
+	})
+}
+
+func TestStraightLineAndAllocOpsPollCharging(t *testing.T) {
+	t.Run("StraightLineBlock", func(t *testing.T) {
+		cx := newTestContext(t)
+		cause := errors.New("straightline-stop")
+		stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+			cx.Interrupt(cause)
+			return heap.Undefined
+		})
+		if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
+			t.Fatal(err)
+		}
+		doneKey := cx.Intern("done")
+		src := "var x = 0, done = false; stop();\n" + strings.Repeat("x = x + 1;\n", 6000) + "done = true;\n"
+		if _, err := runScript(cx, "straightline", src); !errors.Is(err, cause) {
+			t.Errorf("straight-line error = %v, want %v", err, cause)
+		}
+		v, ok := heap.DiagnosticDataProperty(cx.GlobalObject().Object(), doneKey)
+		if !ok || !v.IsBool() || heap.ToBoolean(v) {
+			t.Errorf("done = %v (ok=%v), want false", v, ok)
+		}
+	})
+
+	for _, tc := range []struct {
+		name string
+		stmt string
+	}{
+		{
+			name: "OpNewObject",
+			stmt: "var _o = {};\n",
+		},
+		{
+			name: "OpNewObjectLit",
+			stmt: "var _o = {a: 1, b: 2};\n",
+		},
+		{
+			name: "OpClosure",
+			stmt: "var _f = () => {};\n",
+		},
+		{
+			name: "OpRegExp",
+			stmt: "var _r = /a/;\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, host := engine.NewExecutionContext(nil)
+			src := strings.Repeat(tc.stmt, 2000)
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(src))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+				_, _, evalErr = script.ScriptEvaluation()
+			})
+			if evalErr != nil {
+				t.Errorf("eval error: %v", evalErr)
+			}
+			if polls == 0 {
+				t.Errorf("%s polls = 0 after 2000 allocations, want > 0", tc.name)
+			}
+		})
+	}
+}
+
+func TestFinalizationRegistryRegisterAllocCharging(t *testing.T) {
+	cx := newTestContext(t)
+	cb := cx.NewFunction("cb", func(*engine.ExecutionContext, heap.Value, []heap.Value) heap.Value {
+		return heap.Undefined
+	})
+	frObj := cx.NewFinalizationRegistryObject(cx.Intrinsic(heap.IntrinsicObjectPrototype), cb.Object())
+	reg := engine.FinalizationRegistryData(heap.ObjectValue(frObj))
+	if reg == nil {
+		t.Fatal("FinalizationRegistryData returned nil")
+	}
+	target := heap.RawObjectValue(cx.NewOrdinaryObject())
+	token := heap.RawObjectValue(cx.NewOrdinaryObject())
+	n := poll.AllocLimit[uint64]() + 64
+
+	cause := errors.New("fr-register-stop")
+	cx.Interrupt(cause)
+	var caught *heap.InterruptSignal
+	func() {
+		defer func() {
+			if rec := recover(); rec != nil {
+				if sig, ok := rec.(*heap.InterruptSignal); ok {
+					caught = sig
+					return
+				}
+				panic(rec)
+			}
+		}()
+		for i := range n {
+			reg.Register(cx, target, heap.Number(float64(i)), token)
+		}
+	}()
+	if caught == nil || !errors.Is(caught.Cause, cause) {
+		t.Errorf("FinalizationRegistry.Register interrupt = %v, want cause %v", caught, cause)
+	}
+}

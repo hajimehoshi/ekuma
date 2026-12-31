@@ -2826,9 +2826,15 @@ outer:
 					continue
 				}
 			case bytecode.OpJump:
-				if int(i.A) >= pc {
+				if int(i.A) > pc {
 					pc = int(i.A)
 					continue
+				}
+				if int(i.A) == pc {
+					if !heap.PollerInterrupted(&ag.space.Poller) {
+						continue
+					}
+					break
 				}
 				if execFastBackedgeBudget > 0 {
 					backedgeBudget--

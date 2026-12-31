@@ -1080,9 +1080,9 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = heap.Bool(!heap.IsStrictlyEqual(ag, regs[i.B], regs[i.C]))
 
 		case bytecode.OpJump:
-			if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
+			if int(i.A) <= pc && heap.PollerInterrupted(&ag.space.Poller) {
 				// A loop whose condition is not tested at its end jumps backwards with this
-				// instruction.
+				// instruction, and long straight-line blocks emit OpJump to pc as a poll checkpoint.
 				ag.Poll()
 			}
 			pc = int(i.A)
