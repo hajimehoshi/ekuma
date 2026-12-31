@@ -19,6 +19,9 @@ type classFieldCaches struct {
 	// crossRealmEpoch is the SpaceCrossRealmProtoEpoch at which caches were last
 	// known to be free of foreign-realm references.
 	crossRealmEpoch uint64
+
+	// registered reports whether this classFieldCaches is tracked in FuncProto.fieldCaches.
+	registered bool
 }
 
 func (fc *classFieldCaches) pruneCaches(r *RealmPart) {
@@ -42,6 +45,7 @@ func (fc *classFieldCaches) clearCaches(poller poll.Poller, r *RealmPart) {
 	if r != nil && r.Space != nil {
 		fc.crossRealmEpoch = r.Space.crossRealmProtoEpoch
 	}
+	fc.registered = false
 }
 
 type classFields struct {
@@ -143,6 +147,19 @@ func (f *Function) SyncedFields() ([]ClassElement, []PropCache) {
 	return cf.elems, fc.caches
 }
 
+// RegisterFieldCaches records f's public-field inline caches on its FuncProto if not already tracked.
+func (f *Function) RegisterFieldCaches(poller poll.Poller) {
+	if f.fields == nil || f.fields.caches == nil || f.code == nil {
+		return
+	}
+	fc := f.fields.caches
+	if fc.registered {
+		return
+	}
+	f.code.registerClassFieldCaches(poller, fc)
+	fc.registered = true
+}
+
 func (f *Function) currentCrossRealmEpoch() uint64 {
 	if f.code != nil && f.code.realm != nil && f.code.realm.Space != nil {
 		return f.code.realm.Space.crossRealmProtoEpoch
@@ -194,9 +211,6 @@ func (f *Function) SetFields(poller poll.Poller, fields []ClassElement) bool {
 	f.fields = &classFields{
 		elems:  fields,
 		caches: fc,
-	}
-	if fc != nil && f.code != nil {
-		f.code.registerClassFieldCaches(poller, fc)
 	}
 	return true
 }
@@ -251,9 +265,6 @@ func (f *Function) AddField(poller poll.Poller, e ClassElement) bool {
 			elems:  []ClassElement{e},
 			caches: fc,
 		}
-		if fc != nil && f.code != nil {
-			f.code.registerClassFieldCaches(poller, fc)
-		}
 		return true
 	}
 	elems := f.fields.elems
@@ -287,9 +298,6 @@ func (f *Function) AddField(poller poll.Poller, e ClassElement) bool {
 				crossRealmEpoch: f.currentCrossRealmEpoch(),
 			}
 			f.fields.caches = fc
-			if f.code != nil {
-				f.code.registerClassFieldCaches(poller, fc)
-			}
 			e.cacheSlot = 1
 		} else {
 			caches := fc.caches

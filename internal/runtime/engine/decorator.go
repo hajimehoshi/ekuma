@@ -325,7 +325,7 @@ func (cx *ExecutionContext) applyClassDecorators(st *classDecoration, f *heap.Ob
 	}
 	for i := range staticPrivate {
 		cx.PollAt(int64(i))
-		cx.defineClassElement(fVal, &staticPrivate[i], nil)
+		cx.defineClassElement(fVal, &staticPrivate[i], nil, nil)
 	}
 	cx.FinishPollAt(int64(len(staticPrivate)))
 
@@ -554,7 +554,7 @@ func (cx *ExecutionContext) finishClass(st *classDecoration, f heap.Value) {
 			for j, c := range elems {
 				cx.PollAt(int64(j))
 				if c.Kind == bytecode.ElemField {
-					cx.defineClassElement(f, &c, nil)
+					cx.defineClassElement(f, &c, nil, nil)
 				}
 			}
 			cx.FinishPollAt(int64(len(elems)))

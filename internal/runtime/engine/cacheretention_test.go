@@ -1184,6 +1184,97 @@ func TestFuncProtoFieldCachesPrivateOnlyAndShading(t *testing.T) {
 		waitForWeakNil(t, wForeignProto, "foreign-realm prototype cached in class fieldCaches within same GC epoch")
 		runtime.KeepAlive(cx)
 	})
+
+	t.Run("UninstantiatedPublicFieldClassDoesNotRegisterFieldCaches", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "uninstantiated_public_fields.js", `
+			function makeClass() {
+				return class {
+					x = 1;
+				};
+			}
+			let last;
+			for (let i = 0; i < 64; i++) {
+				last = makeClass();
+			}
+			globalThis.__uninstantiatedClass = last;
+		`)
+		cls := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__uninstantiatedClass")).Object()
+		fp := heap.ObjectFn(cls).Code()
+		if got := fp.FieldCachesActive(); got != 0 {
+			t.Errorf("uninstantiated public-field class FuncProto.FieldCachesActive() = %d, want 0", got)
+		}
+	})
+
+	t.Run("PruneInlineCachesClearsAndDetachesFieldCaches", func(t *testing.T) {
+		cx := newTestContext(t)
+		var bigWeaks []weak.Pointer[heap.Object]
+		cx.Define(cx.GlobalObject().Object(), cx.Intern("trackObj"), cx.NewFunction("trackObj", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+			if len(args) > 0 && args[0].IsObject() {
+				bigWeaks = append(bigWeaks, weak.Make(args[0].Object()))
+			}
+			return args[0]
+		}), heap.FlagsData)
+
+		evalHelperTestScript(t, cx, "prune_detach_setup.js", `
+			function makeClass() {
+				const big = trackObj({ payload: 1 });
+				return class {
+					x = () => big.payload;
+				};
+			}
+			globalThis.__makeClass = makeClass;
+			globalThis.__C1 = makeClass();
+			if (new __C1().x() !== 1) throw new Error("C1 init failed");
+		`)
+
+		c1 := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__C1")).Object()
+		fp := heap.ObjectFn(c1).Code()
+		if got := fp.FieldCachesActive(); got != 1 {
+			t.Errorf("FieldCachesActive after initial new C1() = %d, want 1", got)
+		}
+
+		evalHelperTestScript(t, cx, "prune_detach_loop.js", `
+			for (let i = 0; i < 64; i++) {
+				(function() {
+					const C = __makeClass();
+					if (new C().x() !== 1) throw new Error("short-lived C init failed");
+				})();
+				Object.setPrototypeOf({}, new Proxy({}, {}));
+				if (new __C1().x() !== 1) throw new Error("C1 loop init failed");
+			}
+		`)
+		if got := fp.FieldCachesActive(); got != 1 {
+			t.Errorf("FieldCachesActive after loop with live C1 = %d, want 1", got)
+		}
+
+		// PruneInlineCaches clears and detaches all tracked classFieldCaches.
+		fp.PruneInlineCaches()
+		if got := fp.FieldCachesActive(); got != 0 {
+			t.Errorf("FieldCachesActive right after PruneInlineCaches = %d, want 0", got)
+		}
+
+		// Dead short-lived class captures (index >= 1; index 0 is live C1) must be reclaimed.
+		if len(bigWeaks) < 2 {
+			t.Fatalf("expected tracked objects, got %d", len(bigWeaks))
+		}
+		waitForWeakNil(t, bigWeaks[1], "dead short-lived class field-initializer capture")
+
+		// Re-instantiating C1 repopulates its PropCache and lazily re-registers it once.
+		evalHelperTestScript(t, cx, "prune_detach_reregister.js", `
+			if (new __C1().x() !== 1) throw new Error("C1 re-instantiation failed");
+		`)
+		if got := fp.FieldCachesActive(); got != 1 {
+			t.Errorf("FieldCachesActive after re-instantiating C1 = %d, want 1", got)
+		}
+
+		// A subsequent PruneInlineCaches clears and detaches it back to 0.
+		fp.PruneInlineCaches()
+		if got := fp.FieldCachesActive(); got != 0 {
+			t.Errorf("FieldCachesActive after second PruneInlineCaches = %d, want 0", got)
+		}
+		runtime.KeepAlive(cx)
+	})
 }
 
 func TestCrossRealmStatefulNativeICRetention(t *testing.T) {

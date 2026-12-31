@@ -277,9 +277,9 @@ type FuncProto struct {
 	//ekuma:retention-policy fixed-size per-function global inline caches sized at link time; lifetime matches FuncProto
 	globals []GlobalCache
 
-	// fieldCaches tracks live classFieldCaches owned by constructors sharing this FuncProto so
-	// PruneInlineCaches and ClearInlineCaches can evict stale public-field PropCache entries
-	// without shading classFields or ClassElement keys/initializers.
+	// fieldCaches tracks populated classFieldCaches owned by constructors sharing this FuncProto
+	// so PruneInlineCaches and ClearInlineCaches can clear and detach them without shading
+	// classFields or ClassElement keys/initializers.
 	fieldCaches cache.WeakList[classFieldCaches]
 
 	// plainFunction is the initial state of ordinary closures without upvalues.
@@ -507,8 +507,9 @@ func (p *FuncProto) PruneInlineCaches() {
 	PollerFinishPollAt(&r.Poller, int64(len(p.globals)))
 	if p.fieldCaches.Active() != 0 {
 		p.fieldCaches.ForEach(&r.Poller, func(fc *classFieldCaches) {
-			fc.pruneCaches(r)
+			fc.clearCaches(&r.Poller, r)
 		})
+		p.fieldCaches.Clear()
 	}
 	if sc := p.simpleCtor; sc != nil && (sc.cachedEpoch != r.protoEpoch || !r.canCacheShape(&r.Poller, sc.cachedRoot) || !r.canCacheShape(&r.Poller, sc.cachedOut)) {
 		sc.clearCache()
@@ -531,6 +532,7 @@ func (p *FuncProto) ClearInlineCaches(poller poll.Poller) {
 		p.fieldCaches.ForEach(poller, func(fc *classFieldCaches) {
 			fc.clearCaches(poller, p.realm)
 		})
+		p.fieldCaches.Clear()
 	}
 	if sc := p.simpleCtor; sc != nil {
 		sc.cachedRoot, sc.cachedOut, sc.cachedEpoch = nil, nil, 0
