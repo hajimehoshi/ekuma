@@ -197,6 +197,18 @@ func TestToValidUTF8(t *testing.T) {
 	}
 }
 
+func TestToWellFormed(t *testing.T) {
+	wellFormed := wtf8.String("hello \U0001F600 world")
+	if got, changed := wtf8.ToWellFormed(nil, wellFormed); changed || got != wellFormed {
+		t.Errorf("ToWellFormed(wellFormed) = (%q, %t), want (%q, false)", got, changed, wellFormed)
+	}
+	illFormed := wtf8.FromUTF16([]uint16{'a', 0xD800, 'b'})
+	want := wtf8.String("a\uFFFDb")
+	if got, changed := wtf8.ToWellFormed(nil, illFormed); !changed || got != want {
+		t.Errorf("ToWellFormed(illFormed) = (%q, %t), want (%q, true)", got, changed, want)
+	}
+}
+
 func TestWriteStringBytes(t *testing.T) {
 	for _, tc := range []struct {
 		prefix wtf8.String

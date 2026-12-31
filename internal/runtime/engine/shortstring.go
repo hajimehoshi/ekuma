@@ -27,9 +27,8 @@ func (cx *ExecutionContext) ToWellFormed(s heap.Value) heap.Value {
 		return cx.toWellFormedShort(s, heap.ValueShortStringBits(s), len(heap.ObjectRawString(heap.ValueRawObject(s))))
 	}
 	text := heap.ValueRawObject(s).String()
-	//ekuma:bounded-wtf8 valid UTF-8 from wtf8.ToValidUTF8
-	repaired := wtf8.String(wtf8.ToValidUTF8(cx, text))
-	if repaired == text {
+	repaired, changed := wtf8.ToWellFormed(cx, text)
+	if !changed {
 		return s
 	}
 	if len(repaired) > limits.StringLength() {

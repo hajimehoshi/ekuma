@@ -4,10 +4,12 @@
 package engine_test
 
 import (
+	"errors"
 	"math"
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -378,4 +380,54 @@ func TestLargeStringConstruction(t *testing.T) {
 	if v.IsASCII(cx) || v.StringLength(cx) != heap.PollChunk+2 {
 		t.Errorf("ASCII = %t, length = %d", v.IsASCII(cx), v.StringLength(cx))
 	}
+}
+
+func TestToWellFormedLongString(t *testing.T) {
+	prefix := strings.Repeat("a", poll.Interval*2)
+
+	t.Run("UnchangedReturnsOriginal", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		s := cx.NewString(wtf8.String(prefix))
+		got := cx.ToWellFormed(s)
+		if heap.ValueRawObject(got) != heap.ValueRawObject(s) {
+			t.Error("ToWellFormed on well-formed string did not return original Value")
+		}
+	})
+
+	t.Run("TrailingLoneSurrogateRepairedAndPolled", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		s := cx.NewString(wtf8.String(prefix + "\xed\xa0\x80"))
+		var got heap.Value
+		polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+			got = cx.ToWellFormed(s)
+		})
+		if polls == 0 {
+			t.Error("polls = 0, want > 0")
+		}
+		if heap.ValueRawObject(got) == heap.ValueRawObject(s) {
+			t.Error("ToWellFormed with trailing lone surrogate returned original Value")
+		}
+		want := wtf8.String(prefix + "\uFFFD")
+		if got.String() != want {
+			t.Errorf("ToWellFormed len = %d, want %d", len(got.String()), len(want))
+		}
+	})
+
+	t.Run("Interrupt", func(t *testing.T) {
+		cx, host := engine.NewExecutionContext(nil)
+		s := cx.NewString(wtf8.String(prefix + "\xed\xa0\x80"))
+		cause := errors.New("ToWellFormed poll budget")
+		var gotErr error
+		polls, _ := host.RunWithPollWatchdog(1, cause, nil, func() {
+			defer func() {
+				if r := recover(); r != nil {
+					gotErr = cx.RecoverInterrupt(r)
+				}
+			}()
+			_ = cx.ToWellFormed(s)
+		})
+		if !errors.Is(gotErr, cause) {
+			t.Errorf("ToWellFormed interrupt error = %v (polls=%d), want %v", gotErr, polls, cause)
+		}
+	})
 }

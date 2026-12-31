@@ -948,16 +948,23 @@ func DisplayUTF8[S ~string](s S) string {
 	return out
 }
 
-// ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poller periodically over long strings.
-func ToValidUTF8(poller poll.Poller, s String) string {
+// ToWellFormed returns s with every lone surrogate replaced by U+FFFD and reports whether any
+// replacement occurred, calling poller periodically over long strings.
+func ToWellFormed(poller poll.Poller, s String) (String, bool) {
 	if poller != nil && len(s) > poll.Interval {
 		poller.Poll()
 	}
 	i := loneSurrogateIndex(poller, s)
 	if i == len(s) {
-		return string(s)
+		return s, false
 	}
-	return replaceSurrogates(poller, s, i)
+	return replaceSurrogates(poller, s, i), true
+}
+
+// ToValidUTF8 returns s with every lone surrogate replaced by U+FFFD, calling poller periodically over long strings.
+func ToValidUTF8(poller poll.Poller, s String) string {
+	out, _ := ToWellFormed(poller, s)
+	return string(out)
 }
 
 // ToClonedValidUTF8 returns a detached copy of s with every lone surrogate replaced by U+FFFD.
@@ -969,10 +976,10 @@ func ToClonedValidUTF8(poller poll.Poller, s String) string {
 	if i == len(s) {
 		return string(Clone(poller, s))
 	}
-	return replaceSurrogates(poller, s, i)
+	return string(replaceSurrogates(poller, s, i))
 }
 
-func replaceSurrogates(poller poll.Poller, s String, i int) string {
+func replaceSurrogates(poller poll.Poller, s String, i int) String {
 	// Both a lone surrogate and its replacement occupy three bytes.
 	poll.BeforeAllocBytes(poller, int64(len(s)))
 	var sb Builder
@@ -987,7 +994,7 @@ func replaceSurrogates(poller poll.Poller, s String, i int) string {
 		}
 		if i == len(s) {
 			pace.Flush(poller)
-			return string(sb.String())
+			return sb.String()
 		}
 		sb.WriteRune(replacementChar)
 		pace.Steps(poller, i+3)
