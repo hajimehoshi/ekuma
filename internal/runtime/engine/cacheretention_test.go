@@ -6,6 +6,7 @@ package engine_test
 import (
 	"fmt"
 	"runtime"
+	"runtime/debug"
 	"strings"
 	"testing"
 	"weak"
@@ -1130,56 +1131,58 @@ func TestFuncProtoFieldCachesPrivateOnlyAndShading(t *testing.T) {
 		waitForWeakNil(t, bigWeaks[0], "dead class field-initializer closure capture")
 	})
 
-	t.Run("PruneInlineCachesGCEpochGating", func(t *testing.T) {
+	t.Run("CrossRealmRetentionWithinSameGCEpoch", func(t *testing.T) {
+		oldGC := debug.SetGCPercent(-1)
+		defer debug.SetGCPercent(oldGC)
+		runtime.GC()
+
 		cx := newTestContext(t)
-		evalHelperTestScript(t, cx, "field_caches_epoch_gating.js", `
+		evalHelperTestScript(t, cx, "field_caches_f11.js", `
 			function makeClass() {
 				return class {
 					x = 1;
 				};
 			}
-			const C1 = makeClass();
-			new C1();
-			globalThis.__makeClass = makeClass;
-			globalThis.__C1 = C1;
+			globalThis.__C1 = makeClass();
+			globalThis.__C2 = makeClass();
+			new __C1();
 		`)
-		c1 := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__C1")).Object()
-		fp := heap.ObjectFn(c1).Code()
 
-		// First cross-realm epoch bump prunes fieldCaches immediately and records the GC epoch.
+		// First cross-realm epoch bump prunes fieldCaches within the current GC epoch.
 		evalHelperTestScript(t, cx, "bump1.js", `
 			Object.setPrototypeOf({}, new Proxy({}, {}));
 			new __C1();
 		`)
-		if got := fp.FieldCachesActive(); got != 1 {
-			t.Fatalf("FieldCachesActive after first prune = %d, want 1", got)
-		}
 
-		// A second bump in the same GC cycle must skip sweeping fieldCaches (leaving the
-		// dead class's weak slot unswept until two GC cycles have elapsed).
+		// In the same GC epoch, populate C2's public-field IC with a foreign-realm prototype,
+		// then trigger a second cross-realm epoch bump via C1 without calling C2 again.
+		wForeignProto := func() weak.Pointer[heap.Object] {
+			child := cx.CreateRealm(builtin.Install)
+			foreignCtor := evalHelperTestScript(t, child, "foreign_ctor.js", `
+				function ForeignCtor() {}
+				ForeignCtor;
+			`)
+			foreignProto := evalHelperTestScript(t, child, "foreign_proto.js", `ForeignCtor.prototype`).Object()
+			cx.Define(cx.GlobalObject().Object(), cx.Intern("__foreignCtor"), foreignCtor, heap.FlagsData)
+			evalHelperTestScript(t, cx, "populate_foreign_ic.js", `
+				Reflect.construct(__C2, [], __foreignCtor);
+				delete globalThis.__foreignCtor;
+			`)
+			return weak.Make(foreignProto)
+		}()
+
+		// Trigger PruneInlineCaches on the shared FuncProto in the same GC epoch.
 		evalHelperTestScript(t, cx, "bump2.js", `
-			(function() {
-				const dead = __makeClass();
-				new dead();
-			})();
 			Object.setPrototypeOf({}, new Proxy({}, {}));
 			new __C1();
 		`)
-		if got := fp.FieldCachesActive(); got != 2 {
-			t.Errorf("FieldCachesActive within same GC cycle = %d, want 2 (unswept)", got)
-		}
 
-		// After two GC cycles, the next PruneInlineCaches sweeps fieldCaches and reclaims
-		// the dead classFieldCaches slot.
-		runtime.GC()
-		runtime.GC()
-		evalHelperTestScript(t, cx, "bump3.js", `
-			Object.setPrototypeOf({}, new Proxy({}, {}));
-			new __C1();
-		`)
-		if got := fp.FieldCachesActive(); got != 1 {
-			t.Errorf("FieldCachesActive after two GC cycles and prune = %d, want 1", got)
-		}
+		debug.SetGCPercent(oldGC)
+
+		// Do not trigger another crossRealmProtoEpoch bump; C2's foreign-realm IC entry must
+		// already have been evicted by bump2 so the foreign prototype is collected.
+		waitForWeakNil(t, wForeignProto, "foreign-realm prototype cached in class fieldCaches within same GC epoch")
+		runtime.KeepAlive(cx)
 	})
 }
 
