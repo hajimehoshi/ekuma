@@ -128,6 +128,9 @@ func TestIgnoreCaseLiteralDetachesSourcePage(t *testing.T) {
 		if !regexp.StripLeadingCharsDetachesForTest(1<<16, (1<<16)-36) {
 			t.Error("stripLeadingChars did not detach small tail from 65536-rune backing array")
 		}
+		if !regexp.StripLeadingCharsMultiStageDetachesForTest(1<<16, 4000, 15) {
+			t.Error("multi-stage stripLeadingChars did not detach tail from 65536-rune backing array")
+		}
 
 		prefix := strings.Repeat("a", 5000)
 		pat := wtf8.String(prefix + "bb|" + prefix + "cc")
@@ -136,6 +139,40 @@ func TestIgnoreCaseLiteralDetachesSourcePage(t *testing.T) {
 		subj := wtf8.String(strings.Repeat("A", 5000) + "CC")
 		if got := mustMatch(t, re, nil, &m, subj, 0); !slices.Equal(got, []int{0, 5002}) {
 			t.Errorf("Match(A*5000+CC) = %v, want [0 5002]", got)
+		}
+	})
+
+	t.Run("multi_stage_staircase_alternation", func(t *testing.T) {
+		// Build a 10-stage /i staircase alternation where each stage strips 1000 runes
+		// so single-step cap comparison would not trigger limits.ShouldDetach, yet the
+		// final short fold-run tail must be detached and accurately accounted in ByteSize.
+		const stages = 10
+		const step = 1000
+		var b strings.Builder
+		for i := range stages {
+			if i > 0 {
+				b.WriteByte('|')
+			}
+			b.WriteString(strings.Repeat("a", (i+1)*step))
+			b.WriteByte(byte('b' + i))
+			b.WriteByte(byte('b' + i))
+		}
+		re := mustCompile(t, wtf8.String(b.String()), "i")
+		lens, caps := regexp.RunCapacitiesForTest(re)
+		var runBytes int
+		for i, l := range lens {
+			if caps[i] > l*2 && caps[i] > 64 {
+				t.Errorf("prog.runs[%d] len=%d cap=%d retained oversized backing array", i, l, caps[i])
+			}
+			runBytes += caps[i] * 4
+		}
+		if bs := re.ByteSize(); bs < runBytes {
+			t.Errorf("ByteSize = %d, want >= retained run bytes %d", bs, runBytes)
+		}
+		var m regexp.Matcher
+		subj := wtf8.String(strings.Repeat("A", stages*step) + "KK")
+		if got := mustMatch(t, re, nil, &m, subj, 0); !slices.Equal(got, []int{0, len(subj)}) {
+			t.Errorf("Match(staircase) = %v, want [0 %d]", got, len(subj))
 		}
 	})
 }

@@ -103,6 +103,9 @@ type Regexp struct {
 	// namedGroups maps each distinct group name to its 1-based capturing group indices.
 	namedGroups map[wtf8.String][]int
 
+	// maxNamedGroupLen is the maximum byte length of any key in namedGroups.
+	maxNamedGroupLen int
+
 	// hasDuplicateNames reports whether more than one capturing group shares a name.
 	hasDuplicateNames bool
 
@@ -140,12 +143,17 @@ func CompileWithSource(poller poll.Poller, ver unicodeversion.Version, pattern w
 	size := int64(re.prog.byteSize)
 	size = addByteSize(size, int64(len(re.groupNames))*16)
 	size = addByteSize(size, int64(len(re.names))*16)
+	maxNamedGroupLen := 0
 	for name, idxs := range re.namedGroups {
 		if poller != nil {
 			poller.Poll()
 		}
+		if len(name) > maxNamedGroupLen {
+			maxNamedGroupLen = len(name)
+		}
 		size = addByteSize(size, 32+int64(len(name))+int64(len(idxs))*8)
 	}
+	re.maxNamedGroupLen = maxNamedGroupLen
 	re.byteSize = limits.ClampInt(size, 0, math.MaxInt)
 	return re, pattern, nil
 }
@@ -204,5 +212,8 @@ func (re *Regexp) HasDuplicateNames() bool {
 // GroupIndices returns the 1-based capturing group indices with the given name, or nil if none.
 // The caller must not modify the result.
 func (re *Regexp) GroupIndices(name wtf8.String) []int {
+	if len(re.namedGroups) == 0 || len(name) > re.maxNamedGroupLen {
+		return nil
+	}
 	return re.namedGroups[name]
 }

@@ -1137,6 +1137,20 @@ func TestNamedGroupMetadata(t *testing.T) {
 	if got := reDup.GroupIndices("y"); !slices.Equal(got, []int{3}) {
 		t.Errorf("reDup.GroupIndices(y) = %v, want [3]", got)
 	}
+
+	if got := regexp.MaxNamedGroupLenForTest(reNone); got != 0 {
+		t.Errorf("reNone maxNamedGroupLen = %d, want 0", got)
+	}
+	if got := regexp.MaxNamedGroupLenForTest(reUnique); got != 1 {
+		t.Errorf("reUnique maxNamedGroupLen = %d, want 1", got)
+	}
+	oversized := wtf8.String(strings.Repeat("a", 1<<20))
+	if got := reNone.GroupIndices(oversized); got != nil {
+		t.Errorf("reNone.GroupIndices(oversized) = %v, want nil", got)
+	}
+	if got := reUnique.GroupIndices(oversized); got != nil {
+		t.Errorf("reUnique.GroupIndices(oversized) = %v, want nil", got)
+	}
 }
 
 func TestStringPropertyCache(t *testing.T) {

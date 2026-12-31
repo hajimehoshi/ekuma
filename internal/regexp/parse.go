@@ -37,29 +37,34 @@ const (
 // node is a node of the parsed pattern. flags are the flags that apply to the node,
 // after the modifiers of the enclosing groups.
 type node struct {
-	op     nodeOp
-	flags  Flags
-	ver    unicodeversion.Version
-	neg    bool
-	behind bool
-	greedy bool
-	r      rune
-	set    charSet
-	subs   []*node
-	min    int
-	max    int
-	cap    int
-	capEnd int
-	refs   []int
-	name   wtf8.String
+	op      nodeOp
+	flags   Flags
+	ver     unicodeversion.Version
+	neg     bool
+	behind  bool
+	greedy  bool
+	r       rune
+	set     charSet
+	origCap int
+	subs    []*node
+	min     int
+	max     int
+	cap     int
+	capEnd  int
+	refs    []int
+	name    wtf8.String
 }
 
 // unbounded is the max of a quantifier without an upper bound.
 const unbounded = -1
 
-// countLimit is the largest count of a quantifier. Larger counts are clamped to it, which
-// cannot be observed since no string is that long.
-const countLimit = math.MaxInt32
+// countLimit is the largest clamped lower bound of a quantifier. Larger lower bounds are clamped
+// to it, while bounded upper bounds preserve their optional span (hi - lo) up to maxRepeatSpan.
+// Both exceed limits.MaxStringLength and satisfy countLimit + maxRepeatSpan == math.MaxInt32.
+const (
+	countLimit    = 1 << 30
+	maxRepeatSpan = (1 << 30) - 1
+)
 
 type tree struct {
 	root              *node
@@ -817,17 +822,29 @@ func (p *parser) braceQuantifier(i int) (lo, hi, end int, ordered, ok bool) {
 	loEnd := i
 	hi = lo
 	ordered = true
+	hasHi := false
+	hiStart, hiEnd := 0, 0
 	if i < p.length && p.at(i) == ',' {
 		i++
 		hi = unbounded
 		if i < p.length && p.at(i) >= '0' && p.at(i) <= '9' {
-			hiStart := i
+			hasHi = true
+			hiStart = i
 			hi, i, _ = p.decimal(i)
-			ordered = p.compareDigits(hiStart, i, loStart, loEnd) >= 0
+			hiEnd = i
+			ordered = p.compareDigits(hiStart, hiEnd, loStart, loEnd) >= 0
 		}
 	}
 	if i >= p.length || p.at(i) != '}' {
 		return 0, 0, 0, false, false
+	}
+	if hasHi && ordered && (lo == countLimit || hi == countLimit) {
+		span := p.diffDigits(hiStart, hiEnd, loStart, loEnd, maxRepeatSpan+1)
+		if span > maxRepeatSpan {
+			hi = unbounded
+		} else {
+			hi = lo + span
+		}
 	}
 	return lo, hi, i + 1, ordered, true
 }
@@ -857,13 +874,58 @@ func (p *parser) compareDigits(a, endA, b, endB int) int {
 	return 0
 }
 
+// diffDigits computes (hi - lo) for decimal digit spans with hi >= lo, clamped to limit.
+func (p *parser) diffDigits(hiStart, hiEnd, loStart, loEnd, limit int) int {
+	for hiStart < hiEnd && p.at(hiStart) == '0' {
+		p.step(1)
+		hiStart++
+	}
+	for loStart < loEnd && p.at(loStart) == '0' {
+		p.step(1)
+		loStart++
+	}
+	var diff int64
+	var place int64 = 1
+	borrow := 0
+	i := hiEnd - 1
+	j := loEnd - 1
+	for i >= hiStart {
+		p.step(1)
+		dh := int(p.at(i) - '0')
+		dl := 0
+		if j >= loStart {
+			dl = int(p.at(j) - '0')
+			j--
+		}
+		d := dh - dl - borrow
+		if d < 0 {
+			d += 10
+			borrow = 1
+		} else {
+			borrow = 0
+		}
+		if d != 0 {
+			if place > int64(limit) || diff+int64(d)*place > int64(limit) {
+				return limit
+			}
+			diff += int64(d) * place
+		}
+		if place <= int64(limit) {
+			place *= 10
+		}
+		i--
+	}
+	//ekuma:bounded-narrow clamped to limit (<= countLimit) before converting to int
+	return int(diff)
+}
+
 // decimal parses decimal digits at i, clamping the value to countLimit.
 func (p *parser) decimal(i int) (int, int, bool) {
 	start := i
 	v := 0
 	for i < p.length && p.at(i) >= '0' && p.at(i) <= '9' {
 		p.step(1)
-		//ekuma:bounded-narrow clamped to math.MaxInt32 before converting to int
+		//ekuma:bounded-narrow clamped to countLimit before converting to int
 		v = int(min(int64(v)*10+int64(p.at(i)-'0'), countLimit))
 		i++
 	}

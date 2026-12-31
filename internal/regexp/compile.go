@@ -856,7 +856,8 @@ func (c *compiler) compileNode(n *node, back bool) {
 			idx, ok := c.foldRuns[n]
 			if !ok {
 				run := []rune(n.set)
-				if limits.ShouldDetach(len(run)*4, cap(run)*4) {
+				backingCap := max(n.origCap, cap(run))
+				if n.origCap > cap(run) || limits.ShouldDetach(len(run)*4, backingCap*4) {
 					dst := poll.MakeSlice[rune](c.poller, len(run))
 					poll.Copy(c.poller, dst, run)
 					run = dst
@@ -1176,6 +1177,7 @@ func (c *compiler) stripLeadingChars(n *node, count int) (*node, int) {
 		if count >= len(n.set) {
 			return &emptyNode, count - len(n.set)
 		}
+		origCap := max(n.origCap, cap(n.set))
 		rem := n.set[count:]
 		if len(rem) == 1 {
 			return &node{
@@ -1184,15 +1186,17 @@ func (c *compiler) stripLeadingChars(n *node, count int) (*node, int) {
 				r:     rem[0],
 			}, 0
 		}
-		if limits.ShouldDetach(len(rem)*4, cap(n.set)*4) {
+		if limits.ShouldDetach(len(rem)*4, origCap*4) {
 			dst := poll.MakeSlice[rune](c.poller, len(rem))
 			poll.Copy(c.poller, dst, rem)
 			rem = dst
+			origCap = cap(rem)
 		}
 		return &node{
-			op:    opLit,
-			flags: n.flags,
-			set:   rem,
+			op:      opLit,
+			flags:   n.flags,
+			set:     rem,
+			origCap: origCap,
 		}, 0
 	case opSeq:
 		for i, sub := range n.subs {

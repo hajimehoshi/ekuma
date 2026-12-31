@@ -6,6 +6,7 @@ package regexp
 import (
 	"cmp"
 	"errors"
+	"math"
 	"math/bits"
 	"slices"
 	"strings"
@@ -2358,7 +2359,10 @@ func (m *Matcher) repEnd(in *inst, pos int) bool {
 			return m.setReg(r, int(in.y))
 		}
 	}
-	return m.setReg(r, c+1)
+	if c < math.MaxInt32 {
+		return m.setReg(r, c+1)
+	}
+	return true
 }
 
 func (m *Matcher) repSkipBacktrack(f frame) (pc, pos int, ok bool) {

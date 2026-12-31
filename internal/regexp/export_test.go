@@ -116,6 +116,35 @@ func StripLeadingCharsDetachesForTest(litLen, stripCount int) bool {
 	return &out.set[0] != &buf[stripCount]
 }
 
+func StripLeadingCharsMultiStageDetachesForTest(litLen, step, stages int) bool {
+	buf := make(charSet, litLen)
+	for i := range buf {
+		buf[i] = 'a'
+	}
+	cur := &node{
+		op:    opLit,
+		flags: FlagIgnoreCase,
+		set:   buf,
+	}
+	c := &compiler{}
+	for range stages {
+		var rem int
+		cur, rem = c.stripLeadingChars(cur, step)
+		if rem != 0 || cur.op != opLit {
+			return false
+		}
+	}
+	totalStripped := step * stages
+	if len(cur.set) != litLen-totalStripped {
+		return false
+	}
+	return &cur.set[0] != &buf[totalStripped]
+}
+
+func MaxNamedGroupLenForTest(re *Regexp) int {
+	return re.maxNamedGroupLen
+}
+
 func NodeInstCostForTest(pattern wtf8.String, flags Flags) (int, error) {
 	ver := unicodeversion.Default()
 	t, err := parse(nil, ver, pattern, flags)
