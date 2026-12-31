@@ -86,7 +86,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 		scope := p.pushScope(ast.ScopeBlock, false).ast
 		d := p.parseFunctionDecl(start, false, ctx, false)
 		p.popScope()
-		node := alloc(&p.nodes.block)
+		node := alloc(p.opts.Poll, &p.nodes.block)
 		node.Span = d.Span
 		node.Body = []ast.Stmt{d}
 		node.Scope = scope
@@ -128,7 +128,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 		if p.eat(tElse) {
 			alt = p.parseStatement(ctxIf)
 		}
-		node := alloc(&p.nodes.ifStmt)
+		node := alloc(p.opts.Poll, &p.nodes.ifStmt)
 		node.Span = span(start, p.prevEnd)
 		node.Test = test
 		node.Consequent = cons
@@ -173,7 +173,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 			arg = p.parseExpressionIn()
 		}
 		p.consumeSemicolon()
-		return newNode(&p.nodes.ret, ast.ReturnStmt{
+		return newNode(p.opts.Poll, &p.nodes.ret, ast.ReturnStmt{
 			Span: span(start, p.prevEnd),
 			Arg:  arg,
 		})
@@ -274,7 +274,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 	var e ast.Expr
 	if p.t.kind == tIdent && p.t.str == "arguments" && p.peek().kind == tColon {
 		// A label is not an identifier reference, so the restrictions on arguments do not apply.
-		e = newNode(&p.nodes.identifier, ast.Identifier{
+		e = newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(p.t.start, p.t.end),
 			Name: p.t.str,
 		})
@@ -283,13 +283,13 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 		e = p.parseExpressionIn()
 	}
 	if id, ok := e.(*ast.Identifier); ok && p.t.kind == tColon && !id.Parenthesized && id.EndOff == p.prevEnd {
-		//ekuma:bounded-loop walks active label stack bounded by parser maxDepth
 		for _, l := range p.labels[p.f.labelBase:] {
-			if l.name == id.Name {
+			p.step()
+			if poll.EqualString(p.opts.Poll, l.name, id.Name) {
 				p.fail(int(id.StartOff), "label '"+formatErrorToken(id.Name)+"' has already been declared")
 			}
 		}
-		p.labels = append(p.labels, label{
+		p.labels = poll.Append(p.opts.Poll, p.labels, label{
 			name: id.Name,
 		})
 		p.next()
@@ -307,7 +307,7 @@ func (p *parser) parseStatementInner(ctx stmtCtx) ast.Stmt {
 		}
 	}
 	p.consumeSemicolon()
-	return newNode(&p.nodes.exprStmt, ast.ExprStmt{
+	return newNode(p.opts.Poll, &p.nodes.exprStmt, ast.ExprStmt{
 		Span: span(start, p.prevEnd),
 		Expr: e,
 	})
@@ -369,7 +369,7 @@ func (p *parser) parseBlock(catchBody bool) *ast.BlockStmt {
 	s := p.pushScope(ast.ScopeBlock, false)
 	s.catchBody = catchBody
 	p.next()
-	b := alloc(&p.nodes.block)
+	b := alloc(p.opts.Poll, &p.nodes.block)
 	b.Scope = s.ast
 	b.Body = p.parseStatementList(nil, tRBrace)
 	p.popScope()
@@ -381,7 +381,7 @@ func (p *parser) parseBlock(catchBody bool) *ast.BlockStmt {
 // parseVarDecl parses a var, let, const, using or await using declaration without its semicolon.
 // inFor reports the head of a for statement, where the caller checks the initializers.
 func (p *parser) parseVarDecl(mode declMode, inFor bool) *ast.VarDecl {
-	d := alloc(&p.nodes.varDecl)
+	d := alloc(p.opts.Poll, &p.nodes.varDecl)
 	d.StartOff = p.t.start
 	switch mode {
 	case declVar:
@@ -410,7 +410,7 @@ func (p *parser) parseVarDecl(mode declMode, inFor bool) *ast.VarDecl {
 		} else if !inFor {
 			p.checkMissingInit(d.Kind, target)
 		}
-		d.Decls = append(d.Decls, ast.Declarator{
+		d.Decls = poll.Append(p.opts.Poll, d.Decls, ast.Declarator{
 			Span:   span(start, p.prevEnd),
 			Target: target,
 			Init:   init,
@@ -473,7 +473,7 @@ func (p *parser) parseFor() ast.Stmt {
 		}
 	case isAwait && p.isWord("async"):
 		if pk := p.peek(); pk.kind == tIdent && !pk.esc && pk.str == "of" {
-			init = newNode(&p.nodes.identifier, ast.Identifier{
+			init = newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 				Span: span(p.t.start, p.t.end),
 				Name: p.t.str,
 			})
@@ -613,15 +613,15 @@ func (p *parser) parseBreakContinue() ast.Stmt {
 	p.next()
 	var id *ast.Identifier
 	if p.t.kind == tIdent && !p.t.nl {
-		id = newNode(&p.nodes.identifier, ast.Identifier{
+		id = newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(p.t.start, p.t.end),
 			Name: p.t.str,
 		})
 		p.checkIdent(id.Name, id.StartOff, false)
 		found := false
-		//ekuma:bounded-loop walks active label stack bounded by parser maxDepth
 		for _, l := range p.labels[p.f.labelBase:] {
-			if l.name != id.Name {
+			p.step()
+			if !poll.EqualString(p.opts.Poll, l.name, id.Name) {
 				continue
 			}
 			if !isBreak && !l.loop {
@@ -717,10 +717,10 @@ func (p *parser) parseSwitch() ast.Stmt {
 			if p.t.kind == tEOF {
 				p.unexpected()
 			}
-			c.Body = append(c.Body, p.parseStatement(ctxList))
+			c.Body = poll.Append(p.opts.Poll, c.Body, p.parseStatement(ctxList))
 		}
 		c.EndOff = p.prevEnd
-		sw.Cases = append(sw.Cases, c)
+		sw.Cases = poll.Append(p.opts.Poll, sw.Cases, c)
 	}
 	p.f.breakDepth--
 	p.popScope()

@@ -78,7 +78,7 @@ func (p *parser) parseFormalParams(fn *ast.Function, end tokKind) {
 		if p.t.kind == tEllipsis {
 			p.next()
 			target := p.parseBindingTarget()
-			fn.Params = append(fn.Params, &ast.RestElement{
+			fn.Params = poll.Append[ast.Pattern](p.opts.Poll, fn.Params, &ast.RestElement{
 				Span:   span(start, p.prevEnd),
 				Target: target,
 			})
@@ -87,7 +87,7 @@ func (p *parser) parseFormalParams(fn *ast.Function, end tokKind) {
 			}
 			break
 		}
-		fn.Params = append(fn.Params, p.parseBindingElement())
+		fn.Params = poll.Append(p.opts.Poll, fn.Params, p.parseBindingElement())
 		if p.t.kind != end {
 			p.expect(tComma)
 		}
@@ -137,7 +137,7 @@ func (p *parser) parseDirectives(fn *ast.Function) []ast.Stmt {
 	for p.t.kind == tString {
 		start, end, octal := p.t.start, p.t.end, p.t.octal
 		stmt := p.parseStatement(ctxList)
-		body = append(body, stmt)
+		body = poll.Append(p.opts.Poll, body, stmt)
 		es, ok := stmt.(*ast.ExprStmt)
 		if !ok {
 			break
@@ -185,7 +185,7 @@ func (p *parser) parseFunctionRest(fn *ast.Function, outerStrict bool) {
 // parseFunctionExpr parses a function expression. The current token is the function keyword.
 func (p *parser) parseFunctionExpr(start int32, async bool) ast.Expr {
 	p.next()
-	fn := alloc(&p.nodes.function)
+	fn := alloc(p.opts.Poll, &p.nodes.function)
 	fn.Async = async
 	fn.Generator = p.eat(tMul)
 	fn.StartOff = start
@@ -195,7 +195,7 @@ func (p *parser) parseFunctionExpr(start int32, async bool) ast.Expr {
 		if p.t.kind != tIdent {
 			p.unexpected()
 		}
-		fn.Name = newNode(&p.nodes.identifier, ast.Identifier{
+		fn.Name = newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(p.t.start, p.t.end),
 			Name: p.t.str,
 		})
@@ -239,7 +239,7 @@ func (p *parser) parseMethod(fn *ast.Function, start int32) {
 // ctx is the statement context, and anonymous permits a missing name, as in a default export.
 func (p *parser) parseFunctionDecl(start int32, async bool, ctx stmtCtx, anonymous bool) *ast.FuncDecl {
 	p.next()
-	fn := alloc(&p.nodes.function)
+	fn := alloc(p.opts.Poll, &p.nodes.function)
 	fn.Async = async
 	fn.Generator = p.eat(tMul)
 	fn.StartOff = start
@@ -252,7 +252,7 @@ func (p *parser) parseFunctionDecl(start int32, async bool, ctx stmtCtx, anonymo
 	}
 
 	if p.t.kind == tIdent {
-		fn.Name = newNode(&p.nodes.identifier, ast.Identifier{
+		fn.Name = newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(p.t.start, p.t.end),
 			Name: p.t.str,
 		})
@@ -285,7 +285,7 @@ func (p *parser) declareFunction(decl *ast.FuncDecl, plain bool) {
 	sloppy := plain && !p.f.strict
 	p.declareLexical(fn.Name.Name, fn.Name.StartOff, ast.DeclFunction, fn, sloppy)
 	if sloppy {
-		p.hoist = append(p.hoist, hoistCand{
+		p.hoist = poll.Append(p.opts.Poll, p.hoist, hoistCand{
 			decl:     decl,
 			ownerSeq: s.seq,
 		})
@@ -304,7 +304,7 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 	p.next()
 
 	if p.t.kind == tIdent {
-		cls.Name = newNode(&p.nodes.identifier, ast.Identifier{
+		cls.Name = newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(p.t.start, p.t.end),
 			Name: p.t.str,
 		})
@@ -351,11 +351,11 @@ func (p *parser) parseClass(decl, anonymous bool) *ast.Class {
 	p.class = cs.outer
 	for _, r := range cs.refs {
 		p.step()
-		if cs.declared(r.name) >= 0 {
+		if cs.declared(p.opts.Poll, &p.pacer, r.name) >= 0 {
 			continue
 		}
 		if cs.outer != nil {
-			cs.outer.addRef(r)
+			cs.outer.addRef(p.opts.Poll, &p.pacer, r)
 			continue
 		}
 		p.privateRef(r.name, r.pos)
@@ -386,7 +386,7 @@ func (p *parser) parseDecorators() []ast.Expr {
 	p.f.strict = true
 	var decorators []ast.Expr
 	for p.t.kind == tAt {
-		decorators = append(decorators, p.parseDecorator())
+		decorators = poll.Append(p.opts.Poll, decorators, p.parseDecorator())
 	}
 	p.f.strict = savedStrict
 	return decorators
@@ -405,7 +405,7 @@ func (p *parser) parseDecorator() ast.Expr {
 	if p.t.kind != tIdent {
 		p.unexpected()
 	}
-	id := newNode(&p.nodes.identifier, ast.Identifier{
+	id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 		Span: span(start, p.t.end),
 		Name: p.t.str,
 	})
@@ -423,7 +423,7 @@ func (p *parser) parseDecorator() ast.Expr {
 		p.enterLink()
 		p.next()
 		prop := p.parseMemberName()
-		node := alloc(&p.nodes.member)
+		node := alloc(p.opts.Poll, &p.nodes.member)
 		node.Span = span(start, p.prevEnd)
 		node.Object = e
 		node.Property = prop
@@ -436,7 +436,7 @@ func (p *parser) parseDecorator() ast.Expr {
 			p.f.use |= useDirectEval
 			p.scope.ast.ContainsDirectEval = true
 		}
-		node := alloc(&p.nodes.call)
+		node := alloc(p.opts.Poll, &p.nodes.call)
 		node.Span = span(start, p.prevEnd)
 		node.Callee = e
 		node.Args = args
@@ -464,7 +464,7 @@ func (p *parser) parseClassMember(cls *ast.Class, m *ast.ClassMember) {
 	elemStart := p.t.start
 	var key ast.Expr
 	if p.isWord("static") {
-		id := newNode(&p.nodes.identifier, ast.Identifier{
+		id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(p.t.start, p.t.end),
 			Name: p.t.str,
 		})
@@ -484,7 +484,7 @@ func (p *parser) parseClassMember(cls *ast.Class, m *ast.ClassMember) {
 		if m.Decorators != nil {
 			p.failTok("a static block cannot be decorated")
 		}
-		fn := alloc(&p.nodes.function)
+		fn := alloc(p.opts.Poll, &p.nodes.function)
 		fn.StaticBlock = true
 		fn.StartOff = start
 		saved := p.enterFunction(fn)
@@ -507,7 +507,7 @@ func (p *parser) parseClassMember(cls *ast.Class, m *ast.ClassMember) {
 		}
 	}
 	if key == nil && !accessor && p.t.kind == tIdent && !p.t.esc && (p.t.str == "get" || p.t.str == "set" || p.t.str == "async") {
-		id := newNode(&p.nodes.identifier, ast.Identifier{
+		id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(p.t.start, p.t.end),
 			Name: p.t.str,
 		})
@@ -564,7 +564,7 @@ func (p *parser) parseClassMember(cls *ast.Class, m *ast.ClassMember) {
 			p.privateDecl(private.Name, private.StartOff, flags)
 		}
 		if p.eat(tAssign) {
-			fn := alloc(&p.nodes.function)
+			fn := alloc(p.opts.Poll, &p.nodes.function)
 			fn.FieldInit = true
 			fn.StartOff = p.t.start
 			saved := p.enterFunction(fn)
@@ -578,7 +578,7 @@ func (p *parser) parseClassMember(cls *ast.Class, m *ast.ClassMember) {
 		return
 	}
 
-	fn := alloc(&p.nodes.function)
+	fn := alloc(p.opts.Poll, &p.nodes.function)
 	fn.Method = true
 	fn.Async = async
 	fn.Generator = generator

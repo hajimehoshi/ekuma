@@ -43,7 +43,7 @@ func (p *parser) parseImportBinding() *ast.Identifier {
 	if p.t.kind != tIdent {
 		p.unexpected()
 	}
-	id := newNode(&p.nodes.identifier, ast.Identifier{
+	id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 		Span: span(p.t.start, p.t.end),
 		Name: p.t.str,
 	})
@@ -67,8 +67,10 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 	}
 	p.expect(tLBrace)
 	attrs := []ast.ImportAttribute{}
-	var seen map[wtf8.String]struct{}
+	var seen polledStrSet[wtf8.String]
+	seenIndexed := false
 	for p.t.kind != tRBrace {
+		p.step()
 		startOff := p.t.start
 		var key string
 		if p.t.kind == tString {
@@ -84,25 +86,26 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 			Key:      wtf8.String(key),
 			StartOff: startOff,
 		}
-		if seen != nil {
-			if _, ok := seen[a.Key]; ok {
+		if seenIndexed {
+			if seen.has(p.opts.Poll, &p.pacer, a.Key) {
 				p.fail(int(startOff), "duplicate import attribute '"+formatErrorWTF8(a.Key)+"'")
 			}
-			seen[a.Key] = struct{}{}
+			seen.add(p.opts.Poll, &p.pacer, a.Key)
 		} else {
-			//ekuma:bounded-loop linear duplicate check and map promotion only run while seen is nil with at most 16 attributes
+			//ekuma:bounded-loop linear duplicate check and map promotion only run while seenIndexed is false with at most 16 attributes
 			for i := range attrs {
-				if attrs[i].Key == a.Key {
+				if poll.EqualString(p.opts.Poll, attrs[i].Key, a.Key) {
 					p.fail(int(startOff), "duplicate import attribute '"+formatErrorWTF8(a.Key)+"'")
 				}
 			}
 			if len(attrs) == 16 {
-				seen = make(map[wtf8.String]struct{}, 32)
-				//ekuma:bounded-loop linear duplicate check and map promotion only run while seen is nil with at most 16 attributes
+				seenIndexed = true
+				seen.initShort(p.opts.Poll, 32)
+				//ekuma:bounded-loop linear duplicate check and map promotion only run while seenIndexed is false with at most 16 attributes
 				for i := range attrs {
-					seen[attrs[i].Key] = struct{}{}
+					seen.add(p.opts.Poll, &p.pacer, attrs[i].Key)
 				}
-				seen[a.Key] = struct{}{}
+				seen.add(p.opts.Poll, &p.pacer, a.Key)
 			}
 		}
 		p.expect(tColon)
@@ -111,7 +114,7 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 		}
 		a.Value = p.parseStringLit()
 		a.EndOff = p.prevEnd
-		attrs = append(attrs, a)
+		attrs = poll.Append(p.opts.Poll, attrs, a)
 		if p.t.kind != tRBrace {
 			p.expect(tComma)
 		}
@@ -204,14 +207,14 @@ func (p *parser) parseImport() ast.Stmt {
 					if !plain {
 						p.fail(int(start), "import name '"+formatErrorToken(imported.Name)+"' requires a local binding")
 					}
-					local = newNode(&p.nodes.identifier, ast.Identifier{
+					local = newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 						Span: imported.Span,
 						Name: imported.Name,
 					})
 					p.checkIdent(local.Name, local.StartOff, true)
 					p.declareLexical(local.Name, local.StartOff, ast.DeclImport, nil, false)
 				}
-				d.Specifiers = append(d.Specifiers, ast.ImportSpecifier{
+				d.Specifiers = poll.Append(p.opts.Poll, d.Specifiers, ast.ImportSpecifier{
 					Span:     span(start, p.prevEnd),
 					Kind:     ast.ImportNamed,
 					Imported: imported,
@@ -235,13 +238,9 @@ func (p *parser) parseImport() ast.Stmt {
 }
 
 func (p *parser) addExport(name string, pos int32) {
-	if p.exported == nil {
-		p.exported = map[string]struct{}{}
-	}
-	if _, ok := p.exported[name]; ok {
+	if !p.exported.add(p.opts.Poll, &p.pacer, name) {
 		p.fail(int(pos), "duplicate export '"+formatErrorToken(name)+"'")
 	}
-	p.exported[name] = struct{}{}
 }
 
 // addPatternExports records every name bound by pat as an export.
@@ -363,15 +362,16 @@ func (p *parser) parseExport() ast.Stmt {
 		// localKinds holds the token kind of each local name, which matters without a from clause.
 		var localKinds []tokKind
 		for p.t.kind != tRBrace {
+			p.step()
 			specStart := p.t.start
-			localKinds = append(localKinds, p.t.kind)
+			localKinds = poll.Append(p.opts.Poll, localKinds, p.t.kind)
 			local := p.parseModuleName()
 			exported := local
 			if p.isWord("as") {
 				p.next()
 				exported = p.parseModuleName()
 			}
-			d.Specifiers = append(d.Specifiers, ast.ExportSpecifier{
+			d.Specifiers = poll.Append(p.opts.Poll, d.Specifiers, ast.ExportSpecifier{
 				Span:     span(specStart, p.prevEnd),
 				Local:    local,
 				Exported: exported,

@@ -96,7 +96,11 @@ func (p *parser) toPattern(e ast.Expr, binding bool) ast.Pattern {
 		pat := &ast.ObjectPattern{
 			Span: e.Span,
 		}
+		if len(e.Properties) > 0 {
+			pat.Properties = poll.MakeSliceCap[ast.PatternProperty](p.opts.Poll, 0, len(e.Properties))
+		}
 		for i := range e.Properties {
+			p.step()
 			prop := &e.Properties[i]
 			switch prop.Kind {
 			case ast.PropertyInit:
@@ -184,7 +188,7 @@ func (p *parser) parseBindingTarget() ast.Pattern {
 	start := p.t.start
 	switch p.t.kind {
 	case tIdent:
-		id := newNode(&p.nodes.identifier, ast.Identifier{
+		id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(start, p.t.end),
 			Name: p.t.str,
 		})
@@ -202,14 +206,14 @@ func (p *parser) parseBindingTarget() ast.Pattern {
 		for p.t.kind != tRBrack {
 			if p.t.kind == tComma {
 				p.next()
-				pat.Elements = append(pat.Elements, nil)
+				pat.Elements = poll.Append(p.opts.Poll, pat.Elements, nil)
 				continue
 			}
 			if p.t.kind == tEllipsis {
 				restStart := p.t.start
 				p.next()
 				target := p.parseBindingTarget()
-				pat.Elements = append(pat.Elements, &ast.RestElement{
+				pat.Elements = poll.Append[ast.Pattern](p.opts.Poll, pat.Elements, &ast.RestElement{
 					Span:   span(restStart, p.prevEnd),
 					Target: target,
 				})
@@ -218,7 +222,7 @@ func (p *parser) parseBindingTarget() ast.Pattern {
 				}
 				break
 			}
-			pat.Elements = append(pat.Elements, p.parseBindingElement())
+			pat.Elements = poll.Append(p.opts.Poll, pat.Elements, p.parseBindingElement())
 			if p.t.kind != tRBrack {
 				p.expect(tComma)
 			}
@@ -273,7 +277,7 @@ func (p *parser) parseBindingTarget() ast.Pattern {
 				}
 			}
 			prop.Span = span(propStart, p.prevEnd)
-			pat.Properties = append(pat.Properties, prop)
+			pat.Properties = poll.Append(p.opts.Poll, pat.Properties, prop)
 			if p.t.kind != tRBrace {
 				p.expect(tComma)
 			}

@@ -26,27 +26,33 @@ const (
 )
 
 // newNode returns a pointer to a value of s that holds v.
-func newNode[T any](s *slab[T], v T) *T {
-	n := alloc(s)
+func newNode[T any](poller poll.Poller, s *slab[T], v T) *T {
+	n := alloc(poller, s)
 	*n = v
 	return n
 }
 
 // alloc returns a pointer to a zero value of s.
-func alloc[T any](s *slab[T]) *T {
+func alloc[T any](poller poll.Poller, s *slab[T]) *T {
 	if s.used == len(s.chunk) {
-		// The chunks start small so that a short source does not pay for large ones.
-		s.next = min(max(s.next*2, minSlabChunk), maxSlabChunk)
-		// slices.Grow rounds the capacity up to what the allocation can hold.
-		//ekuma:bounded-stdlib grows AST arena slab bounded by parsed source size
-		s.chunk = slices.Grow([]T(nil), s.next)
-		s.chunk = s.chunk[:cap(s.chunk)]
-		s.used = 0
+		allocGrow(poller, s)
 	}
 	// Handing out a value changes only the count, so it stores no pointer.
 	n := &s.chunk[s.used]
 	s.used++
 	return n
+}
+
+//go:noinline
+func allocGrow[T any](poller poll.Poller, s *slab[T]) {
+	// The chunks start small so that a short source does not pay for large ones.
+	s.next = min(max(s.next*2, minSlabChunk), maxSlabChunk)
+	poll.BeforeAllocFor[T](poller, s.next)
+	// slices.Grow rounds the capacity up to what the allocation can hold.
+	//ekuma:bounded-stdlib grows AST arena slab bounded by parsed source size
+	s.chunk = slices.Grow([]T(nil), s.next)
+	s.chunk = s.chunk[:cap(s.chunk)]
+	s.used = 0
 }
 
 // nodeSlabs holds the slabs of the most frequent kinds of nodes.
@@ -156,6 +162,7 @@ func (s *listStack[T]) alloc(poller poll.Poller, n int) []T {
 			return poll.MakeSlice[T](poller, n)
 		}
 		s.next = size
+		poll.BeforeAllocFor[T](poller, size)
 		// slices.Grow rounds the capacity up to what the allocation can hold.
 		//ekuma:bounded-stdlib grows AST arena slab bounded by parsed source size
 		s.chunk = slices.Grow([]T(nil), size)

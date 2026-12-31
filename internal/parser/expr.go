@@ -28,7 +28,7 @@ func (p *parser) parseExpression() ast.Expr {
 	}
 	exprs := []ast.Expr{e}
 	for p.eat(tComma) {
-		exprs = append(exprs, p.parseAssign())
+		exprs = poll.Append(p.opts.Poll, exprs, p.parseAssign())
 	}
 	return &ast.SequenceExpr{
 		Span:  span(e.Start(), p.prevEnd),
@@ -106,7 +106,7 @@ func (p *parser) parseAssignTail(left ast.Expr) ast.Expr {
 	}
 	p.next()
 	value := p.parseAssign()
-	node := alloc(&p.nodes.assign)
+	node := alloc(p.opts.Poll, &p.nodes.assign)
 	node.Span = span(left.Start(), p.prevEnd)
 	node.Op = op
 	node.Target = target
@@ -159,7 +159,7 @@ func (p *parser) parseConditional() ast.Expr {
 		p.next()
 		cons := p.parseAssignIn()
 		p.expect(tColon)
-		chain = append(chain, &ast.CondExpr{
+		chain = poll.Append(p.opts.Poll, chain, &ast.CondExpr{
 			StartOff:   test.Start(),
 			Test:       test,
 			Consequent: cons,
@@ -255,7 +255,7 @@ func (p *parser) parseBinary(minPrec int) ast.Expr {
 				p.fail(int(left.Start()), "?? cannot be mixed with || or && without parentheses")
 			}
 		default:
-			node := alloc(&p.nodes.binary)
+			node := alloc(p.opts.Poll, &p.nodes.binary)
 			node.Span = span(left.Start(), p.prevEnd)
 			node.Op = info.op
 			node.Left = left
@@ -263,7 +263,7 @@ func (p *parser) parseBinary(minPrec int) ast.Expr {
 			left = node
 			continue
 		}
-		node := alloc(&p.nodes.logical)
+		node := alloc(p.opts.Poll, &p.nodes.logical)
 		node.Span = span(left.Start(), p.prevEnd)
 		node.Op = info.op
 		node.Left = left
@@ -289,7 +289,7 @@ func (p *parser) parseExponent() ast.Expr {
 	p.enter()
 	right := p.parseExponent()
 	p.leave()
-	node := alloc(&p.nodes.binary)
+	node := alloc(p.opts.Poll, &p.nodes.binary)
 	node.Span = span(e.Start(), p.prevEnd)
 	node.Op = ast.OpExp
 	node.Left = e
@@ -428,7 +428,7 @@ func (p *parser) parseMemberName() ast.Expr {
 	if !p.t.kind.isWord() {
 		p.unexpected()
 	}
-	id := newNode(&p.nodes.identifier, ast.Identifier{
+	id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 		Span: span(p.t.start, p.t.end),
 		Name: p.t.str,
 	})
@@ -465,7 +465,7 @@ func (p *parser) parseLeftHandSide() ast.Expr {
 		case tDot:
 			p.next()
 			prop := p.parseMemberName()
-			node := alloc(&p.nodes.member)
+			node := alloc(p.opts.Poll, &p.nodes.member)
 			node.Span = span(start, p.prevEnd)
 			node.Object = e
 			node.Property = prop
@@ -476,7 +476,7 @@ func (p *parser) parseLeftHandSide() ast.Expr {
 			switch p.t.kind {
 			case tLParen:
 				args := p.parseArguments()
-				node := alloc(&p.nodes.call)
+				node := alloc(p.opts.Poll, &p.nodes.call)
 				node.Span = span(start, p.prevEnd)
 				node.Callee = e
 				node.Args = args
@@ -486,7 +486,7 @@ func (p *parser) parseLeftHandSide() ast.Expr {
 				p.next()
 				prop := p.parseExpressionIn()
 				p.expect(tRBrack)
-				node := alloc(&p.nodes.member)
+				node := alloc(p.opts.Poll, &p.nodes.member)
 				node.Span = span(start, p.prevEnd)
 				node.Object = e
 				node.Property = prop
@@ -497,7 +497,7 @@ func (p *parser) parseLeftHandSide() ast.Expr {
 				p.failTok("tagged template cannot be used in an optional chain")
 			default:
 				prop := p.parseMemberName()
-				node := alloc(&p.nodes.member)
+				node := alloc(p.opts.Poll, &p.nodes.member)
 				node.Span = span(start, p.prevEnd)
 				node.Object = e
 				node.Property = prop
@@ -508,7 +508,7 @@ func (p *parser) parseLeftHandSide() ast.Expr {
 			p.next()
 			prop := p.parseExpressionIn()
 			p.expect(tRBrack)
-			node := alloc(&p.nodes.member)
+			node := alloc(p.opts.Poll, &p.nodes.member)
 			node.Span = span(start, p.prevEnd)
 			node.Object = e
 			node.Property = prop
@@ -529,7 +529,7 @@ func (p *parser) parseLeftHandSide() ast.Expr {
 				p.f.use |= useDirectEval
 				p.scope.ast.ContainsDirectEval = true
 			}
-			node := alloc(&p.nodes.call)
+			node := alloc(p.opts.Poll, &p.nodes.call)
 			node.Span = span(start, p.prevEnd)
 			node.Callee = e
 			node.Args = args
@@ -682,7 +682,7 @@ func (p *parser) parseAsyncCall(id *ast.Identifier) (e ast.Expr, arrow bool) {
 			if patErr == 0 {
 				patErr = p.patErrOf(arg)
 			}
-			args = append(args, &ast.SpreadElement{
+			args = poll.Append[ast.Expr](p.opts.Poll, args, &ast.SpreadElement{
 				Span: span(start, p.prevEnd),
 				Arg:  arg,
 			})
@@ -697,7 +697,7 @@ func (p *parser) parseAsyncCall(id *ast.Identifier) (e ast.Expr, arrow bool) {
 			if patErr == 0 {
 				patErr = p.patErrOf(arg)
 			}
-			args = append(args, arg)
+			args = poll.Append(p.opts.Poll, args, arg)
 		}
 		if p.t.kind != tRParen {
 			p.expect(tComma)
@@ -710,7 +710,7 @@ func (p *parser) parseAsyncCall(id *ast.Identifier) (e ast.Expr, arrow bool) {
 		if cover != 0 {
 			p.failCover(cover)
 		}
-		node := alloc(&p.nodes.call)
+		node := alloc(p.opts.Poll, &p.nodes.call)
 		node.Span = span(id.StartOff, p.prevEnd)
 		node.Callee = id
 		node.Args = args
@@ -773,9 +773,9 @@ func (p *parser) parseParen() ast.Expr {
 			first = e
 		} else {
 			if exprs == nil {
-				exprs = append(exprs, first)
+				exprs = poll.Append(p.opts.Poll, exprs, first)
 			}
-			exprs = append(exprs, e)
+			exprs = poll.Append(p.opts.Poll, exprs, e)
 		}
 		if p.t.kind != tComma {
 			break
@@ -840,7 +840,7 @@ func (p *parser) parseParen() ast.Expr {
 // use is the usage collected in the parameters, and h is the state saved around them, or nil when they
 // are a single identifier.
 func (p *parser) parseArrow(start int32, params []ast.Pattern, async bool, use usage, h *arrowHead) ast.Expr {
-	fn := alloc(&p.nodes.function)
+	fn := alloc(p.opts.Poll, &p.nodes.function)
 	fn.Params = params
 	fn.Arrow = true
 	fn.Async = async
@@ -865,7 +865,7 @@ func (p *parser) parseArrow(start int32, params []ast.Pattern, async bool, use u
 		}
 		p.pending = p.pending[:h.mark]
 		if registered {
-			p.pending = append(p.pending, fn.Scope)
+			p.pending = poll.Append(p.opts.Poll, p.pending, fn.Scope)
 		}
 	}
 	p.f.use = use
@@ -943,7 +943,7 @@ loop:
 		case tDot:
 			p.next()
 			prop := p.parseMemberName()
-			node := alloc(&p.nodes.member)
+			node := alloc(p.opts.Poll, &p.nodes.member)
 			node.Span = span(calleeStart, p.prevEnd)
 			node.Object = callee
 			node.Property = prop
@@ -952,7 +952,7 @@ loop:
 			p.next()
 			prop := p.parseExpressionIn()
 			p.expect(tRBrack)
-			node := alloc(&p.nodes.member)
+			node := alloc(p.opts.Poll, &p.nodes.member)
 			node.Span = span(calleeStart, p.prevEnd)
 			node.Object = callee
 			node.Property = prop
@@ -977,7 +977,7 @@ loop:
 		args = p.parseArguments()
 	}
 	p.leave()
-	node := alloc(&p.nodes.newExpr)
+	node := alloc(p.opts.Poll, &p.nodes.newExpr)
 	node.Span = span(start, p.prevEnd)
 	node.Callee = callee
 	node.Args = args
@@ -998,7 +998,7 @@ func (p *parser) parseSuper(allowCall bool) ast.Expr {
 		}
 		p.f.use |= useSuperCall
 		args := p.parseArguments()
-		node := alloc(&p.nodes.call)
+		node := alloc(p.opts.Poll, &p.nodes.call)
 		node.Span = span(start, p.prevEnd)
 		node.Callee = sup
 		node.Args = args
@@ -1014,7 +1014,7 @@ func (p *parser) parseSuper(allowCall bool) ast.Expr {
 			p.unexpected()
 		}
 		prop := p.parseMemberName()
-		node := alloc(&p.nodes.member)
+		node := alloc(p.opts.Poll, &p.nodes.member)
 		node.Span = span(start, p.prevEnd)
 		node.Object = sup
 		node.Property = prop
@@ -1028,7 +1028,7 @@ func (p *parser) parseSuper(allowCall bool) ast.Expr {
 		p.next()
 		prop := p.parseExpressionIn()
 		p.expect(tRBrack)
-		node := alloc(&p.nodes.member)
+		node := alloc(p.opts.Poll, &p.nodes.member)
 		node.Span = span(start, p.prevEnd)
 		node.Object = sup
 		node.Property = prop
@@ -1103,7 +1103,7 @@ func (p *parser) checkOctal() {
 
 func (p *parser) parseStringLit() *ast.StringLit {
 	start, end := p.t.start, p.t.end
-	lit := newNode(&p.nodes.str, ast.StringLit{
+	lit := newNode(p.opts.Poll, &p.nodes.str, ast.StringLit{
 		Span: span(start, end),
 		//ekuma:bounded-wtf8 canonical WTF-8 string literal from lexer
 		Value: wtf8.String(p.consumeString()),
@@ -1118,7 +1118,7 @@ func (p *parser) parsePrimary() ast.Expr {
 		return p.parseIdentPrimary()
 	case tNumber:
 		p.checkOctal()
-		lit := newNode(&p.nodes.number, ast.NumberLit{
+		lit := newNode(p.opts.Poll, &p.nodes.number, ast.NumberLit{
 			Span:  span(start, p.t.end),
 			Value: p.t.num,
 		})
@@ -1149,7 +1149,7 @@ func (p *parser) parsePrimary() ast.Expr {
 	case tThis:
 		p.f.use |= useThis
 		p.next()
-		return newNode(&p.nodes.this, ast.ThisExpr{
+		return newNode(p.opts.Poll, &p.nodes.this, ast.ThisExpr{
 			Span: span(start, p.prevEnd),
 		})
 	case tNull:
@@ -1191,7 +1191,7 @@ func (p *parser) parsePrimary() ast.Expr {
 func (p *parser) parseIdentPrimary() ast.Expr {
 	start := p.t.start
 	canArrow := p.arrowStart == start
-	id := newNode(&p.nodes.identifier, ast.Identifier{
+	id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 		Span: span(start, p.t.end),
 		Name: p.t.str,
 	})
@@ -1203,7 +1203,7 @@ func (p *parser) parseIdentPrimary() ast.Expr {
 			return p.parseFunctionExpr(start, true)
 		}
 		if canArrow && p.t.kind == tIdent && !p.t.nl {
-			param := newNode(&p.nodes.identifier, ast.Identifier{
+			param := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 				Span: span(p.t.start, p.t.end),
 				Name: p.t.str,
 			})
@@ -1265,7 +1265,7 @@ func (p *parser) parseTemplate(tagged bool) *ast.TemplateLit {
 }
 
 func (p *parser) parseArray() ast.Expr {
-	arr := newNode(&p.nodes.array, ast.ArrayLit{})
+	arr := newNode(p.opts.Poll, &p.nodes.array, ast.ArrayLit{})
 	arr.StartOff = p.t.start
 	p.next()
 	noIn := p.f.noIn
@@ -1321,7 +1321,7 @@ func (p *parser) parseArray() ast.Expr {
 }
 
 func (p *parser) parseObject() ast.Expr {
-	obj := newNode(&p.nodes.object, ast.ObjectLit{})
+	obj := newNode(p.opts.Poll, &p.nodes.object, ast.ObjectLit{})
 	obj.StartOff = p.t.start
 	p.next()
 	noIn := p.f.noIn
@@ -1364,7 +1364,7 @@ func (p *parser) parsePropertyKey(allowPrivate bool) (ast.Expr, bool) {
 	start := p.t.start
 	switch k := p.t.kind; {
 	case k.isWord():
-		id := newNode(&p.nodes.identifier, ast.Identifier{
+		id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(start, p.t.end),
 			Name: p.t.str,
 		})
@@ -1374,7 +1374,7 @@ func (p *parser) parsePropertyKey(allowPrivate bool) (ast.Expr, bool) {
 		return p.parseStringLit(), false
 	case k == tNumber:
 		p.checkOctal()
-		lit := newNode(&p.nodes.number, ast.NumberLit{
+		lit := newNode(p.opts.Poll, &p.nodes.number, ast.NumberLit{
 			Span:  span(start, p.t.end),
 			Value: p.t.num,
 		})
@@ -1421,7 +1421,7 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 	var async, generator bool
 	keyKind := p.t.kind
 	if p.t.kind == tIdent && !p.t.esc && (p.t.str == "get" || p.t.str == "set" || p.t.str == "async") {
-		id := newNode(&p.nodes.identifier, ast.Identifier{
+		id := newNode(p.opts.Poll, &p.nodes.identifier, ast.Identifier{
 			Span: span(start, p.t.end),
 			Name: p.t.str,
 		})
@@ -1447,7 +1447,7 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 
 	switch {
 	case prop.Kind != ast.PropertyInit || async || generator || p.t.kind == tLParen:
-		fn := alloc(&p.nodes.function)
+		fn := alloc(p.opts.Poll, &p.nodes.function)
 		fn.Method = true
 		fn.Async = async
 		fn.Generator = generator
@@ -1506,7 +1506,7 @@ func (p *parser) parseProperty(prop *ast.Property, cover, patErr *int32, hasProt
 			}
 			p.next()
 			def := p.parseAssignIn()
-			node := alloc(&p.nodes.assign)
+			node := alloc(p.opts.Poll, &p.nodes.assign)
 			node.Span = span(id.StartOff, p.prevEnd)
 			node.Target = p.toSimpleTarget(id)
 			node.Value = def
