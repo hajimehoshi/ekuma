@@ -27,8 +27,9 @@ type localTime struct {
 	year int64
 	// era is the CLDR key of the era, and eraYear the year in it, which is the year of the
 	// sexagenary cycle for the Chinese and the Korean calendar.
-	era     string
-	eraYear int64
+	era      string
+	eraCycle int64
+	eraYear  int64
 	// gregorianEra reports whether the era is one of the Gregorian calendar.
 	gregorianEra bool
 	// relatedYear is the Gregorian year in which the year starts.
@@ -111,6 +112,10 @@ func (fm *Formatter) localTime(t int64) localTime {
 	//ekuma:bounded-alloc fixed CLDR calendar ID and era name
 	if e, ok := cldrEras[fm.cal.ID()+"/"+d.Era]; ok {
 		lt.era = e
+	} else if id := fm.cal.ID(); id == "chinese" || id == "dangi" {
+		// Lunar year 1984 starts the 78th sexagenary cycle.
+		lt.eraCycle = 78 + temporal.FloorDiv(lt.relatedYear-1984, 60)
+		lt.era = strconv.FormatInt(lt.eraCycle, 10)
 	} else if d.Era == "" {
 		lt.era = ""
 	} else {
@@ -385,9 +390,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 	case 'G':
 		switch fm.f.calendar {
 		case "chinese", "dangi":
-			// Lunar year 1984 starts the 78th sexagenary cycle.
-			cycle := 78 + temporal.FloorDiv(lt.relatedYear-1984, 60)
-			return "era", fm.num(cycle, 1)
+			return "era", fm.num(lt.eraCycle, 1)
 		}
 		w := "a"
 		switch n {
