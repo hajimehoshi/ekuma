@@ -63,6 +63,9 @@ func GenerationRemovedLen(c *Cursor) int {
 	n := 0
 	for g := c.gen; g != nil; g = g.next {
 		n += len(g.removed)
+		for _, extra := range g.extraRemoved {
+			n += len(extra)
+		}
 	}
 	return n
 }
@@ -285,5 +288,28 @@ func PrevGenRemovedBacking(t *Table) (*int32, int, int) {
 	if prev == nil || len(prev.removed) == 0 {
 		return nil, 0, 0
 	}
-	return &prev.removed[0], len(prev.removed), cap(prev.removed)
+	total := len(prev.removed)
+	for _, extra := range prev.extraRemoved {
+		total += len(extra)
+	}
+	return &prev.removed[0], total, cap(prev.removed)
+}
+
+// HasRetiredChain reports whether t.gen currently retains a retired generation chain.
+func HasRetiredChain(t *Table) bool {
+	return t.gen != nil && t.gen.chain != nil
+}
+
+// CursorGenHasPrev reports whether c.gen currently retains a strong or weak predecessor link.
+func CursorGenHasPrev(c *Cursor) bool {
+	return c != nil && c.gen != nil && c.gen.hasPrev()
+}
+
+// WeakCursorGenRemoved returns a weak pointer to the first element of c.gen's removed slice,
+// or a zero weak pointer if absent.
+func WeakCursorGenRemoved(c *Cursor) weak.Pointer[int32] {
+	if c == nil || c.gen == nil || len(c.gen.removed) == 0 {
+		return weak.Pointer[int32]{}
+	}
+	return weak.Make(&c.gen.removed[0])
 }
