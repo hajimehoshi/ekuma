@@ -193,9 +193,6 @@ var maxCollationParentKeyLen = sync.OnceValue(func() int {
 	for i := range cldr.CollationParentLocales.Len() {
 		n = max(n, len(cldr.CollationParentLocales.Key(i)))
 	}
-	for i := range cldr.ParentLocales.Len() {
-		n = max(n, len(cldr.ParentLocales.Key(i)))
-	}
 	return n
 })
 
@@ -250,17 +247,23 @@ func HourCyclesOf(t Tag) []string {
 	if v, ok := t.Keyword("hc"); ok {
 		return []string{v}
 	}
+	lang := t.Language
+	if lang == "" || lang == "und" {
+		if max, ok := AddLikelySubtags(t.LanguageID); ok {
+			lang = max.Language
+		}
+	}
 	region, override := t.regionPreference()
 	var h string
 	var ok bool
 	if override != "" {
-		h, ok = preferredHours(t.Language, override)
+		h, ok = preferredHours(lang, override)
 		if !ok && worldContains(override) {
 			h, ok = cldr.PreferredHours.Lookup("001")
 		}
 	}
 	if !ok {
-		h, ok = preferredHours(t.Language, region)
+		h, ok = preferredHours(lang, region)
 	}
 	if !ok {
 		h, _ = cldr.PreferredHours.Lookup("001")

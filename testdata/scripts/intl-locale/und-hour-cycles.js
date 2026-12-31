@@ -2,19 +2,20 @@
 // SPDX-FileCopyrightText: 2026 Hajime Hoshi
 
 /*---
-description: "Intl.Locale.prototype.getHourCycles looks up the preferred hours of und in its region, which only a tag without a region takes from AddLikelySubtags"
+description: "Intl.Locale.prototype.getHourCycles resolves und via AddLikelySubtags before looking up preferred hours"
 ---*/
 
 function assertHourCycles(tag, expected) {
 	const actual = new Intl.Locale(tag).getHourCycles();
-	assert.sameValue(actual.length, expected.length, tag + " length");
-	for (let i = 0; i < expected.length; i++) {
-		assert.sameValue(actual[i], expected[i], tag + "[" + i + "]");
-	}
+	assert.compareArray(actual, expected, tag);
+	const resolved = new Intl.DateTimeFormat(tag, {hour: "numeric"}).resolvedOptions().hourCycle;
+	assert.sameValue(actual[0], resolved, tag + " matches DateTimeFormat");
 }
 
 assertHourCycles("und", ["h12"]);
-assertHourCycles("und-001", ["h23"]);
+assertHourCycles("und-US", ["h12"]);
+assertHourCycles("und-JP", ["h23"]);
+assertHourCycles("und-001", ["h12"]);
 assertHourCycles("und-Arab", ["h12"]);
-assertHourCycles("und-Arab-001", ["h23"]);
-assertHourCycles("und-Latn-SY", ["h12"]);
+assertHourCycles("und-Arab-001", ["h12"]);
+assertHourCycles("und-Latn-SY", ["h23"]);

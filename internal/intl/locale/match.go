@@ -11,22 +11,59 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
-// defaultRegionLocales maps the language-region form of each available locale with a
-// language, a script and a region whose script is the likely script of the language and
-// region, as ECMA-402 asks of the available locales, to that locale.
+// defaultRegionLocales maps ECMA-402 derived available locales that are not listed
+// directly in cldr.AvailableLocales to their CLDR data locale:
+//   - the language-region form of each available language-script-region locale,
+//     preferring the likely script of the language and region when available;
+//   - every non-empty prefix of an available locale.
 var defaultRegionLocales = sync.OnceValue(func() map[string]string {
 	m := map[string]string{}
+	var fallbackRegion map[string]string
 	for i := range cldr.AvailableLocales.Len() {
-		t, ok := Parse(poll.Bounded, cldr.AvailableLocales.At(i))
-		if !ok || t.Script == "" || t.Region == "" || len(t.Variants) > 0 {
+		name := cldr.AvailableLocales.At(i)
+		t, ok := Parse(poll.Bounded, name)
+		if !ok {
 			continue
 		}
-		short := LanguageID{
-			Language: t.Language,
-			Region:   t.Region,
+		if t.Script != "" && t.Region != "" && len(t.Variants) == 0 {
+			short := LanguageID{
+				Language: t.Language,
+				Region:   t.Region,
+			}
+			shortKey := short.String(poll.Bounded)
+			if !cldr.AvailableLocales.Contains(shortKey) {
+				if max, ok := AddLikelySubtags(short); ok && max.Script == t.Script {
+					m[shortKey] = name
+				} else {
+					if fallbackRegion == nil {
+						fallbackRegion = map[string]string{}
+					}
+					if _, exists := fallbackRegion[shortKey]; !exists {
+						fallbackRegion[shortKey] = name
+					}
+				}
+			}
 		}
-		if max, ok := AddLikelySubtags(short); ok && max.Script == t.Script {
-			m[short.String(poll.Bounded)] = t.String(poll.Bounded)
+		// Prefix closure: every non-empty prefix of an available locale is also available.
+		for p := name; ; {
+			pos := strings.LastIndexByte(p, '-')
+			if pos < 0 {
+				break
+			}
+			if pos >= 2 && p[pos-2] == '-' {
+				pos -= 2
+			}
+			p = p[:pos]
+			if !cldr.AvailableLocales.Contains(p) {
+				if _, exists := m[p]; !exists {
+					m[p] = name
+				}
+			}
+		}
+	}
+	for k, v := range fallbackRegion {
+		if _, exists := m[k]; !exists {
+			m[k] = v
 		}
 	}
 	return m
@@ -511,8 +548,10 @@ func parent(l CLDR, collation bool) (CLDR, bool) {
 		if p, ok := cldr.CollationParentLocales.Lookup(s); ok {
 			return CLDR(p), true
 		}
-	}
-	if p, ok := cldr.ParentLocales.Lookup(s); ok && (!collation || p != "und") {
+		if s == "nb" || s == "nn" {
+			return "no", true
+		}
+	} else if p, ok := cldr.ParentLocales.Lookup(s); ok {
 		return CLDR(p), true
 	}
 	t, ok := Parse(poll.Bounded, s)

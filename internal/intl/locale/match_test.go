@@ -4,10 +4,12 @@
 package locale_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/unicode/cldr"
 )
 
 func TestFromHost(t *testing.T) {
@@ -107,6 +109,14 @@ func TestCollationParent(t *testing.T) {
 		{
 			in:   "nb",
 			want: "no",
+		},
+		{
+			in:   "nn",
+			want: "no",
+		},
+		{
+			in:   "hi-Latn",
+			want: "hi",
 		},
 		{
 			in:   "yue",
@@ -272,4 +282,37 @@ func TestSupportedLocalesAllocPolling(t *testing.T) {
 			t.Error("SupportedLocales did not interrupt under a 1-poll budget")
 		}
 	})
+}
+
+func TestAvailableLocalesClosure(t *testing.T) {
+	for _, want := range []string{"bal", "bal-PK", "ku-IQ", "suz", "suz-NP"} {
+		if !locale.IsAvailable(want) {
+			t.Errorf("IsAvailable(%q) = false, want true", want)
+		}
+	}
+	for i := range cldr.AvailableLocales.Len() {
+		name := cldr.AvailableLocales.At(i)
+		// Every non-empty prefix must be available.
+		for p := name; ; {
+			pos := strings.LastIndexByte(p, '-')
+			if pos < 0 {
+				break
+			}
+			if pos >= 2 && p[pos-2] == '-' {
+				pos -= 2
+			}
+			p = p[:pos]
+			if !locale.IsAvailable(p) {
+				t.Errorf("prefix %q of available locale %q is not available", p, name)
+			}
+		}
+		// Every lang-script-region must have lang-region available.
+		tag, ok := locale.Parse(nil, name)
+		if ok && tag.Script != "" && tag.Region != "" && len(tag.Variants) == 0 {
+			short := tag.Language + "-" + tag.Region
+			if !locale.IsAvailable(short) {
+				t.Errorf("language-region %q of available locale %q is not available", short, name)
+			}
+		}
+	}
 }
