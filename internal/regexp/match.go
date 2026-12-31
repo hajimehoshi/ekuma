@@ -249,12 +249,14 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	prog := re.prog
 	m.s = s
 	m.overflow = false
-	if s != m.asciiS || len(s) == 0 {
-		m.asciiS, m.ascii = s, len(s) == 0 || wtf8.IsASCII(s)
-	}
 	// The step budget carries over from the previous match, so that a loop of cheap
 	// matches still polls.
 	m.poller = poller
+	if len(s) == 0 {
+		m.asciiS, m.ascii = s, true
+	} else if s != m.asciiS {
+		m.asciiS, m.ascii = s, m.isASCII(s)
+	}
 	if m.ascii && prog.noASCII {
 		if m.steps--; m.steps <= 0 {
 			m.poll()
@@ -834,6 +836,25 @@ func (m *Matcher) isMiddle(pos int) bool {
 	return pos < len(m.s) && m.s[pos]&0xC0 == 0x80
 }
 
+func (m *Matcher) isASCII(s wtf8.String) bool {
+	if len(s) <= scanChunk {
+		m.chargeScan(len(s))
+		return wtf8.IsASCII(s)
+	}
+	for off := 0; off < len(s); {
+		if off > 0 {
+			m.poll()
+		}
+		end := off + min(scanChunk, len(s)-off)
+		if !wtf8.IsASCII(s[off:end]) {
+			m.chargeScan(end - off)
+			return false
+		}
+		off = end
+	}
+	return true
+}
+
 // bytePos converts the code unit index u to a position, or returns -1 when u is out of range.
 func (m *Matcher) bytePos(u int) int {
 	if u < 0 {
@@ -849,7 +870,7 @@ func (m *Matcher) bytePos(u int) int {
 	if m.lastS == m.s {
 		from = m.last
 	}
-	p := wtf8.Seek(m.s, from, u)
+	p := m.seekPos(m.s, from, u)
 	m.lastS, m.last = m.s, p
 	if p.Unit < u {
 		return -1
@@ -858,6 +879,39 @@ func (m *Matcher) bytePos(u int) int {
 		return p.Byte + 2
 	}
 	return p.Byte
+}
+
+func (m *Matcher) seekPos(s wtf8.String, from wtf8.Pos, unit int) wtf8.Pos {
+	if unit <= 0 {
+		return wtf8.Pos{}
+	}
+	p := from
+	if unit < p.Unit/2 {
+		p = wtf8.Pos{}
+	}
+	dist := unit - p.Unit
+	if dist < 0 {
+		dist = -dist
+	}
+	if dist <= scanChunk {
+		m.chargeScan(dist)
+		return wtf8.Seek(s, p, unit)
+	}
+	for p.Unit < unit && p.Byte < len(s) {
+		next := p.Unit + min(scanChunk, unit-p.Unit)
+		p = wtf8.Seek(s, p, next)
+		if p.Unit < unit && p.Byte < len(s) {
+			m.poll()
+		}
+	}
+	for p.Unit > unit {
+		next := p.Unit - min(scanChunk, p.Unit-unit)
+		p = wtf8.Seek(s, p, next)
+		if p.Unit > unit {
+			m.poll()
+		}
+	}
+	return p
 }
 
 // unitIndex converts the position pos to a code unit index.

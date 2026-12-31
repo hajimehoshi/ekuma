@@ -790,6 +790,7 @@ func TestPollStarLongAccounting(t *testing.T) {
 				var p tickPoller
 				mustMatch(t, warmup, &p, &m, "a", 0)
 				p.n = 0
+				m.SetASCII(input, mode.suffix == "")
 
 				got := mustMatch(t, re, &p, &m, input, 0)
 				if got == nil {
@@ -1109,7 +1110,7 @@ func TestNamedGroupMetadata(t *testing.T) {
 	if len(reNone.Names()) != 0 {
 		t.Errorf("reNone.Names() = %v, want empty", reNone.Names())
 	}
-	if got := reNone.GroupIndices("a"); got != nil {
+	if got := reNone.GroupIndices(nil, "a"); got != nil {
 		t.Errorf("reNone.GroupIndices(a) = %v, want nil", got)
 	}
 
@@ -1117,13 +1118,13 @@ func TestNamedGroupMetadata(t *testing.T) {
 	if reUnique.HasDuplicateNames() {
 		t.Errorf("reUnique.HasDuplicateNames() = true, want false")
 	}
-	if got := reUnique.GroupIndices("a"); !slices.Equal(got, []int{1}) {
+	if got := reUnique.GroupIndices(nil, "a"); !slices.Equal(got, []int{1}) {
 		t.Errorf("reUnique.GroupIndices(a) = %v, want [1]", got)
 	}
-	if got := reUnique.GroupIndices("c"); !slices.Equal(got, []int{3}) {
+	if got := reUnique.GroupIndices(nil, "c"); !slices.Equal(got, []int{3}) {
 		t.Errorf("reUnique.GroupIndices(c) = %v, want [3]", got)
 	}
-	if got := reUnique.GroupIndices("b"); got != nil {
+	if got := reUnique.GroupIndices(nil, "b"); got != nil {
 		t.Errorf("reUnique.GroupIndices(b) = %v, want nil", got)
 	}
 
@@ -1131,10 +1132,10 @@ func TestNamedGroupMetadata(t *testing.T) {
 	if !reDup.HasDuplicateNames() {
 		t.Errorf("reDup.HasDuplicateNames() = false, want true")
 	}
-	if got := reDup.GroupIndices("x"); !slices.Equal(got, []int{1, 2}) {
+	if got := reDup.GroupIndices(nil, "x"); !slices.Equal(got, []int{1, 2}) {
 		t.Errorf("reDup.GroupIndices(x) = %v, want [1 2]", got)
 	}
-	if got := reDup.GroupIndices("y"); !slices.Equal(got, []int{3}) {
+	if got := reDup.GroupIndices(nil, "y"); !slices.Equal(got, []int{3}) {
 		t.Errorf("reDup.GroupIndices(y) = %v, want [3]", got)
 	}
 
@@ -1145,10 +1146,10 @@ func TestNamedGroupMetadata(t *testing.T) {
 		t.Errorf("reUnique maxNamedGroupLen = %d, want 1", got)
 	}
 	oversized := wtf8.String(strings.Repeat("a", 1<<20))
-	if got := reNone.GroupIndices(oversized); got != nil {
+	if got := reNone.GroupIndices(nil, oversized); got != nil {
 		t.Errorf("reNone.GroupIndices(oversized) = %v, want nil", got)
 	}
-	if got := reUnique.GroupIndices(oversized); got != nil {
+	if got := reUnique.GroupIndices(nil, oversized); got != nil {
 		t.Errorf("reUnique.GroupIndices(oversized) = %v, want nil", got)
 	}
 }

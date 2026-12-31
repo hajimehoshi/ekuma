@@ -97,13 +97,19 @@ type Regexp struct {
 	// groupNames maps each capturing group index from 1 to its name, or "".
 	groupNames []wtf8.String
 
+	// groupNameIDs maps each capturing group index from 1 to its index in names, or -1.
+	groupNameIDs []int
+
 	// names lists the distinct group names in the order of their first group.
 	names []wtf8.String
 
-	// namedGroups maps each distinct group name to its 1-based capturing group indices.
-	namedGroups map[wtf8.String][]int
+	// namedGroupIDs maps each distinct group name to its index in names and namedGroupIndices.
+	namedGroupIDs nameMap[int]
 
-	// maxNamedGroupLen is the maximum byte length of any key in namedGroups.
+	// namedGroupIndices maps each name ID to its 1-based capturing group indices.
+	namedGroupIndices [][]int
+
+	// maxNamedGroupLen is the maximum byte length of any distinct group name.
 	maxNamedGroupLen int
 
 	// hasDuplicateNames reports whether more than one capturing group shares a name.
@@ -135,24 +141,28 @@ func CompileWithSource(poller poll.Poller, ver unicodeversion.Version, pattern w
 		flags:             flags,
 		groupCount:        tree.groupCount,
 		groupNames:        tree.groupNames,
+		groupNameIDs:      tree.groupNameIDs,
 		names:             tree.names,
-		namedGroups:       tree.namedGroups,
+		namedGroupIDs:     tree.namedGroupIDs,
+		namedGroupIndices: tree.namedGroupIndices,
 		hasDuplicateNames: tree.hasDuplicateNames,
 	}
 	re.prog = compile(poller, ver, tree, pattern, flags)
 	size := int64(re.prog.byteSize)
 	size = addByteSize(size, int64(len(re.groupNames))*16)
+	size = addByteSize(size, int64(len(re.groupNameIDs))*8)
 	size = addByteSize(size, int64(len(re.names))*16)
 	maxNamedGroupLen := 0
-	for name, idxs := range re.namedGroups {
-		if poller != nil {
-			poller.Poll()
-		}
+	var pacer poll.Pacer
+	for id, name := range re.names {
+		pacer.Step(poller)
 		if len(name) > maxNamedGroupLen {
 			maxNamedGroupLen = len(name)
 		}
+		idxs := re.namedGroupIndices[id]
 		size = addByteSize(size, 32+int64(len(name))+int64(len(idxs))*8)
 	}
+	pacer.Flush(poller)
 	re.maxNamedGroupLen = maxNamedGroupLen
 	re.byteSize = limits.ClampInt(size, 0, math.MaxInt)
 	return re, pattern, nil
@@ -198,6 +208,14 @@ func (re *Regexp) GroupName(i int) wtf8.String {
 	return re.groupNames[i]
 }
 
+// GroupNameID returns the index into [Regexp.Names] of capturing group i, or -1 when unnamed.
+func (re *Regexp) GroupNameID(i int) int {
+	if len(re.groupNameIDs) == 0 {
+		return -1
+	}
+	return re.groupNameIDs[i]
+}
+
 // Names returns the distinct group names of re in the order of their first appearance.
 // The caller must not modify the result.
 func (re *Regexp) Names() []wtf8.String {
@@ -211,9 +229,15 @@ func (re *Regexp) HasDuplicateNames() bool {
 
 // GroupIndices returns the 1-based capturing group indices with the given name, or nil if none.
 // The caller must not modify the result.
-func (re *Regexp) GroupIndices(name wtf8.String) []int {
-	if len(re.namedGroups) == 0 || len(name) > re.maxNamedGroupLen {
+func (re *Regexp) GroupIndices(poller poll.Poller, name wtf8.String) []int {
+	if len(re.names) == 0 || len(name) > re.maxNamedGroupLen {
 		return nil
 	}
-	return re.namedGroups[name]
+	var pacer poll.Pacer
+	id, ok := re.namedGroupIDs.get(poller, &pacer, name)
+	pacer.Flush(poller)
+	if !ok {
+		return nil
+	}
+	return re.namedGroupIndices[id]
 }

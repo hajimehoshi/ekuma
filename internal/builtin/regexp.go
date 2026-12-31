@@ -114,25 +114,25 @@ func groupsObject(cx *engine.ExecutionContext, re *regexp.Regexp, vals func(i in
 		cx.FinishPollAt(int64(re.GroupCount()))
 		return value.ObjectValue(g)
 	}
-	var matched map[wtf8.String]bool
+	// Track per-distinct-name state by integer ID to avoid hashing group names:
+	// 0 = unseen, 1 = defined as undefined, 2 = defined with matched value.
+	state := poll.MakeSlice[uint8](cx, len(names))
 	for i := 1; i <= re.GroupCount(); i++ {
 		cx.PollAt(int64(i))
-		name := re.GroupName(i)
-		if name == "" || matched[name] {
+		id := re.GroupNameID(i)
+		if id < 0 || state[id] == 2 {
 			continue
 		}
 		v := vals(i)
 		if !v.IsUndefined() {
-			if matched == nil {
-				matched = poll.MakeMap[wtf8.String, bool](cx, 1)
-			}
-			poll.BeforeAllocFor[struct {
-				key   wtf8.String
-				value bool
-			}](cx, 1)
-			matched[name] = true
+			state[id] = 2
+			cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(names[id])), v)
+			continue
 		}
-		cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(name)), v)
+		if state[id] == 0 {
+			state[id] = 1
+			cx.CreateDataPropertyOrThrow(g, value.NamedKey(cx.Intern(names[id])), v)
+		}
 	}
 	cx.FinishPollAt(int64(re.GroupCount()))
 	return value.ObjectValue(g)
@@ -1349,7 +1349,7 @@ func (c *substCaptures) hasNamed() bool {
 
 // getNamed returns the participating capture with the given name directly from re, str, and caps.
 func (c *substCaptures) getNamed(cx *engine.ExecutionContext, pacer *poll.Pacer, name wtf8.String) (wtf8.String, bool) {
-	for _, i := range c.re.GroupIndices(name) {
+	for _, i := range c.re.GroupIndices(cx, name) {
 		pacer.Step(cx)
 		if a := c.caps[2*i]; a >= 0 {
 			return c.str.Substring(cx, a, c.caps[2*i+1]), true

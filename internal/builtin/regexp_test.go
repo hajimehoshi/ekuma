@@ -481,3 +481,41 @@ func TestRegExpSplitMaxValueSliceLenDiscardAndUsed(t *testing.T) {
 		t.Errorf("RegExp split MaxValueSliceLen check: got %v, want true", v)
 	}
 }
+
+func TestRegExpHugeDuplicateNamedGroupsObject(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	huge := strings.Repeat("a", 2<<16)
+	cx.Run(func() {
+		cx.Set(cx.Global(), cx.KeyOfString("huge"), cx.NewString(wtf8.String(huge)))
+	})
+
+	script, err := cx.ParseScript(nil, "huge_dup_groups.js", wtf8.String(`
+		const re = new RegExp("(?<" + huge + ">x)|(?<other>z)|(?<" + huge + ">y)");
+		const m1 = re.exec("y");
+		const m2 = re.exec("z");
+		const keys1 = Object.keys(m1.groups);
+		const keys2 = Object.keys(m2.groups);
+		const rep = "y".replace(re, "$<" + huge + ">!");
+		(
+			m1.groups[huge] === "y" &&
+			m1.groups.other === undefined &&
+			keys1.length === 2 && keys1[0] === huge && keys1[1] === "other" &&
+			m2.groups[huge] === undefined &&
+			m2.groups.other === "z" &&
+			keys2.length === 2 && keys2[0] === huge && keys2[1] === "other" &&
+			rep === "y!"
+		);
+	`))
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	v, _, err := script.ScriptEvaluation()
+	if err != nil {
+		t.Fatalf("ScriptEvaluation: %v", err)
+	}
+	if !v.IsBool() || !value.ToBoolean(v) {
+		t.Errorf("huge duplicate named groups check: got %v, want true", v)
+	}
+}

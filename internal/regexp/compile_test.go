@@ -414,3 +414,216 @@ func TestRegExpSliceGrowthAllocPoll(t *testing.T) {
 		}
 	})
 }
+
+func TestUnicodeSetsLongStringOpsPolling(t *testing.T) {
+	// Exceed maxDirectStrKeyRunes (poll.Interval / 4 = 16384) so strings use the polled large-key path.
+	longA := strings.Repeat("a", 20000) + "x"
+	longB := strings.Repeat("a", 20000) + "y"
+
+	cases := []struct {
+		name      string
+		pattern   wtf8.String
+		flags     regexp.Flags
+		wantMatch wtf8.String
+		wantMiss  wtf8.String
+	}{
+		{
+			name:      "union",
+			pattern:   wtf8.String(`^[\q{` + longA + `}\q{` + longB + `}]$`),
+			flags:     regexp.FlagUnicodeSets,
+			wantMatch: wtf8.String(longB),
+			wantMiss:  wtf8.String(strings.Repeat("a", 20000) + "z"),
+		},
+		{
+			name:      "intersect",
+			pattern:   wtf8.String(`^[\q{` + longA + `|` + longB + `}&&\q{` + longB + `}]$`),
+			flags:     regexp.FlagUnicodeSets,
+			wantMatch: wtf8.String(longB),
+			wantMiss:  wtf8.String(longA),
+		},
+		{
+			name:      "subtract",
+			pattern:   wtf8.String(`^[\q{` + longA + `|` + longB + `}--\q{` + longA + `}]$`),
+			flags:     regexp.FlagUnicodeSets,
+			wantMatch: wtf8.String(longB),
+			wantMiss:  wtf8.String(longA),
+		},
+		{
+			name:      "ignoreCase_fold",
+			pattern:   wtf8.String(`^[\q{` + strings.ToUpper(longA) + `}]$`),
+			flags:     regexp.FlagUnicodeSets | regexp.FlagIgnoreCase,
+			wantMatch: wtf8.String(longA),
+			wantMiss:  wtf8.String(longB),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dp := &allocDebtPoller{}
+			re, err := regexp.Compile(dp, unicodeversion.Default(), tc.pattern, tc.flags)
+			if err != nil {
+				t.Fatalf("Compile: %v", err)
+			}
+			if dp.polls == 0 {
+				t.Errorf("Compile polls = 0, want > 0")
+			}
+
+			var m regexp.Matcher
+			if got := mustMatch(t, re, nil, &m, tc.wantMatch, 0); got == nil {
+				t.Errorf("Match(wantMatch) = nil, want match")
+			}
+			if got := mustMatch(t, re, nil, &m, tc.wantMiss, 0); got != nil {
+				t.Errorf("Match(wantMiss) = %v, want nil", got)
+			}
+
+			// Verify cancellation via poller during Compile.
+			sentinel := "v-set-cancel"
+			stop := &allocDebtPoller{
+				stopAt:  2,
+				stopped: sentinel,
+			}
+			var caught any
+			func() {
+				defer func() {
+					caught = recover()
+				}()
+				_, _ = regexp.Compile(stop, unicodeversion.Default(), tc.pattern, tc.flags)
+			}()
+			if caught != sentinel {
+				t.Errorf("Compile cancel = %v, want %v", caught, sentinel)
+			}
+
+			// Verify Validate succeeds and preserves negated-string syntax errors without building strs.
+			flagsStr := wtf8.String(tc.flags.String())
+			if err := regexp.Validate(nil, unicodeversion.Default(), tc.pattern, flagsStr); err != nil {
+				t.Errorf("Validate: %v", err)
+			}
+		})
+	}
+
+	// Negated class containing strings must still fail Validate even when subtraction empties strings.
+	for _, bad := range []wtf8.String{
+		wtf8.String(`[^[\p{RGI_Emoji}]]`),
+		wtf8.String(`[^[\q{` + longA + `}--\q{` + longA + `}]]`),
+	} {
+		if err := regexp.Validate(nil, unicodeversion.Default(), bad, "v"); err == nil {
+			t.Errorf("Validate(%q) = nil, want error", bad[:min(len(bad), 32)])
+		}
+	}
+}
+
+func TestCompilerFirstMemoization(t *testing.T) {
+	// Nested optional groups inside dispatchable alternations exercise (*compiler).first
+	// repeatedly across shared subtrees during compileAltDispatch and analyze.
+	var b strings.Builder
+	const depth = 24
+	for i := range depth {
+		b.WriteString("(?:")
+		for j := range 8 {
+			if j > 0 {
+				b.WriteByte('|')
+			}
+			b.WriteByte(byte('a' + j))
+			if j == 7 {
+				b.WriteByte('?')
+			}
+		}
+		b.WriteByte(')')
+		if i < depth-1 {
+			b.WriteByte('?')
+		}
+	}
+	// Wrap in a top-level dispatchable alternation with branches sharing nested optional structure.
+	inner := b.String()
+	var top strings.Builder
+	for j := range 10 {
+		if j > 0 {
+			top.WriteByte('|')
+		}
+		top.WriteString("(?:")
+		top.WriteString(inner)
+		top.WriteByte(byte('0' + j))
+		top.WriteByte(')')
+	}
+
+	var p tickPoller
+	re, err := regexp.Compile(&p, unicodeversion.Default(), wtf8.String(top.String()), 0)
+	if err != nil {
+		t.Fatalf("Compile: %v", err)
+	}
+	// Without memoization, nested optional alternations cause excessive repeated first() work.
+	if p.n > 50 {
+		t.Errorf("Compile polled %d times, want <= 50", p.n)
+	}
+	var m regexp.Matcher
+	if got := mustMatch(t, re, nil, &m, "a0", 0); got == nil {
+		t.Errorf("Match(\"a0\") = nil, want match")
+	}
+}
+
+func TestMatcherPolledASCIIAndSeek(t *testing.T) {
+	const bigLen = 3 * (1 << 18) // 3 * scanChunk
+
+	t.Run("isASCII_without_SetASCII", func(t *testing.T) {
+		re := mustCompile(t, `^a`, "")
+		subj := wtf8.String(strings.Repeat("a", bigLen))
+		var m regexp.Matcher
+		var p tickPoller
+		if got := mustMatch(t, re, &p, &m, subj, 0); got == nil {
+			t.Fatal("Match = nil, want match")
+		}
+		if p.n < 2 {
+			t.Errorf("isASCII polls = %d, want >= 2", p.n)
+		}
+
+		sentinel := "ascii-scan-stop"
+		stop := &allocDebtPoller{
+			stopAt:  1,
+			stopped: sentinel,
+		}
+		var caught any
+		func() {
+			defer func() {
+				caught = recover()
+			}()
+			_, _ = re.Match(stop, &m, subj, 0)
+		}()
+		if caught != sentinel {
+			t.Errorf("isASCII cancel = %v, want %v", caught, sentinel)
+		}
+	})
+
+	t.Run("bytePos_seek_nonASCII", func(t *testing.T) {
+		re := mustCompile(t, `b`, "")
+		// Non-ASCII prefix forces bytePos to seek through UTF-16 code units.
+		subj := wtf8.String("\u00e9" + strings.Repeat("a", bigLen) + "b")
+		var m regexp.Matcher
+		var p tickPoller
+		got := mustMatch(t, re, &p, &m, subj, bigLen)
+		if len(got) != 2 || got[0] != bigLen+1 || got[1] != bigLen+2 {
+			t.Errorf("Match = %v, want [%d %d]", got, bigLen+1, bigLen+2)
+		}
+		if p.n < 2 {
+			t.Errorf("seekPos polls = %d, want >= 2", p.n)
+		}
+
+		sentinel := "seek-stop"
+		stop := &allocDebtPoller{
+			stopAt:  1,
+			stopped: sentinel,
+		}
+		var caught any
+		func() {
+			defer func() {
+				caught = recover()
+			}()
+			_, _ = re.Match(stop, &m, subj, bigLen)
+		}()
+		if caught != sentinel {
+			t.Errorf("seekPos cancel = %v, want %v", caught, sentinel)
+		}
+		if again := mustMatch(t, re, nil, &m, "b", 0); len(again) != 2 || again[0] != 0 || again[1] != 1 {
+			t.Errorf("reuse after seekPos cancel = %v, want [0 1]", again)
+		}
+	})
+}

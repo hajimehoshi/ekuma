@@ -148,7 +148,7 @@ type stringPropKey struct {
 // property, optionally closed under Unicode case folding.
 type stringPropData struct {
 	set        charSet
-	strs       map[string][]rune
+	strs       strSet
 	sorted     [][]rune
 	totalRunes int
 	hasEmpty   bool
@@ -350,7 +350,8 @@ func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bo
 	if !ok {
 		raw = putCachedRawStringProperty(ver, name, computeStringProperty(ver, name))
 	}
-	v := classValue{}
+	var v classValue
+	var pacer poll.Pacer
 	//ekuma:bounded-loop cached per (ver, name, folded) over the fixed set of 7 Unicode properties of strings
 	for _, s := range raw {
 		if folded && len(s) != 1 {
@@ -360,11 +361,12 @@ func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bo
 			for i, c := range s {
 				f[i] = canonUnicode(ver, c)
 			}
-			v.addString(f, poll.Bounded)
+			v.addString(f, poll.Noop{}, &pacer)
 			continue
 		}
-		v.addString(s, poll.Bounded)
+		v.addString(s, poll.Noop{}, &pacer)
 	}
+	pacer.Flush(poll.Noop{})
 	v.set = v.set.normalize(poll.Bounded)
 	if folded {
 		v.set = foldClosure(poll.Bounded, ver, v.set, true)
@@ -372,16 +374,28 @@ func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bo
 	var sorted [][]rune
 	var totalRunes int
 	var hasEmpty bool
-	if len(v.strs) > 0 {
+	if v.strs.len() > 0 {
 		//ekuma:bounded-alloc builds cached static Unicode string property data
-		sorted = make([][]rune, 0, len(v.strs))
+		sorted = make([][]rune, 0, v.strs.len())
 		//ekuma:bounded-loop cached per (ver, name, folded) over the fixed set of 7 Unicode properties of strings
-		for _, s := range v.strs {
+		for _, s := range v.strs.short {
 			sorted = append(sorted, s)
 			if len(s) == 0 {
 				hasEmpty = true
 			} else {
 				totalRunes += len(s)
+			}
+		}
+		//ekuma:bounded-loop cached per (ver, name, folded) over the fixed set of 7 Unicode properties of strings
+		for _, bucket := range v.strs.large {
+			//ekuma:bounded-loop cached per (ver, name, folded) over the fixed set of 7 Unicode properties of strings
+			for _, s := range bucket {
+				sorted = append(sorted, s)
+				if len(s) == 0 {
+					hasEmpty = true
+				} else {
+					totalRunes += len(s)
+				}
 			}
 		}
 		//ekuma:bounded-stdlib sorts and deduplicates static Unicode property-of-strings table

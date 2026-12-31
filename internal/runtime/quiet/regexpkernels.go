@@ -1155,7 +1155,7 @@ func substituteDirectMatch(poller poll.Poller, pacer *poll.Pacer, b *wtf8.Limite
 			}
 			name := template[i+2 : i+gt]
 			pacer.Steps(poller, gt+1+len(name))
-			for _, gi := range re.GroupIndices(name) {
+			for _, gi := range re.GroupIndices(poller, name) {
 				pacer.Step(poller)
 				if a := caps[2*gi]; a >= 0 {
 					if !b.TryWriteString(poller, substrAt(poller, s, text, ascii, a, caps[2*gi+1])) {

@@ -233,15 +233,18 @@ type compiler struct {
 	// foldRuns maps an opLit node to its index in prog.runs so duplicated branches share one run.
 	foldRuns map[*node]int32
 
-	// singleRefs and namedRefs deduplicate prog.refs entries by single group index or group name.
+	// singleRefs and namedRefs deduplicate prog.refs entries by single group index or group name ID.
 	singleRefs map[int]int32
-	namedRefs  map[wtf8.String]int32
+	namedRefs  map[int]int32
 
 	// widths memoizes width results for compound AST nodes.
 	widths map[*node][2]int
 
 	// asciiOK memoizes whether compound AST nodes can match on a pure-ASCII subject.
 	asciiOK map[*node]bool
+
+	// firsts memoizes first-character analysis for compound AST nodes.
+	firsts map[*node]firstInfo
 
 	// instCost memoizes linear instruction-cost estimates for AST nodes.
 	instCost map[instCostKey]int
@@ -930,19 +933,27 @@ func (c *compiler) compileNode(n *node, back bool) {
 				idx = int32(len(c.prog.refs))
 				c.prog.refs = appendCharged(c.poller, c.prog.refs, n.refs)
 				if c.singleRefs == nil {
-					c.singleRefs = map[int]int32{}
+					c.singleRefs = poll.MakeMap[int, int32](c.poller, 1)
 				}
+				poll.BeforeAllocFor[struct {
+					k int
+					v int32
+				}](c.poller, 1)
 				c.singleRefs[n.refs[0]] = idx
 			}
 		} else if n.name != "" {
-			idx, ok = c.namedRefs[n.name]
+			idx, ok = c.namedRefs[n.nameID]
 			if !ok {
 				idx = int32(len(c.prog.refs))
 				c.prog.refs = appendCharged(c.poller, c.prog.refs, n.refs)
 				if c.namedRefs == nil {
-					c.namedRefs = map[wtf8.String]int32{}
+					c.namedRefs = poll.MakeMap[int, int32](c.poller, 1)
 				}
-				c.namedRefs[n.name] = idx
+				poll.BeforeAllocFor[struct {
+					k int
+					v int32
+				}](c.poller, 1)
+				c.namedRefs[n.nameID] = idx
 			}
 		} else {
 			idx = int32(len(c.prog.refs))
@@ -1951,75 +1962,92 @@ func (c *compiler) first(n *node) firstInfo {
 		return firstInfo{set: charSet{r, r}}
 	case opClass:
 		return firstInfo{set: n.set}
-	case opSeq:
-		// The ranges are collected first and normalized incrementally when large.
-		var acc firstInfo
-		acc.empty = true
-		var scratch []charRange
-		compactAt := charSetCompactThreshold
-		for _, s := range n.subs {
-			c.step(1)
-			f := c.first(s)
-			if f.any {
-				acc.any = true
-				acc.set = nil
-			} else if !acc.any && len(f.set) > 0 {
-				c.step(len(f.set))
-				acc.set = poll.AppendSlice(c.poller, acc.set, f.set...)
-				if len(acc.set) >= compactAt {
-					acc.set = acc.set.normalizeInto(c.poller, &scratch)
-					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+	case opSeq, opAlt, opCapture, opGroup, opRepeat:
+		c.step(1)
+		if f, ok := c.firsts[n]; ok {
+			return f
+		}
+		var res firstInfo
+		switch n.op {
+		case opSeq:
+			// The ranges are collected first and normalized incrementally when large.
+			var acc firstInfo
+			acc.empty = true
+			var scratch []charRange
+			compactAt := charSetCompactThreshold
+			for _, s := range n.subs {
+				c.step(1)
+				f := c.first(s)
+				if f.any {
+					acc.any = true
+					acc.set = nil
+				} else if !acc.any && len(f.set) > 0 {
+					c.step(len(f.set))
+					acc.set = poll.AppendSlice(c.poller, acc.set, f.set...)
+					if len(acc.set) >= compactAt {
+						acc.set = acc.set.normalizeInto(c.poller, &scratch)
+						compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+					}
+				}
+				if !f.empty {
+					acc.empty = false
+					break
 				}
 			}
-			if !f.empty {
-				acc.empty = false
-				break
+			if !acc.any && len(acc.set) > 0 {
+				c.step(len(acc.set))
+				acc.set = acc.set.normalizeInto(c.poller, &scratch)
 			}
-		}
-		if !acc.any && len(acc.set) > 0 {
-			c.step(len(acc.set))
-			acc.set = acc.set.normalizeInto(c.poller, &scratch)
-		}
-		return acc
-	case opAlt:
-		var acc firstInfo
-		var scratch []charRange
-		compactAt := charSetCompactThreshold
-		for _, s := range n.subs {
-			c.step(1)
-			f := c.first(s)
-			if f.any {
-				acc.any = true
-				acc.set = nil
-			} else if !acc.any && len(f.set) > 0 {
-				c.step(len(f.set))
-				acc.set = poll.AppendSlice(c.poller, acc.set, f.set...)
-				if len(acc.set) >= compactAt {
-					acc.set = acc.set.normalizeInto(c.poller, &scratch)
-					compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+			res = acc
+		case opAlt:
+			var acc firstInfo
+			var scratch []charRange
+			compactAt := charSetCompactThreshold
+			for _, s := range n.subs {
+				c.step(1)
+				f := c.first(s)
+				if f.any {
+					acc.any = true
+					acc.set = nil
+				} else if !acc.any && len(f.set) > 0 {
+					c.step(len(f.set))
+					acc.set = poll.AppendSlice(c.poller, acc.set, f.set...)
+					if len(acc.set) >= compactAt {
+						acc.set = acc.set.normalizeInto(c.poller, &scratch)
+						compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+					}
+				}
+				acc.empty = acc.empty || f.empty
+				if acc.any && acc.empty {
+					break
 				}
 			}
-			acc.empty = acc.empty || f.empty
-			if acc.any && acc.empty {
-				return acc
+			if !acc.any && len(acc.set) > 0 {
+				c.step(len(acc.set))
+				acc.set = acc.set.normalizeInto(c.poller, &scratch)
+			}
+			res = acc
+		case opCapture, opGroup:
+			res = c.first(n.subs[0])
+		case opRepeat:
+			if n.max == 0 {
+				res = firstInfo{empty: true}
+			} else {
+				res = c.first(n.subs[0])
+				if n.min == 0 {
+					res.empty = true
+				}
 			}
 		}
-		if !acc.any && len(acc.set) > 0 {
-			c.step(len(acc.set))
-			acc.set = acc.set.normalizeInto(c.poller, &scratch)
+		if c.firsts == nil {
+			c.firsts = poll.MakeMap[*node, firstInfo](c.poller, 1)
 		}
-		return acc
-	case opCapture, opGroup:
-		return c.first(n.subs[0])
-	case opRepeat:
-		if n.max == 0 {
-			return firstInfo{empty: true}
-		}
-		f := c.first(n.subs[0])
-		if n.min == 0 {
-			f.empty = true
-		}
-		return f
+		poll.BeforeAllocFor[struct {
+			k *node
+			v firstInfo
+		}](c.poller, 1)
+		c.firsts[n] = res
+		return res
 	}
 	// Lookarounds and backreferences.
 	return firstInfo{any: true, empty: true}
@@ -2217,6 +2245,7 @@ func (c *compiler) analyzeNeed(root *node) {
 	var b []byte
 	end := func() {
 		if len(b) > len(c.prog.need) {
+			poll.BeforeAllocBytes(c.poller, int64(len(b)))
 			//ekuma:bounded-wtf8 non-surrogate scalar run encoded via wtf8.AppendRune
 			c.prog.need, c.prog.needMin, c.prog.needMax = wtf8.String(b), runLo, runHi
 		}
@@ -2239,6 +2268,9 @@ func (c *compiler) analyzeNeed(root *node) {
 			} else {
 				if len(b) == 0 {
 					runLo, runHi = lo, hi
+				}
+				if cap(b)-len(b) < 4 {
+					poll.BeforeAllocFor[byte](c.poller, max(len(b)+4, cap(b)*2))
 				}
 				b = wtf8.AppendRune(b, r)
 			}

@@ -53,6 +53,7 @@ type node struct {
 	capEnd  int
 	refs    []int
 	name    wtf8.String
+	nameID  int
 }
 
 // unbounded is the max of a quantifier without an upper bound.
@@ -71,8 +72,10 @@ type tree struct {
 	groupCount        int
 	insts             int
 	groupNames        []wtf8.String
+	groupNameIDs      []int
 	names             []wtf8.String
-	namedGroups       map[wtf8.String][]int
+	namedGroupIDs     nameMap[int]
+	namedGroupIndices [][]int
 	hasDuplicateNames bool
 }
 
@@ -324,35 +327,51 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		p.fail("unexpected character")
 	}
 	// Resolve the named backreferences.
-	var byName map[wtf8.String][]int
+	var byName nameMap[int]
 	var names []wtf8.String
+	var byID [][]int
+	var groupNameIDs []int
 	if p.groupNames != nil {
-		byName = map[wtf8.String][]int{}
+		if !p.validateOnly {
+			groupNameIDs = poll.MakeSlice[int](p.poller, p.groupCount+1)
+			for i := range groupNameIDs {
+				p.step(1)
+				groupNameIDs[i] = -1
+			}
+		}
 		for i, n := range p.groupNames {
 			p.step(1)
 			if n == "" {
 				continue
 			}
-			if _, ok := byName[n]; !ok {
+			id, ok := byName.get(p.poller, &p.pacer, n)
+			if !ok {
+				id = len(names)
 				names = appendCharged(p.poller, names, n)
+				byID = appendCharged(p.poller, byID, nil)
+				byName.set(p.poller, &p.pacer, n, id)
 			}
-			byName[n] = appendCharged(p.poller, byName[n], i)
+			byID[id] = appendCharged(p.poller, byID[id], i)
+			if groupNameIDs != nil {
+				groupNameIDs[i] = id
+			}
 		}
 	}
 	for _, r := range p.namedRefs {
 		p.step(1)
-		refs, ok := byName[r.name]
+		id, ok := byName.get(p.poller, &p.pacer, r.name)
 		if !ok {
 			p.fail("invalid named capture referenced")
 		}
 		if r.node != nil {
-			r.node.refs = refs
+			r.node.refs = byID[id]
+			r.node.nameID = id
 		}
 	}
 	// Group indices are in preorder of the parse tree, so two occurrences of a name can both
 	// participate if and only if two adjacent occurrences in list can both participate.
 	hasDuplicateNames := false
-	for _, list := range byName {
+	for _, list := range byID {
 		p.step(1)
 		if len(list) < 2 {
 			continue
@@ -379,8 +398,10 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		groupCount:        p.groupCount,
 		insts:             p.insts,
 		groupNames:        groupNames,
+		groupNameIDs:      groupNameIDs,
 		names:             names,
-		namedGroups:       byName,
+		namedGroupIDs:     byName,
+		namedGroupIndices: byID,
 		hasDuplicateNames: hasDuplicateNames,
 	}, nil
 }
@@ -1763,67 +1784,79 @@ func (p *parser) classAtom() classAtomValue {
 // classValue is the value of a class with the v flag: characters and strings of other lengths.
 type classValue struct {
 	set               charSet
-	strs              map[string][]rune
+	strs              strSet
 	mayContainStrings bool
 	hasSet            bool
 	eagerNodes        int
+	valStrCount       int
+	valInsts          int
+	valHasEmpty       bool
+	valProp           *stringPropData
 }
 
-func strKey(s []rune, poller poll.Poller) string {
-	b := poll.MakeSliceCap[byte](poller, 0, 3*len(s))
-	var pacer poll.Pacer
-	for _, c := range s {
-		pacer.Step(poller)
-		b = append(b, byte(c>>16), byte(c>>8), byte(c))
-	}
-	pacer.Flush(poller)
-	poll.BeforeAllocBytes(poller, int64(len(b)))
-	return string(b)
-}
-
-type strMapEntry struct {
-	k string
-	v []rune
-}
-
-func (v *classValue) addString(s []rune, poller poll.Poller) {
+func (v *classValue) addString(s []rune, poller poll.Poller, pacer *poll.Pacer) {
 	if len(s) == 1 {
 		v.set = appendCharged(poller, v.set, s[0])
 		v.set = appendCharged(poller, v.set, s[0])
 		return
 	}
-	if v.strs == nil {
-		v.strs = map[string][]rune{}
-	}
-	k := strKey(s, poller)
-	if _, ok := v.strs[k]; !ok {
-		poll.BeforeAllocFor[strMapEntry](poller, 1)
-	}
-	v.strs[k] = s
+	v.strs.add(poller, pacer, s)
 }
 
-func (p *parser) cloneStrMap(src map[string][]rune) map[string][]rune {
-	precharged := min(len(src), poll.AllocLimit[strMapEntry]())
-	dst := poll.MakeMap[string, []rune](p.poller, precharged)
-	i := 0
-	for k, s := range src {
-		p.step(1)
-		if i >= precharged {
-			poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+func (p *parser) cloneStrSet(src strSet) strSet {
+	var dst strSet
+	if len(src.short) > 0 {
+		precharged := min(len(src.short), poll.AllocLimit[strMapEntry]())
+		dst.short = poll.MakeMap[string, []rune](p.poller, precharged)
+		i := 0
+		for k, s := range src.short {
+			p.step(max(1, len(k)))
+			if i >= precharged {
+				poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+			}
+			dst.short[k] = s
+			i++
 		}
-		dst[k] = s
-		i++
 	}
+	if len(src.large) > 0 {
+		precharged := min(len(src.large), poll.AllocLimit[strLargeBucketEntry]())
+		dst.large = poll.MakeMap[uint64, [][]rune](p.poller, precharged)
+		i := 0
+		for h, bucket := range src.large {
+			p.step(1)
+			if i >= precharged {
+				poll.BeforeAllocFor[strLargeBucketEntry](p.poller, 1)
+			}
+			cloned := poll.MakeSlice[[]rune](p.poller, len(bucket))
+			poll.Copy(p.poller, cloned, bucket)
+			dst.large[h] = cloned
+			i++
+		}
+	}
+	dst.n = src.n
 	return dst
 }
 
-func (p *parser) mergeStrMap(dst, src map[string][]rune) {
-	for k, s := range src {
-		p.step(1)
-		if _, ok := dst[k]; !ok {
-			poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+func (p *parser) mergeStrSet(dst *strSet, src strSet) {
+	if len(src.short) > 0 {
+		if dst.short == nil {
+			dst.short = poll.MakeMap[string, []rune](p.poller, 1)
 		}
-		dst[k] = s
+		for k, s := range src.short {
+			p.step(max(1, len(k)))
+			if _, ok := dst.short[k]; !ok {
+				poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+				dst.n++
+			}
+			dst.short[k] = s
+		}
+	}
+	for h, bucket := range src.large {
+		p.step(1)
+		for _, s := range bucket {
+			p.step(1)
+			dst.addLargeHash(p.poller, &p.pacer, h, s)
+		}
 	}
 }
 
@@ -1890,27 +1923,32 @@ func (p *parser) parseClassSetExpression() classValue {
 		acc.mayContainStrings = acc.mayContainStrings || b.mayContainStrings
 		acc.hasSet = acc.hasSet || b.hasSet
 		acc.eagerNodes += b.eagerNodes
-		if !p.validateOnly {
-			p.step(len(b.set) + 1)
-			if len(acc.set)+len(b.set) > cap(acc.set) {
-				poll.BeforeAllocFor[rune](p.poller, max(len(acc.set)+len(b.set), cap(acc.set)*2))
-			}
-			acc.set = append(acc.set, b.set...)
-			if len(acc.set) >= compactAt {
-				acc.set = acc.set.normalizeInto(p.poller, &scratch)
-				compactAt = max(charSetCompactThreshold, len(acc.set)*2)
-			}
+		if p.validateOnly {
+			acc.valStrCount += b.valStrCount
+			acc.valInsts += b.valInsts
+			acc.valHasEmpty = acc.valHasEmpty || b.valHasEmpty
+			acc.valProp = nil
+			continue
 		}
-		if len(b.strs) > 0 {
-			if acc.strs == nil {
+		p.step(len(b.set) + 1)
+		if len(acc.set)+len(b.set) > cap(acc.set) {
+			poll.BeforeAllocFor[rune](p.poller, max(len(acc.set)+len(b.set), cap(acc.set)*2))
+		}
+		acc.set = append(acc.set, b.set...)
+		if len(acc.set) >= compactAt {
+			acc.set = acc.set.normalizeInto(p.poller, &scratch)
+			compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+		}
+		if b.strs.len() > 0 {
+			if acc.strs.len() == 0 {
 				acc.strs = b.strs
 				strsCloned = false
 			} else {
 				if !strsCloned {
-					acc.strs = p.cloneStrMap(acc.strs)
+					acc.strs = p.cloneStrSet(acc.strs)
 					strsCloned = true
 				}
-				p.mergeStrMap(acc.strs, b.strs)
+				p.mergeStrSet(&acc.strs, b.strs)
 			}
 		}
 	}
@@ -1934,30 +1972,51 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings && b.mayContainStrings,
 		hasSet:            a.hasSet && b.hasSet,
 	}
-	if !p.validateOnly {
-		p.step(len(a.set) + len(b.set) + 1)
-		out.set = a.set.normalize(p.poller).intersect(b.set.normalize(p.poller), p.poller)
+	if p.validateOnly {
+		out.valStrCount = min(a.valStrCount, b.valStrCount)
+		out.valInsts = min(a.valInsts, b.valInsts)
+		out.valHasEmpty = a.valHasEmpty && b.valHasEmpty
+		out.eagerNodes = min(out.valStrCount, max(a.eagerNodes, b.eagerNodes))
+		return out
 	}
-	if len(a.strs) > 0 && len(b.strs) > 0 {
-		small, large := a.strs, b.strs
+	p.step(len(a.set) + len(b.set) + 1)
+	out.set = a.set.normalize(p.poller).intersect(b.set.normalize(p.poller), p.poller)
+	if len(a.strs.short) > 0 && len(b.strs.short) > 0 {
+		small, large := a.strs.short, b.strs.short
 		if len(small) > len(large) {
 			small, large = large, small
 		}
 		for k, s := range small {
-			p.step(1)
+			p.step(max(1, len(k)))
 			if _, ok := large[k]; ok {
-				if out.strs == nil {
-					out.strs = poll.MakeMap[string, []rune](p.poller, 1)
+				if out.strs.short == nil {
+					out.strs.short = poll.MakeMap[string, []rune](p.poller, 1)
 				}
-				poll.BeforeAllocFor[struct {
-					k string
-					v []rune
-				}](p.poller, 1)
-				out.strs[k] = s
+				poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+				out.strs.short[k] = s
+				out.strs.n++
 			}
 		}
 	}
-	out.eagerNodes = min(len(out.strs), max(a.eagerNodes, b.eagerNodes))
+	if len(a.strs.large) > 0 && len(b.strs.large) > 0 {
+		small, other := a.strs, b.strs
+		if len(small.large) > len(other.large) {
+			small, other = other, small
+		}
+		for h, bucket := range small.large {
+			if len(other.large[h]) == 0 {
+				p.step(1)
+				continue
+			}
+			for _, s := range bucket {
+				p.step(1)
+				if other.hasLarge(p.poller, &p.pacer, h, s) {
+					out.strs.addLargeHash(p.poller, &p.pacer, h, s)
+				}
+			}
+		}
+	}
+	out.eagerNodes = min(out.strs.len(), max(a.eagerNodes, b.eagerNodes))
 	return out
 }
 
@@ -1966,30 +2025,45 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings,
 		hasSet:            a.hasSet,
 	}
-	if !p.validateOnly {
-		p.step(len(a.set) + len(b.set) + 1)
-		out.set = a.set.normalize(p.poller).subtract(b.set.normalize(p.poller), p.poller)
+	if p.validateOnly {
+		if a.valProp != nil && a.valProp == b.valProp {
+			return out
+		}
+		out.valStrCount = a.valStrCount
+		out.valInsts = a.valInsts
+		out.valHasEmpty = a.valHasEmpty
+		out.eagerNodes = min(out.valStrCount, a.eagerNodes)
+		return out
 	}
-	if len(a.strs) > 0 {
-		if len(b.strs) == 0 {
+	p.step(len(a.set) + len(b.set) + 1)
+	out.set = a.set.normalize(p.poller).subtract(b.set.normalize(p.poller), p.poller)
+	if a.strs.len() > 0 {
+		if b.strs.len() == 0 {
 			out.strs = a.strs
 		} else {
-			for k, s := range a.strs {
-				p.step(1)
-				if _, ok := b.strs[k]; !ok {
-					if out.strs == nil {
-						out.strs = poll.MakeMap[string, []rune](p.poller, 1)
+			for k, s := range a.strs.short {
+				p.step(max(1, len(k)))
+				if _, ok := b.strs.short[k]; !ok {
+					if out.strs.short == nil {
+						out.strs.short = poll.MakeMap[string, []rune](p.poller, 1)
 					}
-					poll.BeforeAllocFor[struct {
-						k string
-						v []rune
-					}](p.poller, 1)
-					out.strs[k] = s
+					poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+					out.strs.short[k] = s
+					out.strs.n++
+				}
+			}
+			for h, bucket := range a.strs.large {
+				p.step(1)
+				for _, s := range bucket {
+					p.step(1)
+					if !b.strs.hasLarge(p.poller, &p.pacer, h, s) {
+						out.strs.addLargeHash(p.poller, &p.pacer, h, s)
+					}
 				}
 			}
 		}
 	}
-	out.eagerNodes = min(len(out.strs), a.eagerNodes)
+	out.eagerNodes = min(out.strs.len(), a.eagerNodes)
 	return out
 }
 
@@ -2029,23 +2103,30 @@ func (p *parser) rangeValue(lo, hi rune) classValue {
 
 // foldValue closes v over case equivalence when the i flag applies.
 func (p *parser) foldValue(v classValue) classValue {
-	if !p.fold() {
+	if !p.fold() || p.validateOnly {
 		return v
 	}
-	if !p.validateOnly {
-		v.set = p.foldClosure(v.set.normalize(p.poller))
-	}
-	if len(v.strs) > 0 {
+	v.set = p.foldClosure(v.set.normalize(p.poller))
+	if v.strs.len() > 0 {
 		strs := v.strs
-		v.strs = nil
-		for _, s := range strs {
+		v.strs = strSet{}
+		foldOne := func(s []rune) {
 			p.step(len(s) + 1)
 			f := poll.MakeSlice[rune](p.poller, len(s))
 			for i, c := range s {
 				p.step(1)
 				f[i] = canonUnicode(p.ver, c)
 			}
-			v.addString(f, p.poller)
+			v.addString(f, p.poller, &p.pacer)
+		}
+		for _, s := range strs.short {
+			foldOne(s)
+		}
+		for _, bucket := range strs.large {
+			p.step(1)
+			for _, s := range bucket {
+				foldOne(s)
+			}
 		}
 	}
 	return v
@@ -2085,10 +2166,20 @@ func (p *parser) classSetOperand() classValue {
 		if p.peek() == 'p' {
 			if data, ok := p.stringPropertyData(true); ok {
 				if p.validateOnly {
+					insts := len(data.sorted)
+					if data.hasEmpty {
+						insts--
+					}
+					if p.behind && !p.fold() {
+						insts = data.totalRunes
+					}
 					return classValue{
-						strs:              data.strs,
 						mayContainStrings: true,
 						hasSet:            len(data.set) > 0,
+						valStrCount:       len(data.sorted),
+						valInsts:          insts,
+						valHasEmpty:       data.hasEmpty,
+						valProp:           data,
 					}
 				}
 				return classValue{
@@ -2127,6 +2218,55 @@ func (p *parser) classStringDisjunction() classValue {
 	}
 	p.pos++
 	var v classValue
+	if p.validateOnly {
+		curLen := 0
+		curSurrogates := 0
+		finish := func() {
+			if curLen == 1 {
+				v.hasSet = true
+				return
+			}
+			v.mayContainStrings = true
+			p.charge(1, 0)
+			v.eagerNodes++
+			v.valStrCount++
+			if curLen == 0 {
+				v.valHasEmpty = true
+			} else if p.fold() {
+				v.valInsts++
+			} else if p.behind {
+				v.valInsts += curLen
+			} else {
+				v.valInsts += (curLen-1)/sourcePage + 1 + 2*curSurrogates
+			}
+		}
+		for {
+			p.step(1)
+			if p.eof() {
+				p.fail("unterminated class string disjunction")
+			}
+			switch p.peek() {
+			case '}':
+				p.pos++
+				finish()
+				return v
+			case '|':
+				p.pos++
+				finish()
+				curLen = 0
+				curSurrogates = 0
+				continue
+			}
+			c, ok := p.tryClassSetCharacter()
+			if !ok {
+				p.fail("invalid character in class string disjunction")
+			}
+			curLen++
+			if c >= 0xD800 && c <= 0xDFFF {
+				curSurrogates++
+			}
+		}
+	}
 	var cur []rune
 	var scratch []charRange
 	compactAt := charSetCompactThreshold
@@ -2139,14 +2279,12 @@ func (p *parser) classStringDisjunction() classValue {
 		case '}':
 			p.pos++
 			p.addClassString(&v, cur)
-			if !p.validateOnly {
-				v.set = v.set.normalizeInto(p.poller, &scratch)
-			}
+			v.set = v.set.normalizeInto(p.poller, &scratch)
 			return v
 		case '|':
 			p.pos++
 			p.addClassString(&v, cur)
-			if !p.validateOnly && len(v.set) >= compactAt {
+			if len(v.set) >= compactAt {
 				v.set = v.set.normalizeInto(p.poller, &scratch)
 				compactAt = max(charSetCompactThreshold, len(v.set)*2)
 			}
@@ -2169,11 +2307,8 @@ func (p *parser) addClassString(v *classValue, s []rune) {
 		v.eagerNodes++
 	} else {
 		v.hasSet = true
-		if p.validateOnly {
-			return
-		}
 	}
-	v.addString(s, p.poller)
+	v.addString(s, p.poller, &p.pacer)
 }
 
 func isClassSetSyntaxChar(c rune) bool {
@@ -2283,15 +2418,34 @@ func (p *parser) chargeStringPropData(data *stringPropData) {
 // chargeClassValue charges the remaining AST nodes and instructions for a v-flag class value.
 // String alternatives from \q{...} are charged eagerly in addClassString and tracked in v.eagerNodes.
 func (p *parser) chargeClassValue(v classValue) {
-	if len(v.strs) == 0 {
+	if p.validateOnly {
+		if v.valStrCount == 0 {
+			p.charge(1, 1)
+			return
+		}
+		subs := v.valStrCount
+		nodes := 2 + max(0, v.valStrCount-v.eagerNodes)
+		insts := v.valInsts
+		if v.hasSet {
+			subs++
+			nodes++
+			insts++
+		}
+		if subs > 1 {
+			insts += 2 * (subs - 1)
+		}
+		p.charge(nodes, insts)
+		return
+	}
+	if v.strs.len() == 0 {
 		p.charge(1, 1)
 		return
 	}
 	subs := 0
-	nodes := 2 + max(0, len(v.strs)-v.eagerNodes) // opGroup + opAlt + uncharged strings
+	nodes := 2 + max(0, v.strs.len()-v.eagerNodes) // opGroup + opAlt + uncharged strings
 	insts := 0
 	hasEmpty := false
-	for _, s := range v.strs {
+	account := func(s []rune) {
 		p.step(1)
 		switch len(s) {
 		case 0:
@@ -2302,6 +2456,15 @@ func (p *parser) chargeClassValue(v classValue) {
 		default:
 			subs++
 			insts += p.litInsts(s)
+		}
+	}
+	for _, s := range v.strs.short {
+		account(s)
+	}
+	for _, bucket := range v.strs.large {
+		p.step(1)
+		for _, s := range bucket {
+			account(s)
 		}
 	}
 	if len(v.set) > 0 || v.hasSet {
@@ -2321,13 +2484,20 @@ func (p *parser) chargeClassValue(v classValue) {
 // classValueNode returns the node that matches a class with the v flag.
 func (p *parser) classValueNode(v classValue) *node {
 	set := v.set.normalize(p.poller)
-	if len(v.strs) == 0 {
+	if v.strs.len() == 0 {
 		return p.classNode(set)
 	}
-	strs := poll.MakeSliceCap[[]rune](p.poller, 0, len(v.strs))
-	for _, s := range v.strs {
+	strs := poll.MakeSliceCap[[]rune](p.poller, 0, v.strs.len())
+	for _, s := range v.strs.short {
 		p.step(1)
 		strs = append(strs, s)
+	}
+	for _, bucket := range v.strs.large {
+		p.step(1)
+		for _, s := range bucket {
+			p.step(1)
+			strs = append(strs, s)
+		}
 	}
 	return p.stringsNode(strs, set)
 }
