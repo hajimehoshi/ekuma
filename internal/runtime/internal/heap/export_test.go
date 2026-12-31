@@ -695,3 +695,33 @@ func ForwardCtorEntriesForTest(fc *forwardCtor) (applyEpoch uint64, epochs []uin
 	}
 	return fc.applyEpoch, epochs, roots
 }
+
+// ForwardCtorApplyRefIsNilForTest reports whether fc.applyRef is nil.
+func ForwardCtorApplyRefIsNilForTest(fc *forwardCtor) bool {
+	return fc.applyRef == nil
+}
+
+// ForwardCtorSeedForTest seeds fc with a single entry and non-nil applyRef/applyEpoch,
+// then removes slot 0 via removeSlot for unit testing.
+func ForwardCtorSeedAndRemoveOnlySlotForTest(fc *forwardCtor, root *Shape, epoch uint64) {
+	var dummy Value
+	fc.applyRef = &dummy
+	fc.applyEpoch = epoch
+	fc.entries[0] = forwardCtorEntry{
+		root:  root,
+		epoch: epoch,
+	}
+	fc.entryCount = 1
+	fc.nextSlot = 0
+	fc.removeSlot(0)
+}
+
+// ErrorRetainedForTest reports whether e still retains raw or data after formatting.
+func ErrorRetainedForTest(e *Error) (hasRaw, hasData bool) {
+	return e.raw != "", e.data != nil
+}
+
+// MaxBuiltinGlobalNameLenForTest returns the cached maximum built-in global name length.
+func MaxBuiltinGlobalNameLenForTest() int {
+	return maxBuiltinGlobalNameLen
+}

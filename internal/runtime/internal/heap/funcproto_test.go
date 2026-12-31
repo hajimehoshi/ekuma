@@ -337,3 +337,40 @@ func TestShortcutRegisterAliasing(t *testing.T) {
 		})
 	}
 }
+
+func TestForwardCtorRemoveSlotClearsApplyWhenEmpty(t *testing.T) {
+	sp := &heap.Space{}
+	r := &heap.RealmPart{Space: sp}
+	heap.RealmInitCorePrototypes(r, heap.Native{})
+	keys := []*heap.Object{
+		r.Intern("init"),
+		r.Intern("apply"),
+	}
+	p := prepareShortcutCode(shortcutCode{
+		nparams: 1,
+		ctor:    true,
+		code: []bytecode.Instr{
+			{Op: bytecode.OpLoadThis, A: 1},
+			{Op: bytecode.OpGetProp, A: 3, B: 1, C: 0},
+			{Op: bytecode.OpGetMethod, A: 4, B: 3, C: 1},
+			{Op: bytecode.OpApplyFwd, A: 4, B: 4, C: 1},
+			{Op: bytecode.OpExtra, A: 2},
+			{Op: bytecode.OpReturn, A: 1},
+		},
+	}, keys)
+	fc := p.ForwardCtor()
+	if fc == nil {
+		t.Fatal("expected forwardCtor shortcut")
+	}
+	heap.ForwardCtorSeedAndRemoveOnlySlotForTest(fc, heap.RealmObjectShape(r), 42)
+	applyEpoch, epochs, _ := heap.ForwardCtorEntriesForTest(fc)
+	if len(epochs) != 0 {
+		t.Errorf("entryCount = %d, want 0", len(epochs))
+	}
+	if applyEpoch != 0 {
+		t.Errorf("applyEpoch = %d, want 0", applyEpoch)
+	}
+	if !heap.ForwardCtorApplyRefIsNilForTest(fc) {
+		t.Error("applyRef is non-nil after removing the last slot")
+	}
+}

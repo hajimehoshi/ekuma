@@ -1189,6 +1189,46 @@ func TestInterruptControlFlowFixes(t *testing.T) {
 	})
 }
 
+func TestInterruptOnHugeGlobalPropertyAccess(t *testing.T) {
+	hugeStr := strings.Repeat("a", 1<<20)
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "get",
+			src:  `for (let i = 0; i < 64; i++) { globalThis[huge]; if (i === 1) stop(); }`,
+		},
+		{
+			name: "delete",
+			src:  `for (let i = 0; i < 64; i++) { delete globalThis[huge]; if (i === 1) stop(); }`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			cause := errors.New("stop")
+			huge := cx.HostString(hugeStr, engine.PanicOnOverflow)
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("huge", engine.PanicOnOverflow), huge); err != nil {
+				t.Fatal(err)
+			}
+			stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+				cx.Interrupt(cause)
+				return heap.Undefined
+			})
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			if _, err := runScript(cx, tc.name, tc.src); !errors.Is(err, cause) {
+				t.Errorf("got %v, want %v", err, cause)
+			}
+			if elapsed := time.Since(start); elapsed > 2*time.Second {
+				t.Errorf("globalThis[huge] %s took %v, want <= 2s", tc.name, elapsed)
+			}
+		})
+	}
+}
+
 func itoa(n int) string {
 	if n == 0 {
 		return "0"

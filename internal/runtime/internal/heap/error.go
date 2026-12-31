@@ -51,6 +51,8 @@ func (e *Error) Error() string {
 		default:
 			e.msg = "uncaught exception"
 		}
+		e.raw = ""
+		e.data = nil
 	})
 	return e.msg
 }

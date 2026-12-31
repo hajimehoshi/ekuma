@@ -1489,10 +1489,6 @@ func (fc *forwardCtor) clearStale(r *RealmPart, epoch uint64) {
 			fc.removeSlot(i)
 		}
 	}
-	if fc.entryCount == 0 {
-		fc.applyRef = nil
-		fc.applyEpoch = 0
-	}
 }
 
 func (fc *forwardCtor) removeSlot(slot int) {
@@ -1503,6 +1499,10 @@ func (fc *forwardCtor) removeSlot(slot int) {
 	}
 	fc.entries[last] = forwardCtorEntry{}
 	fc.entryCount = last
+	if fc.entryCount == 0 {
+		fc.applyRef = nil
+		fc.applyEpoch = 0
+	}
 	if fc.nextSlot >= fc.entryCount {
 		fc.nextSlot = 0
 	}

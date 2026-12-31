@@ -4,9 +4,12 @@
 package heap_test
 
 import (
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
+	"time"
+	"weak"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
@@ -58,4 +61,46 @@ func TestErrorOfLazy(t *testing.T) {
 			t.Errorf("goroutine %d: got %q, want %q", i, got, "Error: boom")
 		}
 	}
+}
+
+func TestErrorReleasesRawAndDataAfterFormat(t *testing.T) {
+	t.Run("ErrorData", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		var weakData weak.Pointer[heap.ErrorData]
+		var err *heap.Error
+		func() {
+			d := heap.NewErrorData("Error", "boom")
+			weakData = weak.Make(d)
+			v := heap.NewErrorObjectForTest(r, d)
+			err = heap.SpaceErrorOf(r.Space, v)
+			// Clear the thrown value reference so only err.data could pin d.
+			err.Value = heap.Undefined
+		}()
+		_ = err.Error()
+		hasRaw, hasData := heap.ErrorRetainedForTest(err)
+		if hasRaw || hasData {
+			t.Errorf("ErrorRetainedForTest = (%v, %v), want (false, false)", hasRaw, hasData)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for weakData.Value() != nil {
+			if time.Now().After(deadline) {
+				t.Error("ErrorData was not collected after (*Error).Error()")
+				break
+			}
+			runtime.GC()
+		}
+		runtime.KeepAlive(err)
+	})
+
+	t.Run("String", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		s := heap.RealmNewString(r, nil, wtf8.String(strings.Repeat("x", 1024)))
+		err := heap.SpaceErrorOf(r.Space, s)
+		err.Value = heap.Undefined
+		_ = err.Error()
+		hasRaw, hasData := heap.ErrorRetainedForTest(err)
+		if hasRaw || hasData {
+			t.Errorf("ErrorRetainedForTest = (%v, %v), want (false, false)", hasRaw, hasData)
+		}
+	})
 }

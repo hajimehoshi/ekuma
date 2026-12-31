@@ -104,15 +104,19 @@ const (
 )
 
 var (
-	builtinGlobalByName    map[wtf8.String]uint8
-	builtinGlobalsMaskBase [2]uint64
-	builtinGlobalsMaskIntl [2]uint64
+	builtinGlobalByName     map[wtf8.String]uint8
+	maxBuiltinGlobalNameLen int
+	builtinGlobalsMaskBase  [2]uint64
+	builtinGlobalsMaskIntl  [2]uint64
 )
 
 func init() {
 	builtinGlobalByName = make(map[wtf8.String]uint8, len(builtinGlobalSpecs))
 	for i, spec := range builtinGlobalSpecs {
 		builtinGlobalByName[spec.name] = uint8(i)
+		if len(spec.name) > maxBuiltinGlobalNameLen {
+			maxBuiltinGlobalNameLen = len(spec.name)
+		}
 		bit := uint64(1) << (uint(i) & 63)
 		builtinGlobalsMaskIntl[i>>6] |= bit
 		if spec.Family != FamilyIntl {
@@ -150,7 +154,7 @@ func RealmPendingBuiltinGlobal(r *RealmPart, key *Object) (builtinGlobalSpec, ui
 }
 
 func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (builtinGlobalSpec, uint8, bool) {
-	if r.pendingGlobals[0]|r.pendingGlobals[1] == 0 {
+	if r.pendingGlobals[0]|r.pendingGlobals[1] == 0 || len(name) > maxBuiltinGlobalNameLen {
 		return builtinGlobalSpec{}, 0, false
 	}
 	id, ok := builtinGlobalByName[name]
@@ -165,7 +169,11 @@ func RealmIsCanonicalBuiltinGlobal(r *RealmPart, key *Object) bool {
 	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return false
 	}
-	id, ok := builtinGlobalByName[ObjectRawString(key)]
+	name := ObjectRawString(key)
+	if len(name) > maxBuiltinGlobalNameLen {
+		return false
+	}
+	id, ok := builtinGlobalByName[name]
 	return ok && r.canonicalGlobals[id>>6]&(1<<(id&63)) != 0
 }
 
@@ -186,7 +194,11 @@ func RealmClearCanonicalGlobal(r *RealmPart, key *Object) {
 	if r.canonicalGlobals[0]|r.canonicalGlobals[1] == 0 || key == nil || key.kind != KindString {
 		return
 	}
-	if id, ok := builtinGlobalByName[ObjectRawString(key)]; ok {
+	name := ObjectRawString(key)
+	if len(name) > maxBuiltinGlobalNameLen {
+		return
+	}
+	if id, ok := builtinGlobalByName[name]; ok {
 		r.canonicalGlobals[id>>6] &^= 1 << (id & 63)
 	}
 }
