@@ -1129,6 +1129,58 @@ func TestFuncProtoFieldCachesPrivateOnlyAndShading(t *testing.T) {
 		waitForWeakNil(t, symWeaks[0], "dead class computed Symbol key")
 		waitForWeakNil(t, bigWeaks[0], "dead class field-initializer closure capture")
 	})
+
+	t.Run("PruneInlineCachesGCEpochGating", func(t *testing.T) {
+		cx := newTestContext(t)
+		evalHelperTestScript(t, cx, "field_caches_epoch_gating.js", `
+			function makeClass() {
+				return class {
+					x = 1;
+				};
+			}
+			const C1 = makeClass();
+			new C1();
+			globalThis.__makeClass = makeClass;
+			globalThis.__C1 = C1;
+		`)
+		c1 := cx.Get(cx.GlobalObject().Object(), cx.KeyOfString("__C1")).Object()
+		fp := heap.ObjectFn(c1).Code()
+
+		// First cross-realm epoch bump prunes fieldCaches immediately and records the GC epoch.
+		evalHelperTestScript(t, cx, "bump1.js", `
+			Object.setPrototypeOf({}, new Proxy({}, {}));
+			new __C1();
+		`)
+		if got := fp.FieldCachesActive(); got != 1 {
+			t.Fatalf("FieldCachesActive after first prune = %d, want 1", got)
+		}
+
+		// A second bump in the same GC cycle must skip sweeping fieldCaches (leaving the
+		// dead class's weak slot unswept until two GC cycles have elapsed).
+		evalHelperTestScript(t, cx, "bump2.js", `
+			(function() {
+				const dead = __makeClass();
+				new dead();
+			})();
+			Object.setPrototypeOf({}, new Proxy({}, {}));
+			new __C1();
+		`)
+		if got := fp.FieldCachesActive(); got != 2 {
+			t.Errorf("FieldCachesActive within same GC cycle = %d, want 2 (unswept)", got)
+		}
+
+		// After two GC cycles, the next PruneInlineCaches sweeps fieldCaches and reclaims
+		// the dead classFieldCaches slot.
+		runtime.GC()
+		runtime.GC()
+		evalHelperTestScript(t, cx, "bump3.js", `
+			Object.setPrototypeOf({}, new Proxy({}, {}));
+			new __C1();
+		`)
+		if got := fp.FieldCachesActive(); got != 1 {
+			t.Errorf("FieldCachesActive after two GC cycles and prune = %d, want 1", got)
+		}
+	})
 }
 
 func TestCrossRealmStatefulNativeICRetention(t *testing.T) {
