@@ -42,7 +42,7 @@ func (f *fn) leaveScope() {
 // declareLexical creates the let, const, class and function bindings of the scope s
 // in the current scope and instantiates the functions.
 func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
-	var funcs map[string]*ast.Function
+	var funcs polledStrMap[string, *ast.Function]
 	var order []string
 	for _, d := range s.Decls {
 		f.c.step()
@@ -61,21 +61,19 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 			b.alwaysCheck = alwaysCheck
 			f.emit(bytecode.OpLoadTDZ, b.reg, 0, 0)
 		case ast.DeclFunction:
-			if funcs == nil {
-				funcs = map[string]*ast.Function{}
-			}
-			if _, ok := funcs[d.Name]; !ok {
-				order = append(order, d.Name)
+			if _, ok := funcs.get(f.c.poll, &f.c.pacer, d.Name); !ok {
+				order = poll.Append(f.c.poll, order, d.Name)
 				b := f.declare(d.Name, bindLet)
 				b.id = f.c.resolved.bindingOf(s, d.Name, false)
 			}
-			funcs[d.Name] = d.Func
+			funcs.set(f.c.poll, &f.c.pacer, d.Name, d.Func)
 		}
 	}
 	for _, name := range order {
 		f.c.step()
 		b, _ := f.lookupLocal(name)
-		f.closure(funcs[name], b.reg, identWTF8(name))
+		fnNode, _ := funcs.get(f.c.poll, &f.c.pacer, name)
+		f.closure(fnNode, b.reg, identWTF8(name))
 	}
 }
 
@@ -205,8 +203,8 @@ func declMode(k ast.DeclKind) patMode {
 
 // findTarget returns the construct that a break or continue with the given label targets.
 func (f *fn) findTarget(n ast.Node, label *ast.Identifier, isContinue bool) *ctl {
-	//ekuma:bounded-loop walks control stack bounded by parser maxDepth
 	for _, c := range slices.Backward(f.control) {
+		f.c.step()
 		if c.kind != ctlLoop {
 			continue
 		}
@@ -216,9 +214,11 @@ func (f *fn) findTarget(n ast.Node, label *ast.Identifier, isContinue bool) *ctl
 			}
 			continue
 		}
-		//ekuma:bounded-stdlib checks label slice on enclosing statement stack
-		if slices.Contains(c.labels, label.Name) {
-			return c
+		for _, l := range c.labels {
+			f.c.step()
+			if poll.EqualString(f.c.poll, l, label.Name) {
+				return c
+			}
 		}
 	}
 	f.c.fail(n, "no target for the jump")
@@ -228,14 +228,14 @@ func (f *fn) findTarget(n ast.Node, label *ast.Identifier, isContinue bool) *ctl
 // exit emits the jump out of the constructs above target on the control stack.
 // For exitReturn, target is nil and value is the register of the result.
 func (f *fn) exit(kind exitKind, target *ctl, value int32) {
-	//ekuma:bounded-loop walks control stack bounded by parser maxDepth
 	for _, c := range slices.Backward(f.control) {
+		f.c.step()
 		if c.hasIter && (c != target || kind == exitBreak) {
 			if kind == exitReturn && value != c.valueReg {
 				f.emit(bytecode.OpMove, c.valueReg, value, 0)
 			}
-			idx := c.addPendingExit(kind, target)
-			c.pending[idx].jumps = append(c.pending[idx].jumps, f.jump())
+			idx := c.addPendingExit(f.c.poll, kind, target)
+			c.pending[idx].jumps = poll.Append(f.c.poll, c.pending[idx].jumps, f.jump())
 			return
 		}
 		if c == target {
@@ -255,7 +255,7 @@ func (f *fn) exit(kind exitKind, target *ctl, value int32) {
 			}
 		case ctlFinally:
 			// Continue the jump after the finally block.
-			id := int32(c.addPendingExit(kind, target)) + firstPendingExit
+			id := int32(c.addPendingExit(f.c.poll, kind, target)) + firstPendingExit
 			if kind == exitReturn {
 				if value != c.valueReg {
 					f.emit(bytecode.OpMove, c.valueReg, value, 0)
@@ -264,15 +264,15 @@ func (f *fn) exit(kind exitKind, target *ctl, value int32) {
 				f.emit(bytecode.OpLoadUndef, c.valueReg, 0, 0)
 			}
 			f.emit(bytecode.OpLoadInt, c.kindReg, id, 0)
-			c.toFinal = append(c.toFinal, f.jump())
+			c.toFinal = poll.Append(f.c.poll, c.toFinal, f.jump())
 			return
 		}
 	}
 	switch kind {
 	case exitBreak:
-		target.breaks = append(target.breaks, f.jump())
+		target.breaks = poll.Append(f.c.poll, target.breaks, f.jump())
 	case exitContinue:
-		target.continues = append(target.continues, f.jump())
+		target.continues = poll.Append(f.c.poll, target.continues, f.jump())
 	case exitReturn:
 		if f.node != nil && f.node.DerivedConstructor {
 			b, _ := f.lookupLocal("this")
@@ -286,7 +286,7 @@ func (f *fn) exit(kind exitKind, target *ctl, value int32) {
 // A finally block reserves completion kinds 0 and 1 for normal completion and throw.
 const firstPendingExit = 2
 
-func (c *ctl) addPendingExit(kind exitKind, target *ctl) int {
+func (c *ctl) addPendingExit(poller poll.Poller, kind exitKind, target *ctl) int {
 	key := pendingExitKey{
 		kind:   kind,
 		target: target,
@@ -296,11 +296,11 @@ func (c *ctl) addPendingExit(kind exitKind, target *ctl) int {
 			return idx
 		}
 		idx := len(c.pending)
-		c.pending = append(c.pending, pendingExit{
+		c.pending = poll.Append(poller, c.pending, pendingExit{
 			kind:   kind,
 			target: target,
 		})
-		c.pendingIdx[key] = idx
+		setPolledMap(poller, &c.pendingIdx, key, idx)
 		return idx
 	}
 	//ekuma:bounded-loop linear scan and map promotion only run while pendingIdx is nil with at most 8 entries
@@ -310,12 +310,12 @@ func (c *ctl) addPendingExit(kind exitKind, target *ctl) int {
 		}
 	}
 	idx := len(c.pending)
-	c.pending = append(c.pending, pendingExit{
+	c.pending = poll.Append(poller, c.pending, pendingExit{
 		kind:   kind,
 		target: target,
 	})
 	if len(c.pending) >= 8 {
-		c.pendingIdx = make(map[pendingExitKey]int, 16)
+		c.pendingIdx = poll.MakeMap[pendingExitKey, int](poller, 16)
 		//ekuma:bounded-loop linear scan and map promotion only run while pendingIdx is nil with at most 8 entries
 		for i, p := range c.pending {
 			c.pendingIdx[pendingExitKey{
@@ -350,7 +350,7 @@ func (f *fn) endForOf(c *ctl, done int) {
 		}
 		f.iterClose(c)
 		if exit.target == c {
-			c.breaks = append(c.breaks, f.jump())
+			c.breaks = poll.Append(f.c.poll, c.breaks, f.jump())
 		} else {
 			f.exit(exit.kind, exit.target, c.valueReg)
 		}
@@ -463,7 +463,7 @@ func (f *fn) enterFinally(fin *ctl, start int32, done []int) {
 	f.addHandler(start, covered, f.pc(), fin.valueReg, true)
 	if f.f.IsGenerator {
 		// A finalizer can yield and receive another return before it finishes.
-		id := int32(fin.addPendingExit(exitReturn, nil)) + firstPendingExit
+		id := int32(fin.addPendingExit(f.c.poll, exitReturn, nil)) + firstPendingExit
 		f.emit(bytecode.OpGenFinally, fin.kindReg, id, 0)
 	} else {
 		f.emit(bytecode.OpLoadInt, fin.kindReg, 1, 0)
@@ -491,7 +491,7 @@ func (f *fn) leaveFinally(fin *ctl) {
 }
 
 func (f *fn) addHandler(start, end, target, reg int32, finally bool) {
-	f.f.Handlers = append(f.f.Handlers, bytecode.Handler{
+	f.f.Handlers = poll.Append(f.c.poll, f.f.Handlers, bytecode.Handler{
 		Start:   start,
 		End:     end,
 		Target:  target,
@@ -631,7 +631,7 @@ func (f *fn) stmt(s ast.Stmt, labels []string) {
 	case *ast.SwitchStmt:
 		f.switchStmt(s, labels)
 	case *ast.LabeledStmt:
-		labels = append(labels, s.Label.Name)
+		labels = poll.Append(f.c.poll, labels, s.Label.Name)
 		switch s.Body.(type) {
 		case *ast.ForStmt, *ast.ForInStmt, *ast.ForOfStmt, *ast.WhileStmt, *ast.DoWhileStmt, *ast.LabeledStmt, *ast.SwitchStmt, *ast.BlockStmt:
 			f.stmt(s.Body, labels)
@@ -710,7 +710,7 @@ func (f *fn) annexBHoist(s *ast.FuncDecl) {
 		return
 	}
 	if f.eval != nil && !f.f.Strict {
-		if !f.eval.hoisted[name] {
+		if !f.eval.hoisted.has(f.c.poll, &f.c.pacer, name) {
 			return
 		}
 		if f.eval.scope.VarDepth == 0 {
@@ -735,7 +735,7 @@ func (f *fn) annexBHoist(s *ast.FuncDecl) {
 // unless the top-level code found that the variable could not be declared.
 func (f *fn) setAnnexBGlobal(name string, src int32) {
 	j := -1
-	if r, ok := f.annexBRegs[name]; ok {
+	if r, ok := f.annexBRegs.get(f.c.poll, &f.c.pacer, name); ok {
 		j = f.emit(bytecode.OpJumpIfNot, 0, r, 0)
 	}
 	f.emit(bytecode.OpSetGlobal, src, f.key(identWTF8(name)), f.globalCache())
@@ -851,11 +851,8 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 				return false
 			}
 			if !seen[bid] {
-				if seen == nil {
-					seen = map[BindingID]bool{}
-				}
-				seen[bid] = true
-				candidates = append(candidates, bid)
+				setPolledMap(f.c.poll, &seen, bid, true)
+				candidates = poll.Append(f.c.poll, candidates, bid)
 			}
 			return false
 		}
@@ -880,7 +877,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		if f.dynDepth(name) > 0 {
 			continue
 		}
-		if _, ok := f.hoistedUpvals[name]; ok {
+		if _, ok := f.hoistedUpvals.get(f.c.poll, &f.c.pacer, name); ok {
 			continue
 		}
 		// Check without side effects whether name resolves to a loop-invariant upvalue of f
@@ -909,11 +906,8 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		} else {
 			f.emit(bytecode.OpGetUpval, reg, r.index, 0)
 		}
-		if f.hoistedUpvals == nil {
-			f.hoistedUpvals = map[string]int32{}
-		}
-		f.hoistedUpvals[name] = reg
-		hoisted = append(hoisted, name)
+		f.hoistedUpvals.set(f.c.poll, &f.c.pacer, name, reg)
+		hoisted = poll.Append(f.c.poll, hoisted, name)
 	}
 	return mark, hoisted
 }
@@ -921,7 +915,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 func (f *fn) unhoistLoopUpvals(mark int32, hoisted []string) {
 	for _, name := range hoisted {
 		f.c.step()
-		delete(f.hoistedUpvals, name)
+		f.hoistedUpvals.delete(f.c.poll, &f.c.pacer, name)
 	}
 	f.free(mark)
 }
@@ -933,7 +927,7 @@ func (f *fn) evalsUnconditionally(e ast.Expr, name string) bool {
 		f.c.step()
 		switch x := e.(type) {
 		case *ast.Identifier:
-			return x.Name == name
+			return poll.EqualString(f.c.poll, x.Name, name)
 		case *ast.LogicalExpr:
 			e = x.Left
 		case *ast.BinaryExpr:
@@ -1446,12 +1440,12 @@ func (f *fn) canTailCall() bool {
 
 func (f *fn) addTail(e ast.Expr) {
 	if f.tailSet != nil {
-		f.tailSet[e] = struct{}{}
+		setPolledMap(f.c.poll, &f.tailSet, e, struct{}{})
 		return
 	}
-	f.tails = append(f.tails, e)
+	f.tails = poll.Append(f.c.poll, f.tails, e)
 	if len(f.tails) >= 8 {
-		f.tailSet = make(map[ast.Expr]struct{}, 16)
+		f.tailSet = poll.MakeMap[ast.Expr, struct{}](f.c.poll, 16)
 		//ekuma:bounded-loop linear scan and map promotion only run while tailSet is nil with at most 8 entries
 		for i, t := range f.tails {
 			f.tailSet[t] = struct{}{}

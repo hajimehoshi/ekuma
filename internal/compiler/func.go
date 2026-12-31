@@ -19,7 +19,7 @@ func (f *fn) closure(node *ast.Function, dst int32, name wtf8.String) *bytecode.
 	if needEvalEnv {
 		f.emitEvalEnvChain()
 	}
-	f.f.Protos = append(f.f.Protos, p)
+	f.f.Protos = poll.Append(f.c.poll, f.f.Protos, p)
 	f.emit(bytecode.OpClosure, dst, int32(len(f.f.Protos)-1), 0)
 	if needScopes {
 		f.captureScopes(dst)
@@ -56,24 +56,24 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 	// allowed holds the identifiers that can stand for the arguments: references to arguments in
 	// a forwarding position, references to arguments or to the alias that are the object of a
 	// read of length or of a computed key, and the identifiers of the alias declaration.
-	allowed := map[*ast.Identifier]bool{}
+	var allowed map[*ast.Identifier]bool
 	if aliasVar != nil {
-		allowed[aliasVar] = true
-		allowed[aliasInit] = true
+		setPolledMap(f.c.poll, &allowed, aliasVar, true)
+		setPolledMap(f.c.poll, &allowed, aliasInit, true)
 	}
 	// notRead holds the member expressions that can be more than a read of their property:
 	// assignment targets, operands of updates and delete, and callees, tags and decorators
 	// that receive their object as this. Every member expression of a target counts.
-	notRead := map[*ast.MemberExpr]bool{}
+	var notRead map[*ast.MemberExpr]bool
 	markCallee := func(e ast.Expr) {
 		if m, _ := callMember(e); m != nil {
-			notRead[m] = true
+			setPolledMap(f.c.poll, &notRead, m, true)
 		}
 	}
 	markNotRead := func(n ast.Node) {
 		f.c.walk(n, func(n ast.Node) bool {
 			if m, isMember := n.(*ast.MemberExpr); isMember {
-				notRead[m] = true
+				setPolledMap(f.c.poll, &notRead, m, true)
 			}
 			return true
 		})
@@ -121,7 +121,7 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 		case *ast.CallExpr:
 			if depth == 0 {
 				if id := forwardedArgument(n); id != nil {
-					allowed[id] = true
+					setPolledMap(f.c.poll, &allowed, id, true)
 				}
 			}
 			markCallee(n.Callee)
@@ -165,12 +165,12 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 			}
 			if !n.Computed {
 				if p, named := n.Property.(*ast.Identifier); named && p.Name == "length" {
-					allowed[id] = true
+					setPolledMap(f.c.poll, &allowed, id, true)
 				}
 				break
 			}
 			if s, isString := n.Property.(*ast.StringLit); isString && s.Value == "length" {
-				allowed[id] = true
+				setPolledMap(f.c.poll, &allowed, id, true)
 				break
 			}
 			if !indexReads {
@@ -183,7 +183,7 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 					break
 				}
 			}
-			allowed[id] = true
+			setPolledMap(f.c.poll, &allowed, id, true)
 		case *ast.Identifier:
 			if (n.Name == "arguments" || aliasVar != nil && n.Name == aliasVar.Name) && !allowed[n] {
 				ok = false
@@ -342,12 +342,11 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		}
 	}
 
-	var paramNames map[string]bool
+	var paramNames polledStrSet[string]
 	if !node.SimpleParams {
-		paramNames = map[string]bool{}
 		for _, p := range node.Params {
 			f.c.patternNames(p, func(id *ast.Identifier) {
-				paramNames[id.Name] = true
+				paramNames.add(c.poll, &c.pacer, id.Name)
 			})
 		}
 	}
@@ -395,7 +394,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			}
 		}
 		if needsArgs && (node.UsesArguments || node.HasDirectEval && !node.FieldInit && !node.StaticBlock) {
-			if f.scope.lookup("arguments") == nil && !paramNames["arguments"] {
+			if f.scope.lookup("arguments") == nil && !paramNames.has(c.poll, &c.pacer, "arguments") {
 				forwards := false
 				if !node.Scope.ContainsDirectEval {
 					argsAlias, forwards = f.forwardsArguments()
@@ -431,7 +430,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	if hasParamExprs {
 		if selfName {
 			selfName = false
-			if n := node.Name.Name; !paramNames[n] && n != "arguments" {
+			if n := node.Name.Name; !paramNames.has(c.poll, &c.pacer, n) && n != "arguments" {
 				sc := f.scope
 				if evalInParams {
 					// The variables that the direct evals of the parameters declare shadow
@@ -471,7 +470,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	}
 
 	// The variables and functions of the body.
-	var funcs map[string]*ast.Function
+	var funcs polledStrMap[string, *ast.Function]
 	var funcOrder []string
 	var lexicals []*binding
 	for _, d := range node.Scope.Decls {
@@ -479,7 +478,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		switch d.Kind {
 		case ast.DeclAnnexBVar:
 			// A block-level function is not hoisted over a parameter of the same name.
-			if paramNames[d.Name] {
+			if paramNames.has(c.poll, &c.pacer, d.Name) {
 				break
 			}
 			// Annex B.3.2.1 does not create a new var binding named "arguments" when the
@@ -494,13 +493,10 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			b := f.declare(d.Name, bindVar)
 			b.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 		case ast.DeclFunction:
-			if funcs == nil {
-				funcs = map[string]*ast.Function{}
+			if _, ok := funcs.get(c.poll, &c.pacer, d.Name); !ok {
+				funcOrder = poll.Append(c.poll, funcOrder, d.Name)
 			}
-			if _, ok := funcs[d.Name]; !ok {
-				funcOrder = append(funcOrder, d.Name)
-			}
-			funcs[d.Name] = d.Func
+			funcs.set(c.poll, &c.pacer, d.Name, d.Func)
 			b := f.declare(d.Name, bindVar)
 			b.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass, ast.DeclUsing, ast.DeclAwaitUsing:
@@ -514,7 +510,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			lb := f.declare(d.Name, kind)
 			lb.id = c.resolved.bindingOf(node.Scope, d.Name, false)
 			lb.tdz = true
-			lexicals = append(lexicals, lb)
+			lexicals = poll.Append(c.poll, lexicals, lb)
 		}
 	}
 	if argsAlias != "" {
@@ -582,10 +578,13 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		// A variable of the body starts with the value of the parameter of the same name.
 		f.scope = f.varScope
 		f.varScope.reopen()
-		var moved map[string]bool
+		var moved polledStrSet[string]
 		for _, d := range node.Scope.Decls {
 			c.step()
-			if d.Kind != ast.DeclVar && d.Kind != ast.DeclAnnexBVar || funcs[d.Name] != nil || moved[d.Name] {
+			if d.Kind != ast.DeclVar && d.Kind != ast.DeclAnnexBVar {
+				continue
+			}
+			if _, ok := funcs.get(c.poll, &c.pacer, d.Name); ok || moved.has(c.poll, &c.pacer, d.Name) {
 				continue
 			}
 			vb := f.varScope.lookup(d.Name)
@@ -594,10 +593,7 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 			}
 			if pb := paramScope.lookup(d.Name); pb != nil && pb.kind == bindVar {
 				f.emit(bytecode.OpMove, vb.reg, pb.reg, 0)
-				if moved == nil {
-					moved = map[string]bool{}
-				}
-				moved[d.Name] = true
+				moved.add(c.poll, &c.pacer, d.Name)
 			}
 		}
 	}
@@ -634,7 +630,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 	for _, fname := range funcOrder {
 		c.step()
 		fb, _ := f.lookupLocal(fname)
-		f.closure(funcs[fname], fb.reg, identWTF8(fname))
+		fnNode, _ := funcs.get(c.poll, &c.pacer, fname)
+		f.closure(fnNode, fb.reg, identWTF8(fname))
 	}
 	if node.Generator {
 		f.emit(bytecode.OpInitialYield, 0, 0, 0)

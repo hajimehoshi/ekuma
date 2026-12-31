@@ -9,6 +9,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -161,10 +162,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		v := "%fieldkey" + strconv.Itoa(i)
 		b := f.declare(v, bindPseudo)
 		b.evalHidden = true
-		if f.c.fieldKeys == nil {
-			f.c.fieldKeys = map[*ast.Function]string{}
-		}
-		f.c.fieldKeys[m.Value] = v
+		setPolledMap(f.c.poll, &f.c.fieldKeys, m.Value, v)
 	}
 
 	// ctor holds the constructor and ctor+1 the prototype object.
@@ -188,7 +186,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 	if needEvalEnv {
 		f.emitEvalEnvChain()
 	}
-	f.f.Protos = append(f.f.Protos, code)
+	f.f.Protos = poll.Append(f.c.poll, f.f.Protos, code)
 	f.emit(bytecode.OpClosure, ctor, int32(len(f.f.Protos)-1), 0)
 	if needScopes {
 		f.captureScopes(ctor)
@@ -222,7 +220,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		elem           int32
 	}
 	var staticPrivates []staticPrivate
-	var staticPrivateAccessors map[string]int
+	var staticPrivateAccessors polledStrMap[string, int]
 
 	// The static fields and blocks run after everything else is defined.
 	type static struct {
@@ -272,7 +270,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			fname := f.prefixName(m.Key, pfx, identWTF8(pname))
 			if m.Static {
 				if m.Kind == ast.MemberGetter || m.Kind == ast.MemberSetter {
-					if idx, ok := staticPrivateAccessors[pname]; ok {
+					if idx, ok := staticPrivateAccessors.get(f.c.poll, &f.c.pacer, pname); ok {
 						v := f.newReg()
 						if f.closure(m.Value, v, fname).NeedsHome {
 							f.emit(bytecode.OpSetHome, v, obj, 0)
@@ -296,11 +294,8 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 					} else {
 						s = v
 					}
-					if staticPrivateAccessors == nil {
-						staticPrivateAccessors = map[string]int{}
-					}
-					staticPrivateAccessors[pname] = len(staticPrivates)
-					staticPrivates = append(staticPrivates, staticPrivate{
+					staticPrivateAccessors.set(f.c.poll, &f.c.pacer, pname, len(staticPrivates))
+					staticPrivates = poll.Append(f.c.poll, staticPrivates, staticPrivate{
 						key:    k,
 						getter: g,
 						setter: s,
@@ -314,7 +309,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 				if f.closure(m.Value, v, fname).NeedsHome {
 					f.emit(bytecode.OpSetHome, v, obj, 0)
 				}
-				staticPrivates = append(staticPrivates, staticPrivate{
+				staticPrivates = poll.Append(f.c.poll, staticPrivates, staticPrivate{
 					key:    k,
 					getter: v,
 					setter: -1,

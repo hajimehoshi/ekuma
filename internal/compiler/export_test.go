@@ -7,6 +7,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/ast"
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 const (
@@ -29,7 +30,13 @@ type ConstPoolForTest struct {
 
 // NewConstPoolForTest creates a fresh constant pool for testing.
 func NewConstPoolForTest() *ConstPoolForTest {
+	return NewConstPoolWithPollerForTest(nil)
+}
+
+// NewConstPoolWithPollerForTest creates a fresh constant pool wired to poller for testing.
+func NewConstPoolWithPollerForTest(poller poll.Poller) *ConstPoolForTest {
 	c := newCompiler(&ast.Program{}, "test.js")
+	c.poll = poller
 	return &ConstPoolForTest{
 		c: c,
 		f: c.newFn(nil, nil, "f"),
@@ -38,7 +45,20 @@ func NewConstPoolForTest() *ConstPoolForTest {
 
 func (p *ConstPoolForTest) Release()                 { p.c.release() }
 func (p *ConstPoolForTest) ConstNum(v float64) int32 { return p.f.constNum(v) }
-func (p *ConstPoolForTest) Finish() *bytecode.Func   { return p.f.finish() }
+func (p *ConstPoolForTest) ConstStr(s wtf8.String) int32 {
+	return p.f.constant(bytecode.Const{
+		Kind: bytecode.ConstString,
+		Str:  s,
+	})
+}
+func (p *ConstPoolForTest) ConstBigInt(b []byte) int32 {
+	return p.f.constant(bytecode.Const{
+		Kind:  bytecode.ConstBigInt,
+		Bytes: b,
+	})
+}
+func (p *ConstPoolForTest) Key(s wtf8.String) int32 { return p.f.key(s) }
+func (p *ConstPoolForTest) Finish() *bytecode.Func  { return p.f.finish() }
 
 // KeptScratch compiles the scripts progs in turn with one scratch set and returns the total
 // capacity of the code buffers and counts of retained function states, symbol and binding

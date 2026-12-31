@@ -15,7 +15,6 @@
 package compiler
 
 import (
-	"bytes"
 	"fmt"
 	"math"
 	"slices"
@@ -313,13 +312,13 @@ type fn struct {
 	// plainKeys holds non-caching key names (OperandKey), kept separate from inline-cache sites
 	// in f.Keys during compilation and appended after sites in finish.
 	numConsts     map[uint64]int32
-	strConsts     map[wtf8.String]int32
-	bigConsts     map[string]int32
-	keys          map[wtf8.String]int32
+	strConsts     polledStrMap[wtf8.String, int32]
+	bigConsts     polledBytesMap[int32]
+	keys          polledStrMap[wtf8.String, int32]
 	plainKeys     []wtf8.String
 	control       []*ctl
 	withDepth     int
-	hoistedUpvals map[string]int32
+	hoistedUpvals polledStrMap[string, int32]
 
 	// Until a function has more than maxScanned plain keys, plainKeys is scanned linearly and
 	// keys is empty. keysMapped is set once keys holds them all. The constants and their maps
@@ -395,7 +394,7 @@ type fn struct {
 
 	// annexBRegs holds, for every block-level function that the top-level code hoists to a
 	// global variable only when it can be declared, the register that records whether it was.
-	annexBRegs map[string]int32
+	annexBRegs polledStrMap[string, int32]
 
 	// catchDepth is the number of try blocks with a catch clause around the code being compiled.
 	catchDepth int
@@ -414,7 +413,7 @@ type fn struct {
 	accumRegs      []int32
 
 	// paramNames caches the bound parameter names of f.node for O(1) isParam checks.
-	paramNames      map[string]struct{}
+	paramNames      polledStrSet[string]
 	paramNamesReady bool
 
 	// loopSeals holds the bindings that loops being compiled set loopSealed of.
@@ -447,7 +446,7 @@ type compiler struct {
 	sourceBudget int
 
 	// A binding can appear in many eval scopes across detached functions.
-	detachedEvalNames map[string]string
+	detachedEvalNames polledStrMap[string, string]
 
 	// isExpression holds the named function expressions, whose names are bound inside them.
 	isExpression map[*ast.Function]bool
@@ -467,13 +466,15 @@ type compiler struct {
 
 	// evalCode is set while eval code is compiled, whose free names can be variables of
 	// the call site.
-	evalCode bool
+	evalCode  bool
+	evalOuter *evalOuter
 
 	// lastSym is the most recent result of symbol.
 	lastSym *symbol
 
 	// topLexicals indexes top-level lexical declarations in programs with many declarations.
-	topLexicals map[string]bool
+	topLexicals      polledStrSet[string]
+	topLexicalsReady bool
 
 	// poll, when not nil, is checked periodically via pacer, and may stop the compilation by
 	// panicking.
@@ -511,7 +512,7 @@ type scratch struct {
 	// syms maps the names of the compilation to their symbols, which come from symChunks.
 	// symsUsed is the number of symbols handed out, and symsPeak the most entries that syms
 	// held when a compilation ended.
-	syms      map[string]*symbol
+	syms      polledStrMap[string, *symbol]
 	symChunks []*[chunkSize]symbol
 	symsUsed  int
 	symsPeak  int
@@ -567,23 +568,21 @@ type capture struct {
 
 // symbol returns the symbol of name.
 func (c *compiler) symbol(name string) *symbol {
-	if s := c.lastSym; s != nil && s.name == name {
+	if s := c.lastSym; s != nil && poll.EqualString(c.poll, s.name, name) {
 		return s
 	}
 	sc := c.scratch
-	s, ok := sc.syms[name]
+	s, ok := sc.syms.get(c.poll, &c.pacer, name)
 	if !ok {
 		i := sc.symsUsed
 		if i/chunkSize == len(sc.symChunks) {
-			sc.symChunks = append(sc.symChunks, new([chunkSize]symbol))
+			poll.BeforeAllocFor[[chunkSize]symbol](c.poll, 1)
+			sc.symChunks = poll.Append(c.poll, sc.symChunks, new([chunkSize]symbol))
 		}
 		s = &sc.symChunks[i/chunkSize][i%chunkSize]
 		s.name = name
 		sc.symsUsed++
-		if sc.syms == nil {
-			sc.syms = map[string]*symbol{}
-		}
-		sc.syms[name] = s
+		sc.syms.set(c.poll, &c.pacer, name, s)
 	}
 	// The symbol knows its name, so the cache is a single pointer.
 	c.lastSym = s
@@ -595,7 +594,8 @@ func (c *compiler) newBinding() *binding {
 	sc := c.scratch
 	i := sc.bindsUsed
 	if i/chunkSize == len(sc.bindChunks) {
-		sc.bindChunks = append(sc.bindChunks, new([chunkSize]binding))
+		poll.BeforeAllocFor[[chunkSize]binding](c.poll, 1)
+		sc.bindChunks = poll.Append(c.poll, sc.bindChunks, new([chunkSize]binding))
 	}
 	b := &sc.bindChunks[i/chunkSize][i%chunkSize]
 	sc.bindsUsed++
@@ -621,34 +621,33 @@ func trimChunks[T any](chunks []*[chunkSize]T, n int) []*[chunkSize]T {
 
 // trim empties s for reuse and drops what it holds beyond the limits.
 func (s *scratch) trim() {
-	if n := len(s.syms); keepMaps(n, s.symsPeak) {
-		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
-		clear(s.syms)
+	if n := s.syms.len(); keepMaps(n, s.symsPeak) {
+		s.syms.clear()
 		s.symsPeak = max(s.symsPeak, n)
 	} else {
-		s.syms = nil
+		s.syms = polledStrMap[string, *symbol]{}
 		s.symsPeak = 0
 	}
 	s.symChunks = trimChunks(s.symChunks, s.symsUsed)
 	s.bindChunks = trimChunks(s.bindChunks, s.bindsUsed)
 	s.copies.trim()
 	rt := &s.resolved
-	rn := max(len(rt.refs), len(rt.decls), len(rt.funcs), len(rt.active))
+	rt.poll = nil
+	rt.pacer = nil
+	rn := max(len(rt.refs), rt.decls.len(), len(rt.funcs), rt.active.len())
 	if keepMaps(rn, rt.refsPeak) {
 		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.refs)
-		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
-		clear(rt.decls)
+		rt.decls.clear()
 		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
 		clear(rt.funcs)
-		//ekuma:bounded-bulk defer scratch cleanup in putScratch; s.syms guarded by keepMaps and s.fns bounded by function nesting
-		clear(rt.active)
+		rt.active.clear()
 		rt.refsPeak = max(rt.refsPeak, rn)
 	} else {
 		rt.refs = nil
-		rt.decls = nil
+		rt.decls = polledScopeDeclMap{}
 		rt.funcs = nil
-		rt.active = nil
+		rt.active = polledStrMap[string, BindingID]{}
 		rt.refsPeak = 0
 	}
 	if cap(rt.bindings) > maxFreeCands {
@@ -855,10 +854,7 @@ func newCompiler(prog *ast.Program, file string) *compiler {
 // nameField records name as the name that the anonymous function of the class field
 // initializer init gets.
 func (c *compiler) nameField(init *ast.Function, name wtf8.String) {
-	if c.fieldNames == nil {
-		c.fieldNames = map[*ast.Function]wtf8.String{}
-	}
-	c.fieldNames[init] = name
+	setPolledMap(c.poll, &c.fieldNames, init, name)
 }
 
 // release gives back the storage of c for reuse.
@@ -959,14 +955,11 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 // detachEvalName returns an interned detached copy of name so EvalVar.Name never pins
 // the backing source buffer of an outer script.
 func (c *compiler) detachEvalName(name string) string {
-	if s, ok := c.detachedEvalNames[name]; ok {
+	if s, ok := c.detachedEvalNames.get(c.poll, &c.pacer, name); ok {
 		return s
 	}
-	if c.detachedEvalNames == nil {
-		c.detachedEvalNames = make(map[string]string)
-	}
 	s := wtf8.Clone(c.poll, name)
-	c.detachedEvalNames[s] = s
+	c.detachedEvalNames.set(c.poll, &c.pacer, s, s)
 	return s
 }
 
@@ -1148,6 +1141,7 @@ func (f *fn) finish() *bytecode.Func {
 	f.assertRootTop()
 	root := f.scope
 	for {
+		f.c.step()
 		root.close()
 		if root.parent == nil {
 			break
@@ -1159,7 +1153,7 @@ func (f *fn) finish() *bytecode.Func {
 		sc.candBufs = append(sc.candBufs, f.copyCands[:0])
 		f.copyCands = nil
 	}
-	n := max(len(root.binds), len(f.numConsts), len(f.strConsts), len(f.bigConsts), len(f.keys), len(f.hoistedUpvals))
+	n := max(len(root.binds), len(f.numConsts), f.strConsts.len(), f.bigConsts.len(), f.keys.len(), f.hoistedUpvals.len())
 	if !keepMaps(n, f.mapsPeak) {
 		return b
 	}
@@ -1173,14 +1167,10 @@ func (f *fn) finish() *bytecode.Func {
 	}
 	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
 	clear(f.numConsts)
-	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
-	clear(f.strConsts)
-	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
-	clear(f.bigConsts)
-	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
-	clear(f.keys)
-	//ekuma:bounded-bulk map clears guarded by keepMaps(n, f.mapsPeak)
-	clear(f.hoistedUpvals)
+	f.strConsts.clear()
+	f.bigConsts.clear()
+	f.keys.clear()
+	f.hoistedUpvals.clear()
 	var upvals []*binding
 	if cap(f.upvals) <= maxFreeFnSlice {
 		poll.Clear(f.c.poll, f.upvals)
@@ -1336,15 +1326,15 @@ func jumpAt(i int) jumps {
 }
 
 // join returns the jumps of l and m together.
-func (l jumps) join(m jumps) jumps {
+func (l jumps) join(poller poll.Poller, m jumps) jumps {
 	switch {
 	case !m.ok:
 		return l
 	case !l.ok:
 		return m
 	}
-	l.rest = append(l.rest, m.first)
-	l.rest = append(l.rest, m.rest...)
+	l.rest = poll.Append(poller, l.rest, m.first)
+	l.rest = poll.AppendSlice(poller, l.rest, m.rest...)
 	return l
 }
 
@@ -1482,7 +1472,7 @@ func (f *fn) constant(c bytecode.Const) int32 {
 	if !f.constsMapped {
 		//ekuma:bounded-loop linear scan only runs while unmapped with at most maxScanned (16) constants
 		for _, i := range f.scannedConsts[:f.numScannedConsts] {
-			if sameConst(f.f.Consts[i], c) {
+			if f.sameConst(f.f.Consts[i], c) {
 				return i
 			}
 		}
@@ -1511,7 +1501,7 @@ func (f *fn) constant(c bytecode.Const) int32 {
 
 // sameConst reports whether the constants a and b, which are numbers, strings or BigInts, can
 // share an index.
-func sameConst(a, b bytecode.Const) bool {
+func (f *fn) sameConst(a, b bytecode.Const) bool {
 	if a.Kind != b.Kind {
 		return false
 	}
@@ -1519,45 +1509,33 @@ func sameConst(a, b bytecode.Const) bool {
 		return math.Float64bits(a.Num) == math.Float64bits(b.Num)
 	}
 	if a.Kind == bytecode.ConstBigInt {
-		//ekuma:bounded-stdlib compares constant pool payloads
-		return bytes.Equal(a.Bytes, b.Bytes)
+		return equalBytes(f.c.poll, a.Bytes, b.Bytes)
 	}
-	return a.Str == b.Str
+	return poll.EqualString(f.c.poll, a.Str, b.Str)
 }
 
 // mappedConst returns the index of the constant c in the constant maps, if they have it.
 func (f *fn) mappedConst(c bytecode.Const) (int32, bool) {
-	var i int32
-	var ok bool
 	switch c.Kind {
 	case bytecode.ConstNumber:
-		i, ok = f.numConsts[math.Float64bits(c.Num)]
+		i, ok := f.numConsts[math.Float64bits(c.Num)]
+		return i, ok
 	case bytecode.ConstString:
-		i, ok = f.strConsts[c.Str]
+		return f.strConsts.get(f.c.poll, &f.c.pacer, c.Str)
 	default:
-		i, ok = f.bigConsts[string(c.Bytes)]
+		return f.bigConsts.get(f.c.poll, &f.c.pacer, c.Bytes)
 	}
-	return i, ok
 }
 
 // mapConst records in the constant maps that the constant c is at index i.
 func (f *fn) mapConst(c bytecode.Const, i int32) {
 	switch c.Kind {
 	case bytecode.ConstNumber:
-		if f.numConsts == nil {
-			f.numConsts = map[uint64]int32{}
-		}
-		f.numConsts[math.Float64bits(c.Num)] = i
+		setPolledMap(f.c.poll, &f.numConsts, math.Float64bits(c.Num), i)
 	case bytecode.ConstString:
-		if f.strConsts == nil {
-			f.strConsts = map[wtf8.String]int32{}
-		}
-		f.strConsts[c.Str] = i
+		f.strConsts.set(f.c.poll, &f.c.pacer, c.Str, i)
 	default:
-		if f.bigConsts == nil {
-			f.bigConsts = map[string]int32{}
-		}
-		f.bigConsts[string(c.Bytes)] = i
+		f.bigConsts.set(f.c.poll, &f.c.pacer, c.Bytes, i)
 	}
 }
 
@@ -1574,28 +1552,28 @@ func (f *fn) key(s wtf8.String) int32 {
 	if !f.keysMapped {
 		//ekuma:bounded-loop linear scan and map promotion only run while unmapped with at most maxScanned+1 (17) keys
 		for i, k := range f.plainKeys {
-			if k == s {
+			if poll.EqualString(f.c.poll, k, s) {
 				return int32(i)
 			}
 		}
 		if f.plainKeys == nil {
 			f.plainKeys = takeBuf(&f.c.scratch.keyBufs)
 		}
+		if len(f.plainKeys) == cap(f.plainKeys) {
+			f.plainKeys = growSlice(f.c.poll, f.plainKeys, 1)
+		}
 		i := int32(len(f.plainKeys))
 		f.plainKeys = append(f.plainKeys, s)
 		if len(f.plainKeys) > maxScanned {
-			if f.keys == nil {
-				f.keys = poll.MakeMap[wtf8.String, int32](f.c.poll, len(f.plainKeys))
-			}
-			//ekuma:bounded-loop linear scan and map promotion only run while unmapped with at most maxScanned+1 (17) keys
+			f.keys.initShort(f.c.poll, len(f.plainKeys))
 			for j, k := range f.plainKeys {
-				f.keys[k] = int32(j)
+				f.keys.set(f.c.poll, &f.c.pacer, k, int32(j))
 			}
 			f.keysMapped = true
 		}
 		return i
 	}
-	if i, ok := f.keys[s]; ok {
+	if i, ok := f.keys.get(f.c.poll, &f.c.pacer, s); ok {
 		return i
 	}
 	if len(f.plainKeys) == cap(f.plainKeys) {
@@ -1603,7 +1581,7 @@ func (f *fn) key(s wtf8.String) int32 {
 	}
 	i := int32(len(f.plainKeys))
 	f.plainKeys = append(f.plainKeys, s)
-	f.keys[s] = i
+	f.keys.set(f.c.poll, &f.c.pacer, s, i)
 	return i
 }
 
@@ -1700,7 +1678,7 @@ func (s *scope) bind(sym *symbol, b *binding) {
 		s.binds = s.inline[:0]
 	}
 	b.scopeIdx = len(s.binds)
-	s.binds = append(s.binds, b)
+	s.binds = poll.Append(s.fn.c.poll, s.binds, b)
 	s.fn.setBoundReg(b.reg, true)
 	s.sortedBindsCache = nil
 	s.sortedBindsValid = false
@@ -1740,8 +1718,8 @@ func (b *binding) unlink() {
 		return
 	}
 	p := sym.top
-	//ekuma:bounded-loop walks shadowed binding chain of one name with at most one entry per open enclosing scope (bounded by parser maxDepth)
 	for p.shadowed != b {
+		b.scope.fn.c.step()
 		p = p.shadowed
 	}
 	p.shadowed = b.shadowed
@@ -1769,8 +1747,8 @@ func (s *scope) reopen() {
 
 // lookup returns the binding of name that s declares, or nil. s must be open.
 func (s *scope) lookup(name string) *binding {
-	//ekuma:bounded-loop walks shadowed binding chain within current function (bounded by parser maxDepth)
 	for b := s.fn.c.symbol(name).top; b != nil; b = b.shadowed {
+		s.fn.c.step()
 		if b.scope == s {
 			return b
 		}
@@ -1845,8 +1823,8 @@ func (f *fn) popScope() {
 
 // lookupLocal finds the variable name in the scopes of f.
 func (f *fn) lookupLocal(name string) (*binding, *scope) {
-	//ekuma:bounded-loop walks shadowed binding chain within current function (bounded by parser maxDepth)
 	for b := f.c.symbol(name).top; b != nil; b = b.shadowed {
+		f.c.step()
 		g := b.scope.fn
 		if g == f {
 			return b, b.scope
@@ -1975,8 +1953,8 @@ func (f *fn) isBindingByValue(b *binding) bool {
 func (f *fn) upvalIndex(b *binding) (int32, bool) {
 	// The upvalues of b form a chain from the innermost function that has one outwards.
 	g, i := b.capFn, b.capIndex
-	//ekuma:bounded-loop walks enclosing function upvalue chain bounded by function nesting depth (parser maxDepth)
 	for g != nil && g.depth > f.depth {
+		f.c.step()
 		s := g.upvalSaves[i]
 		g, i = s.fn, s.index
 	}
@@ -1989,12 +1967,12 @@ func (f *fn) upvalIndex(b *binding) (int32, bool) {
 // addUpval adds an upvalue described by d for the binding b to f, and returns its index.
 func (f *fn) addUpval(b *binding, d bytecode.UpvalDesc) int32 {
 	i := int32(len(f.upvals))
-	f.upvals = append(f.upvals, b)
-	f.upvalSaves = append(f.upvalSaves, capture{
+	f.upvals = poll.Append(f.c.poll, f.upvals, b)
+	f.upvalSaves = poll.Append(f.c.poll, f.upvalSaves, capture{
 		fn:    b.capFn,
 		index: b.capIndex,
 	})
-	f.f.Upvals = append(f.f.Upvals, d)
+	f.f.Upvals = poll.Append(f.c.poll, f.f.Upvals, d)
 	b.capFn = f
 	b.capIndex = i
 	return i
@@ -2028,8 +2006,8 @@ func (f *fn) withsAround() int {
 // evalScopesAround reports whether a scope of OpEvalScope can be among the dynamic scopes
 // around the code being compiled.
 func (f *fn) evalScopesAround() bool {
-	//ekuma:bounded-loop walks enclosing function parent chain bounded by parser maxDepth
 	for g := f; g != nil; g = g.parent {
+		f.c.step()
 		if g.evalLevel > 0 || g.eval != nil && (g.eval.scope.HasEvalScope || g.eval.scope.VarDepth > 0) {
 			return true
 		}
@@ -2043,21 +2021,19 @@ func (f *fn) dynDepth(name string) int32 {
 	if f.withsAround() == 0 || name == "this" || name == "new.target" || name[0] == '#' || name[0] == '%' {
 		return 0
 	}
-	var n int32
-	//ekuma:bounded-loop walks enclosing function parent chain bounded by parser maxDepth
-	for g := f; g != nil; g = g.parent {
-		if _, s := g.lookupLocal(name); s != nil {
-			return n + int32(g.withDepth-s.withs)
-		}
-		n += int32(g.withDepth)
-		if g.eval != nil {
-			if v, ok := g.eval.vars[name]; ok {
-				return n + v.Depth
-			}
-			return n + g.eval.scope.Depth
+	for b := f.c.symbol(name).top; b != nil; b = b.shadowed {
+		f.c.step()
+		g := b.scope.fn
+		if g.depth <= f.depth {
+			return int32(f.withsAround() - (g.withsAround() - g.withDepth + b.scope.withs))
 		}
 	}
-	return n
+	if ev := f.c.evalOuter; ev != nil {
+		if v, ok := ev.vars.get(f.c.poll, &f.c.pacer, name); ok {
+			return int32(f.withsAround()) - ev.scope.Depth + v.Depth
+		}
+	}
+	return int32(f.withsAround())
 }
 
 // resolveName emits the search of the dynamic scopes for the variable name, and returns the
@@ -2151,7 +2127,7 @@ func (f *fn) loadStatic(name string, r ref, dst int32, orUndef bool) {
 			f.emit(bytecode.OpMove, dst, r.b.reg, 0)
 		}
 	case refUpval:
-		if reg, ok := f.hoistedUpvals[name]; ok {
+		if reg, ok := f.hoistedUpvals.get(f.c.poll, &f.c.pacer, name); ok {
 			if reg != dst {
 				f.emit(bytecode.OpMove, dst, reg, 0)
 			}
@@ -2309,20 +2285,20 @@ func (c *compiler) globalLexical(name string) bool {
 	}
 	decls := c.prog.Scope.Decls
 	if len(decls) > 16 {
-		if c.topLexicals == nil {
-			c.topLexicals = make(map[string]bool)
+		if !c.topLexicalsReady {
+			c.topLexicalsReady = true
 			for _, d := range decls {
 				c.step()
 				if lexical(d.Kind) {
-					c.topLexicals[d.Name] = true
+					c.topLexicals.add(c.poll, &c.pacer, d.Name)
 				}
 			}
 		}
-		return c.topLexicals[name]
+		return c.topLexicals.has(c.poll, &c.pacer, name)
 	}
 	for _, d := range decls {
 		c.step()
-		if d.Name == name && lexical(d.Kind) {
+		if poll.EqualString(c.poll, d.Name, name) && lexical(d.Kind) {
 			return true
 		}
 	}
@@ -2342,7 +2318,7 @@ func (f *fn) localReg(name string) int32 {
 		}
 		return b.reg
 	}
-	if r, ok := f.hoistedUpvals[name]; ok {
+	if r, ok := f.hoistedUpvals.get(f.c.poll, &f.c.pacer, name); ok {
 		return r
 	}
 	return -1
@@ -2365,21 +2341,20 @@ func (f *fn) uncheckedLocal(name string) *binding {
 func (f *fn) declareAnnexBGlobal(name string, flags int32) {
 	r := f.newReg()
 	f.emit(bytecode.OpDeclareAnnexB, r, f.key(identWTF8(name)), flags)
-	if f.annexBRegs == nil {
-		f.annexBRegs = map[string]int32{}
-	}
-	f.annexBRegs[name] = r
+	f.annexBRegs.set(f.c.poll, &f.c.pacer, name, r)
 }
 
 // declaredFunctions returns the last function for each name in initialization order.
-func declaredFunctions(c *compiler, decls []ast.Decl) (map[string]*ast.Function, []string) {
-	funcs := map[string]*ast.Function{}
+func declaredFunctions(c *compiler, decls []ast.Decl) (polledStrMap[string, *ast.Function], []string) {
+	var funcs polledStrMap[string, *ast.Function]
 	var order []string
 	for _, d := range slices.Backward(decls) {
 		c.step()
-		if d.Kind == ast.DeclFunction && funcs[d.Name] == nil {
-			funcs[d.Name] = d.Func
-			order = append(order, d.Name)
+		if d.Kind == ast.DeclFunction {
+			if _, ok := funcs.get(c.poll, &c.pacer, d.Name); !ok {
+				funcs.set(c.poll, &c.pacer, d.Name, d.Func)
+				order = poll.Append(c.poll, order, d.Name)
+			}
 		}
 	}
 	//ekuma:bounded-stdlib reverses hoisted function list once per scope
@@ -2389,13 +2364,12 @@ func declaredFunctions(c *compiler, decls []ast.Decl) (map[string]*ast.Function,
 
 // checkGlobalVars checks the var-scoped names of a script or sloppy global eval
 // and returns the names that exclude Annex B hoisting.
-func (f *fn) checkGlobalVars(decls []ast.Decl, funcs map[string]*ast.Function, funcOrder []string) map[string]bool {
+func (f *fn) checkGlobalVars(decls []ast.Decl, funcs *polledStrMap[string, *ast.Function], funcOrder []string) polledStrSet[string] {
 	// Lexical conflicts take precedence over all global property checks.
-	names := map[string]bool{}
+	var names polledStrSet[string]
 	for _, d := range decls {
 		f.c.step()
-		if (d.Kind == ast.DeclVar || d.Kind == ast.DeclFunction) && !names[d.Name] {
-			names[d.Name] = true
+		if (d.Kind == ast.DeclVar || d.Kind == ast.DeclFunction) && names.add(f.c.poll, &f.c.pacer, d.Name) {
 			f.emit(bytecode.OpCheckGlobalDecl, f.key(identWTF8(d.Name)), bytecode.DeclVarName, 0)
 		}
 	}
@@ -2405,8 +2379,10 @@ func (f *fn) checkGlobalVars(decls []ast.Decl, funcs map[string]*ast.Function, f
 	}
 	for _, d := range decls {
 		f.c.step()
-		if d.Kind == ast.DeclVar && funcs[d.Name] == nil {
-			f.emit(bytecode.OpCheckGlobalDecl, f.key(identWTF8(d.Name)), bytecode.DeclVar, 0)
+		if d.Kind == ast.DeclVar {
+			if _, ok := funcs.get(f.c.poll, &f.c.pacer, d.Name); !ok {
+				f.emit(bytecode.OpCheckGlobalDecl, f.key(identWTF8(d.Name)), bytecode.DeclVar, 0)
+			}
 		}
 	}
 	return names
@@ -2437,7 +2413,7 @@ func (c *compiler) compileScript() *bytecode.Func {
 		}
 	}
 	funcs, funcOrder := declaredFunctions(c, prog.Scope.Decls)
-	varNames := f.checkGlobalVars(prog.Scope.Decls, funcs, funcOrder)
+	varNames := f.checkGlobalVars(prog.Scope.Decls, &funcs, funcOrder)
 	for _, d := range prog.Scope.Decls {
 		c.step()
 		switch d.Kind {
@@ -2450,21 +2426,22 @@ func (c *compiler) compileScript() *bytecode.Func {
 	for _, name := range funcOrder {
 		c.step()
 		t := f.newReg()
-		f.closure(funcs[name], t, identWTF8(name))
+		fnNode, _ := funcs.get(c.poll, &c.pacer, name)
+		f.closure(fnNode, t, identWTF8(name))
 		f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(name)), bytecode.GlobalVarFunc, t)
 		f.free(t)
 	}
 	for _, d := range prog.Scope.Decls {
 		c.step()
 		if d.Kind == ast.DeclVar {
-			if _, ok := funcs[d.Name]; !ok {
+			if _, ok := funcs.get(c.poll, &c.pacer, d.Name); !ok {
 				f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(d.Name)), 0, -1)
 			}
 		}
 	}
 	for _, d := range prog.Scope.Decls {
 		c.step()
-		if d.Kind == ast.DeclAnnexBVar && !varNames[d.Name] {
+		if d.Kind == ast.DeclAnnexBVar && !varNames.has(c.poll, &c.pacer, d.Name) {
 			f.declareAnnexBGlobal(d.Name, 0)
 		}
 	}

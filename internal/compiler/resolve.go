@@ -74,14 +74,17 @@ type resLink struct {
 type scopeTable struct {
 	bindings []resolvedBinding
 	refs     map[*ast.Identifier]BindingID
-	decls    map[scopeDeclKey]BindingID
+	decls    polledScopeDeclMap
 	funcs    map[*ast.Function]funcInfo
 
 	// Transient resolution state, cleared at the end of resolveProgram.
-	active   map[string]BindingID
+	active   polledStrMap[string, BindingID]
 	links    []resLink
 	scopes   []resScope
 	refsPeak int
+
+	poll  poll.Poller
+	pacer *poll.Pacer
 }
 
 func (t *scopeTable) refOf(id *ast.Identifier) BindingID {
@@ -92,14 +95,14 @@ func (t *scopeTable) refOf(id *ast.Identifier) BindingID {
 }
 
 func (t *scopeTable) bindingOf(sc *ast.Scope, name string, param bool) BindingID {
-	if t == nil || sc == nil || len(t.decls) == 0 {
+	if t == nil || sc == nil || t.decls.len() == 0 {
 		return NoBinding
 	}
-	return t.decls[scopeDeclKey{
+	return t.decls.get(t.poll, t.pacer, scopeDeclKey{
 		scope: sc,
 		name:  name,
 		param: param,
-	}]
+	})
 }
 
 func (t *scopeTable) funcInfoOf(fn *ast.Function) funcInfo {
@@ -151,21 +154,11 @@ func (c *compiler) resolveProgram(prog *ast.Program, dynamic *ast.Function, isMo
 	t.bindings = append(t.bindings[:0], resolvedBinding{})
 	t.links = t.links[:0]
 	t.scopes = t.scopes[:0]
+	t.poll = c.poll
+	t.pacer = &c.pacer
 	c.resolved = t
 	if prog == nil {
 		return
-	}
-	if t.refs == nil {
-		t.refs = map[*ast.Identifier]BindingID{}
-	}
-	if t.decls == nil {
-		t.decls = map[scopeDeclKey]BindingID{}
-	}
-	if t.funcs == nil {
-		t.funcs = map[*ast.Function]funcInfo{}
-	}
-	if t.active == nil {
-		t.active = map[string]BindingID{}
 	}
 
 	r := scopeResolver{
@@ -265,7 +258,7 @@ type scopeResolver struct {
 
 func (r *scopeResolver) pushScope(fnDepth int32) {
 	parent := int32(len(r.t.scopes) - 1)
-	r.t.scopes = append(r.t.scopes, resScope{
+	r.t.scopes = poll.Append(r.c.poll, r.t.scopes, resScope{
 		parent:  parent,
 		fnDepth: fnDepth,
 		first:   int32(len(r.t.links)),
@@ -279,9 +272,9 @@ func (r *scopeResolver) popScope() {
 		r.c.step()
 		lnk := r.t.links[i]
 		if lnk.prev == NoBinding {
-			delete(r.t.active, lnk.name)
+			r.t.active.delete(r.c.poll, &r.c.pacer, lnk.name)
 		} else {
-			r.t.active[lnk.name] = lnk.prev
+			r.t.active.set(r.c.poll, &r.c.pacer, lnk.name, lnk.prev)
 		}
 	}
 	poll.Clear(r.c.poll, r.t.links[sc.first:])
@@ -295,22 +288,22 @@ func (r *scopeResolver) declare(astScope *ast.Scope, name string, kind bindKind,
 		param: param,
 	}
 	if astScope != nil {
-		if existing, ok := r.t.decls[key]; ok {
+		if existing := r.t.decls.get(r.c.poll, &r.c.pacer, key); existing != NoBinding {
 			r.t.bindings[existing].flags |= flags
 			return existing
 		}
 	}
-	prev := r.t.active[name]
+	prev, _ := r.t.active.get(r.c.poll, &r.c.pacer, name)
 	id := BindingID(len(r.t.bindings))
-	r.t.bindings = append(r.t.bindings, resolvedBinding{
+	r.t.bindings = poll.Append(r.c.poll, r.t.bindings, resolvedBinding{
 		name:    name,
 		kind:    kind,
 		fnDepth: fnDepth,
 		flags:   flags,
 		prev:    prev,
 	})
-	r.t.active[name] = id
-	r.t.links = append(r.t.links, resLink{
+	r.t.active.set(r.c.poll, &r.c.pacer, name, id)
+	r.t.links = poll.Append(r.c.poll, r.t.links, resLink{
 		name: name,
 		prev: prev,
 		id:   id,
@@ -319,7 +312,7 @@ func (r *scopeResolver) declare(astScope *ast.Scope, name string, kind bindKind,
 	sc.count++
 	sc.markedDynamic = false
 	if astScope != nil {
-		r.t.decls[key] = id
+		r.t.decls.set(r.c.poll, &r.c.pacer, key, id)
 	}
 	return id
 }
@@ -334,7 +327,8 @@ func (r *scopeResolver) declareLexicalScope(sc *ast.Scope) bool {
 		switch d.Kind {
 		case ast.DeclFunction:
 			// Sloppy-mode Annex B.3.3 assigns a block function to the enclosing var binding.
-			for prev := r.t.active[d.Name]; prev != NoBinding && r.t.bindings[prev].fnDepth == r.fnDepth; prev = r.t.bindings[prev].prev {
+			prev, _ := r.t.active.get(r.c.poll, &r.c.pacer, d.Name)
+			for ; prev != NoBinding && r.t.bindings[prev].fnDepth == r.fnDepth; prev = r.t.bindings[prev].prev {
 				r.c.step()
 				if r.t.bindings[prev].kind == bindVar {
 					r.t.bindings[prev].flags |= bfAssigned
@@ -371,7 +365,7 @@ func (r *scopeResolver) markAllOpenDynamic() {
 }
 
 func (r *scopeResolver) markAssigned(id *ast.Identifier) {
-	bid := r.t.active[id.Name]
+	bid, _ := r.t.active.get(r.c.poll, &r.c.pacer, id.Name)
 	if bid == NoBinding {
 		return
 	}
@@ -397,7 +391,7 @@ func (r *scopeResolver) markPatternAssigned(p ast.Pattern) {
 }
 
 func (r *scopeResolver) recordRef(id *ast.Identifier) {
-	bid := r.t.active[id.Name]
+	bid, _ := r.t.active.get(r.c.poll, &r.c.pacer, id.Name)
 	if bid == NoBinding {
 		return
 	}
@@ -414,7 +408,7 @@ func (r *scopeResolver) recordRef(id *ast.Identifier) {
 		b.flags |= bfDynamic
 		return
 	}
-	r.t.refs[id] = bid
+	setPolledMap(r.c.poll, &r.t.refs, id, bid)
 }
 
 func (r *scopeResolver) walk(n ast.Node) {
@@ -621,7 +615,7 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 	prevInParams := r.inParams
 	r.fnDepth++
 	defer func() {
-		r.t.funcs[n] = fi
+		setPolledMap(r.c.poll, &r.t.funcs, n, fi)
 		r.curInfo = prevInfo
 		r.inParams = prevInParams
 		r.fnDepth--
@@ -647,20 +641,17 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 	if !n.SimpleParams {
 		paramFlags |= bfParamPending
 	}
-	var paramNames map[string]bool
+	var paramNames polledStrSet[string]
 	if sc != nil {
 		for _, d := range sc.Decls {
 			r.c.step()
 			if d.Kind == ast.DeclParam {
 				r.declare(sc, d.Name, bindVar, true, r.fnDepth, paramFlags)
-				if paramNames == nil {
-					paramNames = map[string]bool{}
-				}
-				paramNames[d.Name] = true
+				paramNames.add(r.c.poll, &r.c.pacer, d.Name)
 			}
 		}
 	}
-	if !n.Arrow && needsArgs && (n.UsesArguments || n.HasDirectEval && !n.FieldInit && !n.StaticBlock) && !paramNames["arguments"] {
+	if !n.Arrow && needsArgs && (n.UsesArguments || n.HasDirectEval && !n.FieldInit && !n.StaticBlock) && !paramNames.has(r.c.poll, &r.c.pacer, "arguments") {
 		fi.argsBinding = r.declare(nil, "arguments", bindVar, true, r.fnDepth, 0)
 	}
 	if sc != nil && sc.ContainsDirectEval {
@@ -692,7 +683,7 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 			case ast.DeclParam:
 				continue
 			case ast.DeclAnnexBVar:
-				if paramNames[d.Name] {
+				if paramNames.has(r.c.poll, &r.c.pacer, d.Name) {
 					continue
 				}
 				if !n.Arrow && needsArgs && d.Name == "arguments" {
@@ -701,36 +692,36 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 					}
 					r.t.bindings[fi.argsBinding].flags |= bfRedeclared
 					if !hasParamExprs {
-						r.t.decls[scopeDeclKey{
+						r.t.decls.set(r.c.poll, &r.c.pacer, scopeDeclKey{
 							scope: sc,
 							name:  d.Name,
 							param: false,
-						}] = fi.argsBinding
+						}, fi.argsBinding)
 						continue
 					}
 				}
 				r.declare(sc, d.Name, bindVar, false, r.fnDepth, 0)
 			case ast.DeclVar, ast.DeclFunction:
-				if paramNames[d.Name] {
+				if paramNames.has(r.c.poll, &r.c.pacer, d.Name) {
 					if pid := r.t.bindingOf(sc, d.Name, true); pid != NoBinding {
 						r.t.bindings[pid].flags |= bfRedeclared
 					}
 					if !hasParamExprs {
-						r.t.decls[scopeDeclKey{
+						r.t.decls.set(r.c.poll, &r.c.pacer, scopeDeclKey{
 							scope: sc,
 							name:  d.Name,
 							param: false,
-						}] = r.t.bindingOf(sc, d.Name, true)
+						}, r.t.bindingOf(sc, d.Name, true))
 						continue
 					}
 				} else if fi.argsBinding != NoBinding && d.Name == "arguments" && d.Kind == ast.DeclVar {
 					r.t.bindings[fi.argsBinding].flags |= bfRedeclared
 					if !hasParamExprs {
-						r.t.decls[scopeDeclKey{
+						r.t.decls.set(r.c.poll, &r.c.pacer, scopeDeclKey{
 							scope: sc,
 							name:  d.Name,
 							param: false,
-						}] = fi.argsBinding
+						}, fi.argsBinding)
 						continue
 					}
 				}

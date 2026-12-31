@@ -123,11 +123,14 @@ func (r *moduleRequests) add(poller poll.Poller, s *ast.StringLit, attrs []ast.I
 	}
 	pacer.Flush(poller)
 	i := int32(len(r.list))
-	r.list = append(r.list, req)
+	r.list = poll.Append(poller, r.list, req)
 	if r.byHash == nil {
-		r.byHash = map[uint64][]int32{}
+		r.byHash = poll.MakeMap[uint64, []int32](poller, 1)
 	}
-	r.byHash[key] = append(indices, i)
+	if len(indices) == 0 {
+		poll.BeforeAllocFor[hashBucketEntry[int32]](poller, 1)
+	}
+	r.byHash[key] = poll.Append(poller, indices, i)
 	return i
 }
 
@@ -204,10 +207,10 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 
 	// The import and export entries, as ParseModule computes them.
 	var reqs moduleRequests
-	imports := map[string]bytecode.ImportEntry{}
-	namespaces := map[string]int32{}
-	deferredNamespaces := map[string]int32{}
-	sources := map[string]int32{}
+	var imports polledStrMap[string, bytecode.ImportEntry]
+	var namespaces polledStrMap[string, int32]
+	var deferredNamespaces polledStrMap[string, int32]
+	var sources polledStrMap[string, int32]
 	type exportEntry struct {
 		name  string
 		local string
@@ -234,11 +237,11 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 					m.Bindings[b.reg].Request = r
 					switch kind {
 					case bytecode.ModuleNamespace:
-						namespaces[sp.Local.Name] = r
+						namespaces.set(c.poll, &c.pacer, sp.Local.Name, r)
 					case bytecode.ModuleDeferredNamespace:
-						deferredNamespaces[sp.Local.Name] = r
+						deferredNamespaces.set(c.poll, &c.pacer, sp.Local.Name, r)
 					case bytecode.ModuleSource:
-						sources[sp.Local.Name] = r
+						sources.set(c.poll, &c.pacer, sp.Local.Name, r)
 					}
 				default:
 					name := "default"
@@ -250,17 +253,17 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 						ImportName: name,
 						Binding:    b.reg,
 					}
-					imports[sp.Local.Name] = e
-					m.Imports = append(m.Imports, e)
+					imports.set(c.poll, &c.pacer, sp.Local.Name, e)
+					m.Imports = poll.Append(c.poll, m.Imports, e)
 				}
 			}
 		case *ast.ExportAllDecl:
 			r := reqs.add(c.poll, s.Source, s.Attributes, ast.PhaseEvaluation)
 			if s.Exported == nil {
-				m.StarExports = append(m.StarExports, r)
+				m.StarExports = poll.Append(c.poll, m.StarExports, r)
 				break
 			}
-			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
+			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
 				Name:    s.Exported.Name,
 				Request: r,
 				All:     true,
@@ -270,7 +273,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			case s.Decl != nil:
 				for _, name := range c.declaredNames(s.Decl) {
 					c.step()
-					locals = append(locals, exportEntry{
+					locals = poll.Append(c.poll, locals, exportEntry{
 						name:  name,
 						local: name,
 					})
@@ -279,7 +282,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 				r := reqs.add(c.poll, s.Source, s.Attributes, ast.PhaseEvaluation)
 				for _, sp := range s.Specifiers {
 					c.step()
-					m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
+					m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
 						Name:       sp.Exported.Name,
 						Request:    r,
 						ImportName: sp.Local.Name,
@@ -288,7 +291,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			default:
 				for _, sp := range s.Specifiers {
 					c.step()
-					locals = append(locals, exportEntry{
+					locals = poll.Append(c.poll, locals, exportEntry{
 						name:  sp.Exported.Name,
 						local: sp.Local.Name,
 					})
@@ -306,7 +309,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 					local = d.Class.Name.Name
 				}
 			}
-			locals = append(locals, exportEntry{
+			locals = poll.Append(c.poll, locals, exportEntry{
 				name:  "default",
 				local: local,
 			})
@@ -314,39 +317,39 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	}
 	for _, e := range locals {
 		c.step()
-		if ie, ok := imports[e.local]; ok {
-			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
+		if ie, ok := imports.get(c.poll, &c.pacer, e.local); ok {
+			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
 				Name:       e.name,
 				Request:    ie.Request,
 				ImportName: ie.ImportName,
 			})
 			continue
 		}
-		if r, ok := namespaces[e.local]; ok {
+		if r, ok := namespaces.get(c.poll, &c.pacer, e.local); ok {
 			// Per ECMA-262 ParseModule (tc39/ecma262#3710), re-exporting an imported
 			// namespace object is an indirect export (unambiguous across export *), even
 			// though older engines such as Node/V8 or QuickJS may treat it as a local export.
-			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
+			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
 				Name:    e.name,
 				Request: r,
 				All:     true,
 			})
 			continue
 		}
-		if r, ok := deferredNamespaces[e.local]; ok {
+		if r, ok := deferredNamespaces.get(c.poll, &c.pacer, e.local); ok {
 			// Per ECMA-262 ParseModule and proposal-defer-import-eval, re-exporting a
 			// deferred namespace import is an indirect export (unambiguous across export *).
-			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
+			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
 				Name:     e.name,
 				Request:  r,
 				DeferAll: true,
 			})
 			continue
 		}
-		if r, ok := sources[e.local]; ok {
+		if r, ok := sources.get(c.poll, &c.pacer, e.local); ok {
 			// Per ECMA-262 Source Phase Imports and tc39/ecma262#3710, re-exporting an
 			// imported module source is an indirect export (unambiguous across export *).
-			m.IndirectExports = append(m.IndirectExports, bytecode.IndirectExport{
+			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
 				Name:    e.name,
 				Request: r,
 				Source:  true,
@@ -357,7 +360,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 		if b == nil {
 			c.fail(prog, "export '%s' is not defined in the module", e.local)
 		}
-		m.LocalExports = append(m.LocalExports, bytecode.LocalExport{
+		m.LocalExports = poll.Append(c.poll, m.LocalExports, bytecode.LocalExport{
 			Name:    e.name,
 			Binding: b.reg,
 		})

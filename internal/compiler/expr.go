@@ -401,10 +401,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 		if e.Name != nil {
 			name = e.Name.Name
 			if e != f.c.dynamic {
-				if f.c.isExpression == nil {
-					f.c.isExpression = map[*ast.Function]bool{}
-				}
-				f.c.isExpression[e] = true
+				setPolledMap(f.c.poll, &f.c.isExpression, e, true)
 			}
 		}
 		f.closure(e, dst, identWTF8(name))
@@ -1042,7 +1039,7 @@ func (f *fn) jumpIfFalse(e ast.Expr) jumps {
 			}
 			no := f.jumpIfFalse(cur)
 			for _, right := range slices.Backward(rights) {
-				no = no.join(f.jumpIfFalse(right))
+				no = no.join(f.c.poll, f.jumpIfFalse(right))
 			}
 			return no
 		case ast.OpOr:
@@ -1059,7 +1056,7 @@ func (f *fn) jumpIfFalse(e ast.Expr) jumps {
 			}
 			yes := f.jumpIfTrue(cur)
 			for i := len(rights) - 1; i >= 1; i-- {
-				yes = yes.join(f.jumpIfTrue(rights[i]))
+				yes = yes.join(f.c.poll, f.jumpIfTrue(rights[i]))
 			}
 			no := f.jumpIfFalse(rights[0])
 			f.patchJumps(yes)
@@ -1120,7 +1117,7 @@ func (f *fn) loopBack(e ast.Expr, top int32) {
 			}
 			no := f.jumpIfFalse(cur)
 			for i := len(rights) - 1; i >= 1; i-- {
-				no = no.join(f.jumpIfFalse(rights[i]))
+				no = no.join(f.c.poll, f.jumpIfFalse(rights[i]))
 			}
 			f.loopBack(rights[0], top)
 			f.patchJumps(no)
@@ -1189,7 +1186,7 @@ func (f *fn) jumpIfTrue(e ast.Expr) jumps {
 			}
 			yes := f.jumpIfTrue(cur)
 			for _, right := range slices.Backward(rights) {
-				yes = yes.join(f.jumpIfTrue(right))
+				yes = yes.join(f.c.poll, f.jumpIfTrue(right))
 			}
 			return yes
 		case ast.OpAnd:
@@ -1206,7 +1203,7 @@ func (f *fn) jumpIfTrue(e ast.Expr) jumps {
 			}
 			no := f.jumpIfFalse(cur)
 			for i := len(rights) - 1; i >= 1; i-- {
-				no = no.join(f.jumpIfFalse(rights[i]))
+				no = no.join(f.c.poll, f.jumpIfFalse(rights[i]))
 			}
 			yes := f.jumpIfTrue(rights[0])
 			f.patchJumps(no)
@@ -2277,7 +2274,7 @@ func (f *fn) undefinedThis(args []ast.Expr, base int32) bytecode.Opcode {
 
 // regExpSite adds the regular expression literal e to the function and returns its index.
 func (f *fn) regExpSite(e *ast.RegExpLit) int32 {
-	f.f.RegExps = append(f.f.RegExps, bytecode.RegExp{
+	f.f.RegExps = poll.Append(f.c.poll, f.f.RegExps, bytecode.RegExp{
 		Pattern: e.Pattern,
 		Flags:   e.Flags,
 	})
@@ -2466,7 +2463,7 @@ func (f *fn) finishTaggedTemplate(n *ast.TaggedTemplate, dst, base int32, op, ta
 		HasCooked: hasCooked,
 		Raw:       raw,
 	}
-	f.f.Templates = append(f.f.Templates, site)
+	f.f.Templates = poll.Append(f.c.poll, f.f.Templates, site)
 	f.emit(bytecode.OpTemplate, f.newReg(), int32(len(f.f.Templates)-1), 0)
 	for _, e := range n.Quasi.Exprs {
 		f.c.step()
@@ -2739,7 +2736,8 @@ func namedProperties(c *compiler, n *ast.ObjectLit) int {
 	const small = 16
 	var seenBuf [small]wtf8.String
 	seen := seenBuf[:0]
-	var seenMap map[wtf8.String]struct{}
+	var seenMap polledStrSet[wtf8.String]
+	seenMapped := false
 	for i := range n.Properties {
 		c.step()
 		p := &n.Properties[i]
@@ -2750,25 +2748,33 @@ func namedProperties(c *compiler, n *ast.ObjectLit) int {
 		if !static || name == "__proto__" || isIndexString(name) {
 			continue
 		}
-		if seenMap != nil {
-			seenMap[name] = struct{}{}
+		if seenMapped {
+			seenMap.add(c.poll, &c.pacer, name)
 			continue
 		}
-		if slices.Contains(seen, name) {
+		dup := false
+		for _, k := range seen {
+			if poll.EqualString(c.poll, k, name) {
+				dup = true
+				break
+			}
+		}
+		if dup {
 			continue
 		}
 		if len(seen) < len(seenBuf) {
 			seen = append(seen, name)
 			continue
 		}
-		seenMap = make(map[wtf8.String]struct{}, small+1)
+		seenMap.initShort(c.poll, small+1)
 		for _, k := range seenBuf {
-			seenMap[k] = struct{}{}
+			seenMap.add(c.poll, &c.pacer, k)
 		}
-		seenMap[name] = struct{}{}
+		seenMap.add(c.poll, &c.pacer, name)
+		seenMapped = true
 	}
-	if seenMap != nil {
-		return len(seenMap)
+	if seenMapped {
+		return seenMap.len()
 	}
 	return len(seen)
 }
@@ -2794,7 +2800,7 @@ func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
 		}
 		//ekuma:bounded-loop guarded by len(n.Properties) <= 4
 		for j := range i {
-			if names[j] == name {
+			if poll.EqualString(f.c.poll, names[j], name) {
 				return false
 			}
 		}
@@ -2818,7 +2824,7 @@ func (f *fn) objectLitFused(n *ast.ObjectLit, dst int32) bool {
 	litIdx := int32(len(f.f.ObjectLits))
 	keys := poll.MakeSlice[int32](f.c.poll, len(n.Properties))
 	copy(keys, keyIndices[:len(n.Properties)])
-	f.f.ObjectLits = append(f.f.ObjectLits, keys)
+	f.f.ObjectLits = poll.Append(f.c.poll, f.f.ObjectLits, keys)
 	f.emit(bytecode.OpNewObjectLit, dst, litIdx, base)
 	f.emit(bytecode.OpExtra, int32(len(n.Properties)), 0, 0)
 	return true
@@ -3238,15 +3244,14 @@ func (f *fn) isParam(name string) bool {
 	}
 	if !f.paramNamesReady {
 		f.paramNamesReady = true
-		f.paramNames = poll.MakeMap[string, struct{}](f.c.poll, len(f.node.Params))
+		f.paramNames.initShort(f.c.poll, len(f.node.Params))
 		for _, p := range f.node.Params {
 			f.c.patternNames(p, func(id *ast.Identifier) {
-				f.paramNames[id.Name] = struct{}{}
+				f.paramNames.add(f.c.poll, &f.c.pacer, id.Name)
 			})
 		}
 	}
-	_, ok := f.paramNames[name]
-	return ok
+	return f.paramNames.has(f.c.poll, &f.c.pacer, name)
 }
 
 // mentions reports whether the identifier name occurs in n.

@@ -576,10 +576,7 @@ func (f *fn) pruneDeadOps() {
 			if uint32(in.A) < 64 {
 				exclusiveMask |= 1 << uint(in.A)
 			} else {
-				if exclusiveHigh == nil {
-					exclusiveHigh = make(map[int32]bool)
-				}
-				exclusiveHigh[in.A] = true
+				setPolledMap(f.c.poll, &exclusiveHigh, in.A, true)
 			}
 		}
 		if in.Op == bytecode.OpMove && in.A == in.B {
