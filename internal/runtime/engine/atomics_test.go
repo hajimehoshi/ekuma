@@ -1054,3 +1054,97 @@ func TestSweepBlockUnderLockContention(t *testing.T) {
 		t.Errorf("waiter lists not reclaimed under lock contention: len = %d, want 0", engine.SharedDataBlockWaiterListLen(block))
 	}
 }
+
+func TestUnhandledRejectionPreservedAcrossWaitAsyncDeadline(t *testing.T) {
+	cx := newTestContext(t)
+	var nowMs atomic.Int64
+	nowMs.Store(1_000_000)
+	cx.SetClock(func() time.Time {
+		return time.UnixMilli(nowMs.Load()).UTC()
+	})
+
+	var reported []string
+	install := cx.NewFunction("installTracker", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		cx.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, _ heap.Value, reason heap.Value) {
+			reported = append(reported, string(cx.ToString(reason)))
+		})
+		return heap.Undefined
+	})
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("installTracker", engine.PanicOnOverflow), install); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runScript(cx, "setup.js", `
+		const sab = new SharedArrayBuffer(4);
+		const ia = new Int32Array(sab);
+		Atomics.waitAsync(ia, 0, 0, 100).value.then(() => {
+			installTracker();
+		});
+		Promise.reject("boom");
+	`); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+
+	// Advance past the waitAsync deadline and run jobs. The timed waiter expires,
+	// installs the rejection callback, and the pending rejection must still be reported.
+	nowMs.Store(1_000_200)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	if len(reported) != 1 || reported[0] != "boom" {
+		t.Errorf("reported unhandled rejections = %v, want [boom]", reported)
+	}
+}
+
+func TestSyncWaitBeyondMaxSystemTimeNoSpin(t *testing.T) {
+	cx := newTestContext(t)
+	var clockCalls atomic.Int64
+	start := quiet.MaxSystemTime().Add(-5 * time.Millisecond)
+	cx.SetClock(func() time.Time {
+		clockCalls.Add(1)
+		return start
+	})
+
+	block := heap.NewSharedDataBlock(nil, 4, -1)
+	b := cx.NewSharedArrayBufferObject(nil, block)
+	ta := heap.ObjectExtState(cx.NewTypedArrayObject(nil, element.Int32, b, 0, 1)).(*heap.TypedArray)
+
+	notifier := newTestContext(t)
+	nb := notifier.NewSharedArrayBufferObject(nil, block)
+
+	type waitRes struct {
+		val string
+		ok  bool
+	}
+	done := make(chan waitRes, 1)
+	go func() {
+		v, async := cx.Wait(ta, 0, 0, 10, false)
+		done <- waitRes{
+			val: string(v.String()),
+			ok:  !async,
+		}
+	}()
+
+	// Wait until the waiter is registered, then allow enough time that a 1 ms
+	// minClockPoll spin loop would have polled the clock many times.
+	deadline := time.Now().Add(2 * time.Second)
+	for engine.SharedDataBlockWaiterListLen(block) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("synchronous waiter did not register")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+
+	if n := notifier.NotifyWaiters(heap.ObjectExtState(nb).(*heap.ArrayBuffer), 0, 1); n != 1 {
+		t.Errorf("NotifyWaiters = %d, want 1", n)
+	}
+	res := <-done
+	if !res.ok || res.val != "ok" {
+		t.Errorf("Wait result = (%q, %t), want (\"ok\", true)", res.val, res.ok)
+	}
+	if calls := clockCalls.Load(); calls != 1 {
+		t.Errorf("clock calls during Wait beyond MaxSystemTime = %d, want 1 (no spin)", calls)
+	}
+	runtime.KeepAlive(block)
+}

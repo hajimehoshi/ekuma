@@ -249,6 +249,13 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 		// and before compareAndAdd publishes w to blk's waiter list.
 		cx.asyncWaiters.beforeAdd(cx, blk, hasDeadline)
 	} else {
+		if hasDeadline {
+			deadline = cx.Now().Add(waitDuration)
+			if deadline.After(quiet.MaxSystemTime()) {
+				deadline = time.Time{}
+				hasDeadline = false
+			}
+		}
 		poll.BeforeAllocFor[waiter](cx, 1)
 		if waiterListsOf(blk) == nil {
 			poll.BeforeAllocFor[blockWaiterState](cx, 1)
@@ -269,9 +276,6 @@ func (cx *ExecutionContext) Wait(t *heap.TypedArray, i int, v uint64, timeout fl
 		w.Data.promiseContext = cx
 	} else {
 		w.Data.done = make(chan struct{})
-		if hasDeadline {
-			w.Data.deadline = cx.Now().Add(waitDuration)
-		}
 	}
 	if !compareAndAdd(blk, w, byteIndex, t.ElementType(), v) {
 		return heap.ObjectValue(cx.Intern("not-equal")), false
@@ -638,8 +642,9 @@ func (r workReadiness) hasImmediateWork() bool {
 }
 
 // asyncWorkReadiness inspects all asynchronous work queues of ag.
-// When jobs and mailbox are empty and unhandled rejections are unreportable and not deferred,
-// it resets the rejection tracker so stale rejections neither leak nor spin.
+// When no immediate work or timed waiter deadline is pending and unhandled rejections
+// are unreportable and not deferred, it resets the rejection tracker so stale rejections
+// neither leak nor spin.
 func (ag *agent) asyncWorkReadiness() workReadiness {
 	ag.pruneOrphanWaiters()
 	deadline, hasDeadline := ag.asyncWaiters.earliestDeadline()
@@ -652,7 +657,7 @@ func (ag *agent) asyncWorkReadiness() workReadiness {
 		hasDeadline:      hasDeadline,
 		earliestDeadline: deadline,
 	}
-	if !r.hasJobs && !r.hasMailbox && !r.hasRejections && ag.rejections.live > 0 && !ag.rejections.deferred {
+	if !r.hasImmediateWork() && !r.hasDeadline && ag.rejections.live > 0 && !ag.rejections.deferred {
 		ag.rejections.reset()
 	}
 	return r
@@ -700,7 +705,6 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 		return false, false
 	}
 	if ready.hasDeadline {
-
 		now := ag.Now()
 		ag.ResumeInterruption()
 		if heap.PollerInterrupted(&ag.space.Poller) {
@@ -723,7 +727,6 @@ func (ag *agent) awaitWake(wake <-chan struct{}, minWait time.Duration) (expired
 	select {
 	case <-timerCh:
 		// The timer measures real time, which the clock may run behind.
-
 		now := ag.Now()
 		ag.ResumeInterruption()
 		if heap.PollerInterrupted(&ag.space.Poller) {
