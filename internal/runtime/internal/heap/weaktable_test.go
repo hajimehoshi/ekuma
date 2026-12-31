@@ -708,6 +708,8 @@ func TestSymbolRegistryReclaimsUnreachableSymbols(t *testing.T) {
 			break
 		}
 	}
+	// Ensure at least two GC cycles have elapsed for the 2-cycle sweep guard.
+	runtime.GC()
 	heap.SpaceSweepStale(r.Space, nil)
 	if got := heap.SymbolRegistryCountForTest(r); got != 1 {
 		t.Errorf("symbolRegistry entry count = %d, want 1 (only live symbol)", got)
