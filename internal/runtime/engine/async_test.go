@@ -101,6 +101,73 @@ func TestAsyncGeneratorReleasesConsumedRequestValue(t *testing.T) {
 		runtime.KeepAlive(cx)
 	})
 
+	t.Run("QueuedNextBehindReturnReleasedOnDraining", func(t *testing.T) {
+		cx := newTestContext(t)
+		var wp weak.Pointer[heap.Object]
+		func() {
+			v := evalHelperTestScript(t, cx, "ag-drain-next.js", `
+				const gate = Promise.withResolvers();
+				const retGate = Promise.withResolvers();
+				async function* gen() {
+					await gate.promise;
+				}
+				const g = gen();
+				g.next();
+				var retP = g.return(retGate.promise);
+				let payload = { big: new Array(1024) };
+				var nextP = g.next(payload);
+				var out = payload;
+				payload = null;
+				gate.resolve();
+				out
+			`)
+			wp = weak.Make(v.Object())
+			evalHelperTestScript(t, cx, "clear.js", "out = null")
+		}()
+		for {
+			ran, err := cx.RunJobs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ran {
+				break
+			}
+		}
+		for range 20 {
+			runtime.GC()
+			if wp.Value() == nil {
+				break
+			}
+		}
+		if wp.Value() != nil {
+			t.Error("draining async generator retained queued .next() payload behind pending .return()")
+		}
+		evalHelperTestScript(t, cx, "finish.js", `
+			var retRes, nextRes;
+			retP.then(r => { retRes = r; });
+			nextP.then(r => { nextRes = r; });
+			retGate.resolve("done-val");
+		`)
+		for {
+			ran, err := cx.RunJobs()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !ran {
+				break
+			}
+		}
+		evalHelperTestScript(t, cx, "verify.js", `
+			if (!retRes || retRes.value !== "done-val" || !retRes.done) {
+				throw new Error("unexpected return result");
+			}
+			if (!nextRes || nextRes.value !== undefined || !nextRes.done) {
+				throw new Error("unexpected next result");
+			}
+		`)
+		runtime.KeepAlive(cx)
+	})
+
 	t.Run("ThrowPayloadNotRetainedInResumeReg", func(t *testing.T) {
 		cx := newTestContext(t)
 		var wp weak.Pointer[heap.Object]

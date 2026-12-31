@@ -32,6 +32,11 @@ func (q *ShiftQueue[T]) Front() *T {
 	return &q.buf[q.head]
 }
 
+// At returns a pointer to the i-th queued element from the front.
+func (q *ShiftQueue[T]) At(i int) *T {
+	return &q.buf[q.head+i]
+}
+
 func (q *ShiftQueue[T]) nextCap() int {
 	c := cap(q.buf)
 	if c == 0 {

@@ -19,6 +19,26 @@ type asyncState struct {
 
 	// draining is set in the state draining-queue, while the generator is completed.
 	draining bool
+
+	// nextValuesCleared reports whether ResumeNext request values queued before
+	// entering draining-queue have been cleared.
+	nextValuesCleared bool
+}
+
+func (a *asyncState) clearQueuedNextValues(p poll.Poller) {
+	if a.nextValuesCleared {
+		return
+	}
+	a.nextValuesCleared = true
+	var pacer poll.Pacer
+	for i := range a.queue.Len() {
+		pacer.Step(p)
+		r := a.queue.At(i)
+		if r.mode == ResumeNext {
+			r.value = heap.Undefined
+		}
+	}
+	pacer.Flush(p)
 }
 
 func (a *asyncState) isEmpty() bool {
@@ -260,6 +280,7 @@ func (g *generator) drainAsyncQueue(stepRealm *ExecutionContext) {
 		next.env.withContext(stepRealm).enter(func(cx *ExecutionContext) {
 			switch next.mode {
 			case ResumeReturn:
+				a.clearQueuedNextValues(cx)
 				if g.awaitAsyncReturn(cx) {
 					stopped = true
 				}
