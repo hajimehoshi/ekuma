@@ -381,3 +381,42 @@ func TestKeyStringSymbolLimitAndPoll(t *testing.T) {
 		}
 	})
 }
+
+func TestCreateDataPropertyChecksConstraintsBeforeOverflow(t *testing.T) {
+	prev := heap.SetMaxValueSliceLen(4)
+	defer heap.SetMaxValueSliceLen(prev)
+
+	newDenseAtLimit := func(cx *engine.ExecutionContext) *heap.Object {
+		arr := cx.NewArray(nil)
+		for i := range uint32(4) {
+			if !cx.CreateDataProperty(arr, heap.IndexKey(i), heap.Number(float64(i))) {
+				t.Fatalf("CreateDataProperty(%d) = false, want true", i)
+			}
+		}
+		return arr
+	}
+
+	t.Run("NonExtensibleArray", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		arr := newDenseAtLimit(cx)
+		if !cx.PreventExtensions(arr) {
+			t.Fatal("PreventExtensions = false, want true")
+		}
+		if cx.CreateDataProperty(arr, heap.IndexKey(4), heap.Number(4)) {
+			t.Error("CreateDataProperty on non-extensible array at dense limit = true, want false")
+		}
+	})
+
+	t.Run("FrozenLengthArray", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		arr := newDenseAtLimit(cx)
+		var desc heap.PropDesc
+		desc.SetWritable(false)
+		if !cx.DefineOwnProperty(arr, heap.NamedKey(cx.Key(heap.KeyLength)), desc) {
+			t.Fatal("DefineOwnProperty(length, writable:false) = false, want true")
+		}
+		if cx.CreateDataProperty(arr, heap.IndexKey(4), heap.Number(4)) {
+			t.Error("CreateDataProperty on frozen-length array at dense limit = true, want false")
+		}
+	})
+}

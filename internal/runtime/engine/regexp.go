@@ -244,6 +244,8 @@ func (cx *ExecutionContext) RegExpFlagsString(f regexp.Flags) heap.Value {
 	v := &t[f]
 	if !v.IsString() {
 		*v = cx.NewString(wtf8.FromASCII(f.String()))
+	} else {
+		cx.checkStringLength(v.StringByteLength())
 	}
 	return *v
 }

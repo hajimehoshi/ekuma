@@ -1462,6 +1462,12 @@ func (cx *ExecutionContext) CreateDataProperty(o *heap.Object, k heap.PropKey, v
 	// An array whose index properties are all in its elements has none at the index just
 	// past them.
 	if k.Key() == nil && heap.ObjectKind(o) == heap.KindArray && int64(k.Idx()) == int64(heap.ObjectElemCount(o)) && !heap.ObjectIsSparse(o) && !heap.ObjectIsExotic(o) {
+		if !heap.ObjectIsExtensible(o) {
+			return false
+		}
+		if k.Idx() >= heap.ObjectLength(o) && heap.ObjectIsFrozenLength(o) {
+			return false
+		}
 		// A built-in that creates an array keeps its elements dense.
 		if heap.ObjectElemsOverflow(o, int64(k.Idx())+1, val.IsNumber()) {
 			cx.ThrowRangeError("invalid array length")
