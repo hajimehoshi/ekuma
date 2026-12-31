@@ -837,12 +837,15 @@ func storeNumbers(cx *engine.ExecutionContext, t *value.TypedArray, offset int, 
 // they reach, and returns how many it stored. It stores nothing in a typed array of BigInts.
 // It checks for an interruption while it stores many numbers.
 func storeNumberValues(cx *engine.ExecutionContext, t *value.TypedArray, vals []value.Value) int {
-	for i, end := range poll.Ranges(cx, len(vals), poll.Interval) {
-		if stored := storeNumberRange(t, vals, i, end); stored < end {
-			return stored
+	stored := len(vals)
+	poll.ScanRanges(cx, len(vals), poll.Interval, func(i, end int) (int, bool) {
+		if n := storeNumberRange(t, vals, i, end); n < end {
+			stored = n
+			return n - i, true
 		}
-	}
-	return len(vals)
+		return 0, false
+	})
+	return stored
 }
 
 // storeNumberRange is [storeNumberValues] for the values from start up to end, whose indices in t

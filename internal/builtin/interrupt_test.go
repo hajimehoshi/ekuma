@@ -477,3 +477,72 @@ func TestPromiseCombinatorsPendingAllocPoll(t *testing.T) {
 		})
 	}
 }
+
+func TestStringSearchEarlyMatchNoOverPoll(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		code string
+	}{
+		{
+			name: "replaceAll",
+			code: `s.replaceAll(",", ";").length`,
+		},
+		{
+			name: "split",
+			code: `s.split(",").length`,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, host := engine.NewExecutionContext(nil)
+			builtin.Install(cx)
+			setup, err := cx.ParseScript(nil, "setup.js", `const s = "a,".repeat(100000);`)
+			if err != nil {
+				t.Fatalf("ParseScript(setup): %v", err)
+			}
+			if _, _, err := setup.ScriptEvaluation(); err != nil {
+				t.Fatalf("setup: %v", err)
+			}
+			script, err := cx.ParseScript(nil, tc.name+".js", wtf8.String(tc.code))
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			var evalErr error
+			polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+				_, _, evalErr = script.ScriptEvaluation()
+			})
+			if evalErr != nil {
+				t.Fatalf("eval error: %v", evalErr)
+			}
+			// 100,000 2-byte matches over a 200 KiB string must not trigger one poll per match.
+			if polls > 1000 {
+				t.Errorf("%s polls = %d for 100k early matches, want <= 1000", tc.name, polls)
+			}
+		})
+	}
+}
+
+func TestBase64EncodeAllocCharging(t *testing.T) {
+	cx, host := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	setup, err := cx.ParseScript(nil, "setup.js", `const buf = new Uint8Array(24000);`)
+	if err != nil {
+		t.Fatalf("ParseScript(setup): %v", err)
+	}
+	if _, _, err := setup.ScriptEvaluation(); err != nil {
+		t.Fatalf("setup: %v", err)
+	}
+	script, err := cx.ParseScript(nil, "tobase64.js", `buf.toBase64(); buf.toBase64(); buf.toBase64();`)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	var evalErr error
+	polls, _ := host.RunWithPollWatchdog(0, nil, nil, func() {
+		_, _, evalErr = script.ScriptEvaluation()
+	})
+	if evalErr != nil {
+		t.Fatalf("eval error: %v", evalErr)
+	}
+	if polls == 0 {
+		t.Error("toBase64 polls = 0, want > 0")
+	}
+}

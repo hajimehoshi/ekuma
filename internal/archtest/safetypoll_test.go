@@ -27,6 +27,7 @@ import (
 // polling checks. Every listed symbol must exist in the checked program.
 var packageLocalPollStepNames = map[string]bool{
 	"poll.Ranges":            true,
+	"poll.ScanRanges":        true,
 	"wtf8.Chunks":            true,
 	"parser.parser.step":     true,
 	"parser.parser.enter":    true,

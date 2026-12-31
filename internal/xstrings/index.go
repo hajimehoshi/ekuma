@@ -34,19 +34,16 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 	}
 	if n <= shortSub {
 		// Include the suffix of a match starting at the last candidate in each range.
-		for i, end := range poll.Ranges(poller, len(s)-n+1, searchChunk) {
+		found := -1
+		poll.ScanRanges(poller, len(s)-n+1, searchChunk, func(i, end int) (int, bool) {
 			//ekuma:bounded-chunk searches chunks bounded by pollChunk inside polled loop
 			if j := strings.Index(string(s[i:end+(n-1)]), string(sub)); j >= 0 {
-				if scanned := j + n; scanned >= workChargeThreshold {
-					poll.Work(poller, scanned)
-				}
-				return i + j
+				found = i + j
+				return j + n, true
 			}
-		}
-		if len(s) >= workChargeThreshold {
-			poll.Work(poller, len(s))
-		}
-		return -1
+			return 0, false
+		})
+		return found
 	}
 
 	// Candidates come from the first byte, as in strings.Index. Each failed candidate counts as
@@ -191,18 +188,16 @@ func equalStrings(poller poll.Poller, a, b wtf8.String) bool {
 
 // indexByte is strings.IndexByte, calling poller between the chunks of a long s.
 func indexByte(poller poll.Poller, s wtf8.String, c byte) int {
-	for i, end := range poll.Ranges(poller, len(s), searchChunk) {
+	found := -1
+	poll.ScanRanges(poller, len(s), searchChunk, func(i, end int) (int, bool) {
+		//ekuma:bounded-chunk searches chunk bounded by searchChunk inside poll.ScanRanges
 		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
-			if j >= workChargeThreshold {
-				poll.Work(poller, j)
-			}
-			return i + j
+			found = i + j
+			return j + 1, true
 		}
-	}
-	if len(s) >= workChargeThreshold {
-		poll.Work(poller, len(s))
-	}
-	return -1
+		return 0, false
+	})
+	return found
 }
 
 // lastIndexByte is strings.LastIndexByte, calling poller between the chunks of a long s.

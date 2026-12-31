@@ -597,7 +597,7 @@ func encodeInChunks(cx *engine.ExecutionContext, b []byte, enc *base64.Encoding)
 	var sb poll.StringBuilder
 	sb.Grow(cx, min(size, encodeChunk))
 	const outChunk = 64 << 10
-	tmp := make([]byte, min(size, outChunk))
+	tmp := poll.MakeSlice[byte](cx, min(size, outChunk))
 	if enc != nil {
 		// Every chunk but the last is a whole number of 3-byte groups, which encode without
 		// padding.

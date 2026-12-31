@@ -396,6 +396,41 @@ func TestSubChunkWorkCharging(t *testing.T) {
 		}
 	})
 
+	t.Run("ScanRanges", func(t *testing.T) {
+		// Early exit after a small amount of work on a 1 MiB chunk must not charge the full chunk.
+		dpEarlySmall := &debtPoller{}
+		for range 1024 {
+			poll.ScanRanges(dpEarlySmall, poll.Chunk, poll.Chunk, func(start, end int) (int, bool) {
+				return 5, true
+			})
+		}
+		if dpEarlySmall.polls != 0 || dpEarlySmall.debt != 0 {
+			t.Errorf("small early-exit ScanRanges charged work: polls=%d debt=%d, want 0/0", dpEarlySmall.polls, dpEarlySmall.debt)
+		}
+
+		// Early exit after half an interval charges proportionally so two calls trigger 1 poll.
+		dpEarlyProp := &debtPoller{}
+		for range 2 {
+			poll.ScanRanges(dpEarlyProp, poll.Chunk, poll.Chunk, func(start, end int) (int, bool) {
+				return poll.Interval / 2, true
+			})
+		}
+		if dpEarlyProp.polls != 1 {
+			t.Errorf("polls after two half-interval early-exit ScanRanges calls = %d, want 1", dpEarlyProp.polls)
+		}
+
+		// Complete chunk-0 exhaustion charges step.
+		dpExhaust := &debtPoller{}
+		for range 2 {
+			poll.ScanRanges(dpExhaust, poll.Interval/2, poll.Interval, func(start, end int) (int, bool) {
+				return 0, false
+			})
+		}
+		if dpExhaust.polls != 1 {
+			t.Errorf("polls after two half-interval exhausted ScanRanges calls = %d, want 1", dpExhaust.polls)
+		}
+	})
+
 	t.Run("CompareString", func(t *testing.T) {
 		half := strings.Repeat("a", poll.Interval/2)
 		halfDiff := half[:len(half)-1] + "b"

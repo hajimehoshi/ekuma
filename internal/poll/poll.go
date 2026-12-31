@@ -520,6 +520,39 @@ func Ranges(p Poller, n, chunk int) iter.Seq2[int, int] {
 	}
 }
 
+// ScanRanges calls fn(start, end) for [start, end) index ranges covering [0, n) in steps of at
+// most chunk, calling p.Poll() between chunks when p is non-nil.
+// fn returns the number of elements processed before stopping and whether to stop early.
+// On chunk-0 early exit, ScanRanges charges worked (when at least [WorkThreshold]) to p instead
+// of the full chunk; on complete chunk-0 exhaustion (end == n), it charges step.
+func ScanRanges(p Poller, n, chunk int, fn func(start, end int) (worked int, done bool)) {
+	if chunk <= 0 {
+		chunk = 1
+	}
+	for start := 0; start < n; {
+		if start > 0 && p != nil {
+			p.Poll()
+		}
+		rem := n - start
+		step := min(rem, chunk)
+		end := start + step
+		worked, done := fn(start, end)
+		if start == 0 && p != nil {
+			if done {
+				if worked >= WorkThreshold {
+					chargeWork(p, worked)
+				}
+			} else if end == n && step >= WorkThreshold {
+				chargeWork(p, step)
+			}
+		}
+		if done {
+			return
+		}
+		start = end
+	}
+}
+
 // Clear is clear, polling poller every [ChunkFor] elements.
 // A nil poller is ignored.
 func Clear[T any](poller Poller, s []T) {

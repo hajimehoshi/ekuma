@@ -321,12 +321,16 @@ func ASCIIString(p poll.Poller, s String, maxLen int) (string, bool) {
 // IndexByte returns the index of the first instance of c in s, or -1,
 // calling poller periodically over long strings.
 func IndexByte[S ~string](poller poll.Poller, s S, c byte) int {
-	for i, end := range poll.Ranges(poller, len(s), pollChunk) {
+	found := -1
+	poll.ScanRanges(poller, len(s), pollChunk, func(i, end int) (int, bool) {
+		//ekuma:bounded-chunk searches chunk bounded by pollChunk inside poll.ScanRanges
 		if j := strings.IndexByte(string(s[i:end]), c); j >= 0 {
-			return i + j
+			found = i + j
+			return j + 1, true
 		}
-	}
-	return -1
+		return 0, false
+	})
+	return found
 }
 
 // ToLowerASCII lowercases the ASCII letters of s, preserving all other bytes,
