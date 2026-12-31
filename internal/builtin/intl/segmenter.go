@@ -644,15 +644,23 @@ func segmentIteratorNext(cx *engine.ExecutionContext, this value.Value, args []v
 		it.next++
 		if it.next+1 >= len(it.win.bounds) {
 			it.bytePos = it.win.endByte
+			it.win = segmentWindow{}
+			if it.bytePos >= d.str.StringByteLength() {
+				it.segments = nil
+			}
 		}
 		return cx.CreateIterResultObject(v, false)
 	}
-	if it.next+1 >= len(d.boundaries(cx)) {
+	bs := d.boundaries(cx)
+	if it.next+1 >= len(bs) {
 		it.segments = nil
 		it.win = segmentWindow{}
 		return cx.CreateIterResultObject(value.Undefined, true)
 	}
 	v := d.segmentData(cx, it.next)
 	it.next++
+	if it.next+1 >= len(bs) {
+		it.segments = nil
+	}
 	return cx.CreateIterResultObject(v, false)
 }

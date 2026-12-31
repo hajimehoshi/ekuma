@@ -140,48 +140,84 @@ func TestSegmentsDataLargeLazyWindow(t *testing.T) {
 }
 
 func TestSegmentIteratorReleasesInputOnCompletion(t *testing.T) {
-	cx, _ := engine.NewExecutionContext(nil)
-	ns := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
-	initSegmenter(cx, ns)
+	for _, tc := range []struct {
+		name           string
+		repeats        int
+		stopAtLastItem bool
+	}{
+		{
+			name:    "large after done",
+			repeats: 200000,
+		},
+		{
+			name:           "large after final item",
+			repeats:        200000,
+			stopAtLastItem: true,
+		},
+		{
+			name:    "small after done",
+			repeats: 1000,
+		},
+		{
+			name:           "small after final item",
+			repeats:        1000,
+			stopAtLastItem: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cx, _ := engine.NewExecutionContext(nil)
+			ns := cx.NewObject(cx.Intrinsic(value.IntrinsicObjectPrototype))
+			initSegmenter(cx, ns)
 
-	var iter value.Value
-	var weakStr weak.Pointer[value.Object]
-	func() {
-		// > 2 MiB input string exercises the large lazy-window iterator path.
-		big := cx.NewString(wtf8.String(strings.Repeat("hello world ", 200000)))
-		weakStr = weak.Make(big.Object())
-		sd := &segmenterData{
-			locale:      "en",
-			granularity: "word",
-		}
-		seg := value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, big, big.String())))
-		iter = segmentsIterator(cx, seg, nil)
-		for {
-			res := segmentIteratorNext(cx, iter, nil)
-			if value.ToBoolean(cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyDone)))) {
-				break
+			var iter value.Value
+			var weakStr weak.Pointer[value.Object]
+			func() {
+				big := cx.NewString(wtf8.String(strings.Repeat("hello world ", tc.repeats)))
+				weakStr = weak.Make(big.Object())
+				sd := &segmenterData{
+					locale:      "en",
+					granularity: "word",
+				}
+				seg := value.ObjectValue(cx.NewIntlObject(cx.Intrinsic(value.IntrinsicIntlSegmentsPrototype), newSegmentsData(cx, sd, big, big.String())))
+				iter = segmentsIterator(cx, seg, nil)
+				if tc.stopAtLastItem {
+					// "hello world " has 4 word segments per repeat ("hello", " ", "world", " ").
+					for range tc.repeats * 4 {
+						res := segmentIteratorNext(cx, iter, nil)
+						if value.ToBoolean(cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyDone)))) {
+							t.Fatal("unexpected early done")
+						}
+					}
+					return
+				}
+				for {
+					res := segmentIteratorNext(cx, iter, nil)
+					if value.ToBoolean(cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyDone)))) {
+						break
+					}
+				}
+			}()
+
+			for range 20 {
+				runtime.GC()
+				if weakStr.Value() == nil {
+					break
+				}
 			}
-		}
-	}()
-
-	for range 20 {
-		runtime.GC()
-		if weakStr.Value() == nil {
-			break
-		}
+			if weakStr.Value() != nil {
+				t.Error("exhausted %SegmentIterator% still retains input string")
+			}
+			// Subsequent .next() on the exhausted iterator must still return {value: undefined, done: true}.
+			res := segmentIteratorNext(cx, iter, nil)
+			if !value.ToBoolean(cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyDone)))) {
+				t.Error("subsequent next() on exhausted iterator: done = false, want true")
+			}
+			if !cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyValue))).IsUndefined() {
+				t.Error("subsequent next() on exhausted iterator: value != undefined")
+			}
+			runtime.KeepAlive(iter)
+		})
 	}
-	if weakStr.Value() != nil {
-		t.Error("exhausted %SegmentIterator% still retains multi-MiB input string")
-	}
-	// Subsequent .next() on the exhausted iterator must still return {value: undefined, done: true}.
-	res := segmentIteratorNext(cx, iter, nil)
-	if !value.ToBoolean(cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyDone)))) {
-		t.Error("subsequent next() on exhausted iterator: done = false, want true")
-	}
-	if !cx.Get(res.Object(), value.NamedKey(cx.Key(value.KeyValue))).IsUndefined() {
-		t.Error("subsequent next() on exhausted iterator: value != undefined")
-	}
-	runtime.KeepAlive(iter)
 }
 
 func TestBuildWindowNoSafeBreak(t *testing.T) {
