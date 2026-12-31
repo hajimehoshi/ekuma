@@ -348,9 +348,9 @@ func (p *debtCountingPoller) ChargeAlloc(bytes int) {
 }
 
 func TestModuleRequestAttributesScalingAndPoll(t *testing.T) {
-	n := 400
+	count := 1600
 	if limits.SmallAddressSpace {
-		n = 150
+		count = 600
 	}
 	build := func(count int) string {
 		var b strings.Builder
@@ -366,32 +366,24 @@ func TestModuleRequestAttributesScalingAndPoll(t *testing.T) {
 		return b.String()
 	}
 
-	compileCount := func(count int) (int, int) {
-		prog, err := parser.ParseModule(wtf8.String(build(count)), parser.Options{})
-		if err != nil {
-			t.Fatalf("ParseModule(count=%d): %v", count, err)
-		}
-		var poller debtCountingPoller
-		_, mod, err := compiler.CompileModule(&poller, prog, "mod.mjs")
-		if err != nil {
-			t.Fatalf("CompileModule(count=%d): %v", count, err)
-		}
-		return len(mod.Requests), poller.polls
+	prog, err := parser.ParseModule(wtf8.String(build(count)), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseModule(count=%d): %v", count, err)
 	}
-
-	reqsN, pollsN := compileCount(n)
-	if want := n + 2; reqsN != want {
-		t.Errorf("Requests(n=%d) = %d, want %d", n, reqsN, want)
+	var polls int
+	_, mod, err := compiler.CompileModule(poll.Func(func() {
+		polls++
+	}), prog, "mod.mjs")
+	if err != nil {
+		t.Fatalf("CompileModule(count=%d): %v", count, err)
 	}
-	reqs4N, polls4N := compileCount(4 * n)
-	if want := 4*n + 2; reqs4N != want {
-		t.Errorf("Requests(4n=%d) = %d, want %d", 4*n, reqs4N, want)
+	if want := count + 2; len(mod.Requests) != want {
+		t.Errorf("Requests(count=%d) = %d, want %d", count, len(mod.Requests), want)
 	}
-	if pollsN >= 2 {
-		ratio := float64(polls4N) / float64(pollsN)
-		if ratio > 7 {
-			t.Errorf("module request poll scaling ratio polls(%d)/polls(%d) = %d/%d = %.2f, want <= 7", 4*n, n, polls4N, pollsN, ratio)
-		}
+	// Linear deduplication via maphash stays well under 15 step polls;
+	// quadratic attribute comparison takes >40 polls even on SmallAddressSpace.
+	if polls > 15 {
+		t.Errorf("CompileModule(count=%d) polls = %d, want <= 15", count, polls)
 	}
 
 	// Verify cancellation during attribute allocation/sorting/hashing on a single import with many attributes.
@@ -407,7 +399,7 @@ func TestModuleRequestAttributesScalingAndPoll(t *testing.T) {
 		wide.WriteString(`: "v"`)
 	}
 	wide.WriteString(" };")
-	prog, err := parser.ParseModule(wtf8.String(wide.String()), parser.Options{})
+	prog, err = parser.ParseModule(wtf8.String(wide.String()), parser.Options{})
 	if err != nil {
 		t.Fatalf("ParseModule(wide): %v", err)
 	}
@@ -438,44 +430,41 @@ func TestModuleRequestAttributesScalingAndPoll(t *testing.T) {
 
 func TestIsParamScalingAndArrayPatternElisionPoll(t *testing.T) {
 	t.Run("IsParamCaching", func(t *testing.T) {
-		n := 400
+		count := 1600
 		if limits.SmallAddressSpace {
-			n = 150
+			count = 600
 		}
-		compileParams := func(count int) int {
-			var b strings.Builder
-			b.WriteString("function f(")
-			for i := range count {
-				if i > 0 {
-					b.WriteByte(',')
-				}
-				b.WriteByte('p')
-				b.WriteString(strconv.Itoa(i))
+		var b strings.Builder
+		b.WriteString("function f(")
+		for i := range count {
+			if i > 0 {
+				b.WriteByte(',')
 			}
-			b.WriteString(") { let s = ''; for (let i = 0; i < 1; i++) { ")
-			for i := range count {
-				b.WriteString("s += p")
-				b.WriteString(strconv.Itoa(i))
-				b.WriteString("; ")
-			}
-			b.WriteString("} return s; }")
-			prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
-			if err != nil {
-				t.Fatalf("ParseScript(count=%d): %v", count, err)
-			}
-			var poller debtCountingPoller
-			if _, err := compiler.CompileScript(&poller, prog, "params.js"); err != nil {
-				t.Fatalf("CompileScript(count=%d): %v", count, err)
-			}
-			return poller.polls
+			b.WriteByte('p')
+			b.WriteString(strconv.Itoa(i))
 		}
-		pollsN := compileParams(n)
-		polls4N := compileParams(4 * n)
-		if pollsN >= 2 {
-			ratio := float64(polls4N) / float64(pollsN)
-			if ratio > 7 {
-				t.Errorf("isParam poll scaling ratio polls(%d)/polls(%d) = %d/%d = %.2f, want <= 7", 4*n, n, polls4N, pollsN, ratio)
-			}
+		// Reference arguments so appends() queries isParam on every loop append.
+		b.WriteString(") { void arguments; let s = ''; for (let i = 0; i < 1; i++) { ")
+		for i := range count {
+			b.WriteString("s += p")
+			b.WriteString(strconv.Itoa(i))
+			b.WriteString("; ")
+		}
+		b.WriteString("} return s; }")
+		prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+		if err != nil {
+			t.Fatalf("ParseScript(count=%d): %v", count, err)
+		}
+		var polls int
+		if _, err := compiler.CompileScript(poll.Func(func() {
+			polls++
+		}), prog, "params.js"); err != nil {
+			t.Fatalf("CompileScript(count=%d): %v", count, err)
+		}
+		// Cached O(1) isParam lookups stay well under 10 step polls;
+		// rescanning all parameters on every append takes >20 polls on SmallAddressSpace and >150 on 64-bit.
+		if polls > 10 {
+			t.Errorf("CompileScript(count=%d) polls = %d, want <= 10", count, polls)
 		}
 	})
 
@@ -513,36 +502,31 @@ func TestIsParamScalingAndArrayPatternElisionPoll(t *testing.T) {
 }
 
 func TestDisjointBlockAppendBindingsScaling(t *testing.T) {
-	n := 400
+	count := 1600
 	if limits.SmallAddressSpace {
-		n = 150
+		count = 600
 	}
-	compileBlocks := func(count int) int {
-		var b strings.Builder
-		b.WriteString("function f() {\n")
-		// Include a non-string write in the first block to exercise appendRefused preservation.
-		b.WriteString("{ let s = ''; for (let i = 0; i < 2; i++) { s = 1; s += 2; } }\n")
-		for range count {
-			b.WriteString("{ let s = ''; for (let i = 0; i < 2; i++) s += 'a'; for (let i = 0; i < 2; i++) s.length; }\n")
-		}
-		b.WriteString("}")
-		prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
-		if err != nil {
-			t.Fatalf("ParseScript(count=%d): %v", count, err)
-		}
-		var poller debtCountingPoller
-		if _, err := compiler.CompileScript(&poller, prog, "blocks.js"); err != nil {
-			t.Fatalf("CompileScript(count=%d): %v", count, err)
-		}
-		return poller.polls
+	var b strings.Builder
+	b.WriteString("function f() {\n")
+	// Include a non-string write in the first block to exercise appendRefused preservation.
+	b.WriteString("{ let s = ''; for (let i = 0; i < 2; i++) { s = 1; s += 2; } }\n")
+	for range count {
+		b.WriteString("{ let s = ''; for (let i = 0; i < 2; i++) s += 'a'; for (let i = 0; i < 2; i++) s.length; }\n")
 	}
-
-	pollsN := compileBlocks(n)
-	polls4N := compileBlocks(4 * n)
-	if pollsN >= 2 {
-		ratio := float64(polls4N) / float64(pollsN)
-		if ratio > 7 {
-			t.Errorf("disjoint block appendBindings poll scaling ratio polls(%d)/polls(%d) = %d/%d = %.2f, want <= 7", 4*n, n, polls4N, pollsN, ratio)
-		}
+	b.WriteString("}")
+	prog, err := parser.ParseScript(wtf8.String(b.String()), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript(count=%d): %v", count, err)
+	}
+	var polls int
+	if _, err := compiler.CompileScript(poll.Func(func() {
+		polls++
+	}), prog, "blocks.js"); err != nil {
+		t.Fatalf("CompileScript(count=%d): %v", count, err)
+	}
+	// Keeping appendBindings 1-to-1 with appendRegs stays around ~80 step polls at count=1600;
+	// unbounded appendBindings growth makes sealLoop quadratic (>200 polls on 64-bit).
+	if polls > 120 {
+		t.Errorf("CompileScript(count=%d) polls = %d, want <= 120", count, polls)
 	}
 }
