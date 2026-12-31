@@ -5,6 +5,7 @@ package compiler_test
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -27,6 +28,9 @@ func TestSuspendBitsetWithinBudgetOverflow(t *testing.T) {
 	}
 	if compiler.SuspendBitsetWithinBudget((1<<17)+1, 0, 64) {
 		t.Error("SuspendBitsetWithinBudget((1<<17)+1, 0, 64) = true, want false")
+	}
+	if compiler.SuspendBitsetWithinBudget(1, 0, math.MaxInt32) {
+		t.Error("SuspendBitsetWithinBudget(1, 0, math.MaxInt32) = true, want false")
 	}
 }
 
@@ -418,5 +422,98 @@ function* g(iter) {
 				t.Fatalf("compiled function missing %s", tc.suspendOp)
 			}
 		})
+	}
+}
+
+func TestSuspendLivenessRestArgsAndDeadParam(t *testing.T) {
+	src := `
+async function f(a, ...rest) {
+	let n = a.v;
+	await p;
+	return n + rest.length;
+}
+`
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	fn, err := compiler.CompileScript(nil, prog, "rest-await.js")
+	if err != nil {
+		t.Fatalf("CompileScript: %v", err)
+	}
+	gen := fn.Protos[0]
+	if err := gen.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	var checked bool
+	for pc, in := range gen.Code {
+		if in.Op != bytecode.OpAwait {
+			continue
+		}
+		checked = true
+		mask := gen.SuspendLiveMask(pc)
+		if mask == nil {
+			t.Fatalf("OpAwait at pc %d has nil SuspendLiveMask", pc)
+		}
+		// Parameter a (register 0) is dead across await p.
+		if mask[0]&1 != 0 {
+			t.Errorf("OpAwait at pc %d kept dead param r0 live (mask=%#x)", pc, mask[0])
+		}
+		// OpRestArgs already consumed extra arguments before await p, so FlagClearExtra must be set.
+		if in.Flags&bytecode.FlagClearExtra == 0 {
+			t.Errorf("OpAwait at pc %d did not set FlagClearExtra after OpRestArgs", pc)
+		}
+	}
+	if !checked {
+		t.Fatal("expected OpAwait in compiled async function")
+	}
+}
+
+func TestSuspendLivenessNestedHandlers(t *testing.T) {
+	src := `
+function* g(keepOuter, deadInner) {
+	let outerVal = keepOuter.v;
+	try {
+		let deadVal = deadInner.v;
+		try {
+			yield outerVal + deadVal;
+		} finally {
+			outerVal += 1;
+		}
+	} finally {
+		outerVal += 2;
+	}
+	return outerVal;
+}
+`
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	fn, err := compiler.CompileScript(nil, prog, "nested-handlers.js")
+	if err != nil {
+		t.Fatalf("CompileScript: %v", err)
+	}
+	gen := fn.Protos[0]
+	if err := gen.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	var checked bool
+	for pc, in := range gen.Code {
+		if in.Op != bytecode.OpYield {
+			continue
+		}
+		checked = true
+		mask := gen.SuspendLiveMask(pc)
+		if mask == nil {
+			t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
+		}
+		// Both parameters (r0, r1) are already consumed into outerVal/deadVal before yield.
+		if mask[0]&0b11 != 0 {
+			t.Errorf("OpYield at pc %d kept consumed params live across nested try/finally (mask=%#x)", pc, mask[0])
+		}
+	}
+	if !checked {
+		t.Fatal("expected OpYield in compiled generator")
 	}
 }

@@ -23,7 +23,7 @@ func suspendBitsetWithinBudget(codeLen, handlerLen, numRegs int) bool {
 	if codeLen <= 0 || handlerLen < 0 || numRegs <= 0 {
 		return false
 	}
-	words := (numRegs + 63) / 64
+	words := (numRegs-1)/64 + 1
 	return int64(codeLen)+int64(handlerLen) <= int64(maxSuspendBitsetWords/words)
 }
 
@@ -65,7 +65,8 @@ func (f *fn) clearDeadAtSuspensions() {
 	if !suspendBitsetWithinBudget(len(code), len(b.Handlers), numRegs) {
 		return
 	}
-	words := (numRegs + 63) / 64
+	words := (numRegs-1)/64 + 1
+	hOrder, handlersNested, maxHandlerDepth := f.sortNestedHandlers()
 
 	pinned := poll.MakeSlice[uint64](f.c.poll, words)
 	var mappedAt []bool
@@ -73,7 +74,7 @@ func (f *fn) clearDeadAtSuspensions() {
 		setRangeBits(f.c, pinned, numRegs)
 	} else if mappedArgs && b.NumParams > 0 {
 		var ok bool
-		mappedAt, ok = f.computeMappedArgs(pcs)
+		mappedAt, ok = f.computeMappedArgs(pcs, hOrder, handlersNested)
 		if !ok {
 			setRangeBits(f.c, pinned, min(b.NumParams, numRegs))
 		}
@@ -97,7 +98,7 @@ func (f *fn) clearDeadAtSuspensions() {
 	var openAt []uint64
 	if hasByRefCapture && !pinAllRegs {
 		var ok bool
-		openAt, ok = f.computeOpenUpvals(pcs, numRegs, words)
+		openAt, ok = f.computeOpenUpvals(pcs, numRegs, words, hOrder, handlersNested)
 		if !ok {
 			for _, p := range b.Protos {
 				f.c.step()
@@ -124,15 +125,39 @@ func (f *fn) clearDeadAtSuspensions() {
 		}
 	}
 
-	// Bucket handler start/end boundaries so each backward sweep maintains the union of
-	// live[h.Target] \ {h.Reg} over covering handlers in linear time.
+	// Maintain the union of live[h.Target] \ {h.Reg} over covering handlers during each backward
+	// sweep. Properly nested handlers use a word-level stack (O(words) push, O(1) pop); arbitrary
+	// overlapping handlers fall back to boundary bucketing with per-bit counts.
+	hasHandlers := len(hOrder) > 0
+	var backOrder []int32
+	var activeStack []int32
+	var stackMask []uint64
+	var stackExtra []bool
 	var enterHead, leaveHead []int32
 	var enterNext, leaveNext []int32
 	var hMask []uint64
 	var hExtra []bool
 	var bitCount []int32
-	hasHandlers := false
-	if len(b.Handlers) > 0 {
+	var activeMask []uint64
+	if hasHandlers && handlersNested {
+		backOrder = poll.MakeSlice[int32](f.c.poll, len(hOrder))
+		poll.Copy(f.c.poll, backOrder, hOrder)
+		poll.SortFunc(f.c.poll, backOrder, poll.Interval, func(a, c int32) int {
+			ha, hc := b.Handlers[a], b.Handlers[c]
+			if d := cmp.Compare(hc.End, ha.End); d != 0 {
+				return d
+			}
+			if d := cmp.Compare(ha.Start, hc.Start); d != 0 {
+				return d
+			}
+			return cmp.Compare(a, c)
+		})
+		activeStack = poll.MakeSliceCap[int32](f.c.poll, 0, maxHandlerDepth)
+		stackMask = poll.MakeSlice[uint64](f.c.poll, maxHandlerDepth*words)
+		if b.NeedsExtra {
+			stackExtra = poll.MakeSlice[bool](f.c.poll, maxHandlerDepth)
+		}
+	} else if hasHandlers {
 		enterHead = poll.MakeSlice[int32](f.c.poll, len(code))
 		leaveHead = poll.MakeSlice[int32](f.c.poll, len(code))
 		for i := range enterHead {
@@ -147,19 +172,17 @@ func (f *fn) clearDeadAtSuspensions() {
 			hExtra = poll.MakeSlice[bool](f.c.poll, len(b.Handlers))
 		}
 		bitCount = poll.MakeSlice[int32](f.c.poll, numRegs)
-		for i, h := range b.Handlers {
+		activeMask = poll.MakeSlice[uint64](f.c.poll, words)
+		for _, hi := range hOrder {
 			f.c.step()
+			h := b.Handlers[hi]
 			start := max(int(h.Start), 0)
 			end := min(int(h.End), len(code))
-			if start >= end || h.Target < 0 || int(h.Target) >= len(code) {
-				continue
-			}
-			hasHandlers = true
-			enterNext[i] = enterHead[end-1]
-			enterHead[end-1] = int32(i)
+			enterNext[hi] = enterHead[end-1]
+			enterHead[end-1] = hi
 			if start > 0 {
-				leaveNext[i] = leaveHead[start-1]
-				leaveHead[start-1] = int32(i)
+				leaveNext[hi] = leaveHead[start-1]
+				leaveHead[start-1] = hi
 			}
 		}
 	}
@@ -169,15 +192,84 @@ func (f *fn) clearDeadAtSuspensions() {
 	if b.NeedsExtra {
 		extraLive = poll.MakeSlice[bool](f.c.poll, len(code))
 	}
-	activeMask := poll.MakeSlice[uint64](f.c.poll, words)
 	activeExtraCount := 0
 	outBuf := poll.MakeSlice[uint64](f.c.poll, words)
 	skipBuf := poll.MakeSlice[uint64](f.c.poll, words)
 
-	advanceHandlers := func(evPC *int, targetPC int) {
-		for ; *evPC >= targetPC; *evPC-- {
+	var nextBackH int
+	var evPC int
+	resetHandlers := func() {
+		if !hasHandlers {
+			return
+		}
+		if handlersNested {
+			activeStack = activeStack[:0]
+			nextBackH = 0
+			return
+		}
+		poll.Clear(f.c.poll, activeMask)
+		poll.Clear(f.c.poll, bitCount)
+		activeExtraCount = 0
+		evPC = len(code) - 1
+	}
+
+	advanceHandlers := func(targetPC int) ([]uint64, bool) {
+		if !hasHandlers {
+			return nil, false
+		}
+		if handlersNested {
+			for len(activeStack) > 0 && int(b.Handlers[activeStack[len(activeStack)-1]].Start) > targetPC {
+				f.c.step()
+				activeStack = activeStack[:len(activeStack)-1]
+			}
+			for nextBackH < len(backOrder) && int(b.Handlers[backOrder[nextBackH]].End) > targetPC {
+				f.c.step()
+				hi := backOrder[nextBackH]
+				nextBackH++
+				h := b.Handlers[hi]
+				if int(h.Start) > targetPC {
+					continue
+				}
+				d := len(activeStack)
+				dst := stackMask[d*words : (d+1)*words]
+				src := live[int(h.Target)*words : (int(h.Target)+1)*words]
+				if d > 0 {
+					prev := stackMask[(d-1)*words : d*words]
+					for w := range words {
+						f.c.step()
+						m := src[w]
+						if h.Reg >= 0 && int(h.Reg)/64 == w {
+							m &^= 1 << uint(h.Reg%64)
+						}
+						dst[w] = prev[w] | m
+					}
+					if b.NeedsExtra {
+						stackExtra[d] = stackExtra[d-1] || extraLive[h.Target]
+					}
+				} else {
+					for w := range words {
+						f.c.step()
+						m := src[w]
+						if h.Reg >= 0 && int(h.Reg)/64 == w {
+							m &^= 1 << uint(h.Reg%64)
+						}
+						dst[w] = m
+					}
+					if b.NeedsExtra {
+						stackExtra[0] = extraLive[h.Target]
+					}
+				}
+				activeStack = append(activeStack, hi)
+			}
+			if len(activeStack) == 0 {
+				return nil, false
+			}
+			d := len(activeStack) - 1
+			return stackMask[d*words : (d+1)*words], b.NeedsExtra && stackExtra[d]
+		}
+		for ; evPC >= targetPC; evPC-- {
 			f.c.step()
-			for hi := enterHead[*evPC]; hi >= 0; hi = enterNext[hi] {
+			for hi := enterHead[evPC]; hi >= 0; hi = enterNext[hi] {
 				f.c.step()
 				h := b.Handlers[hi]
 				src := live[int(h.Target)*words : (int(h.Target)+1)*words]
@@ -206,7 +298,7 @@ func (f *fn) clearDeadAtSuspensions() {
 					}
 				}
 			}
-			for hi := leaveHead[*evPC]; hi >= 0; hi = leaveNext[hi] {
+			for hi := leaveHead[evPC]; hi >= 0; hi = leaveNext[hi] {
 				f.c.step()
 				m := hMask[int(hi)*words : (int(hi)+1)*words]
 				for w := range words {
@@ -225,23 +317,17 @@ func (f *fn) clearDeadAtSuspensions() {
 				}
 			}
 		}
+		return activeMask, b.NeedsExtra && activeExtraCount > 0
 	}
 
 	const maxLivenessIters = 32
 	converged := false
 	for range maxLivenessIters {
 		changed := false
-		if hasHandlers {
-			poll.Clear(f.c.poll, activeMask)
-			poll.Clear(f.c.poll, bitCount)
-			activeExtraCount = 0
-		}
-		evPC := len(code) - 1
+		resetHandlers()
 		for _, pc := range slices.Backward(pcs) {
 			f.c.step()
-			if hasHandlers {
-				advanceHandlers(&evPC, pc)
-			}
+			curHandlerMask, curHandlerExtra := advanceHandlers(pc)
 			in := code[pc]
 			poll.Clear(f.c.poll, outBuf)
 			extraOut := false
@@ -310,9 +396,9 @@ func (f *fn) clearDeadAtSuspensions() {
 				in.A >= 0 && int(in.A) < numRegs {
 				outBuf[in.A/64] &^= 1 << uint(in.A%64)
 			}
-			if hasHandlers {
-				orBits(f.c, outBuf, activeMask)
-				if b.NeedsExtra && activeExtraCount > 0 {
+			if curHandlerMask != nil {
+				orBits(f.c, outBuf, curHandlerMask)
+				if curHandlerExtra {
 					extraOut = true
 				}
 			}
@@ -349,6 +435,16 @@ func (f *fn) clearDeadAtSuspensions() {
 				if b.NeedsExtra {
 					extraOut = true
 				}
+			} else if in.Op == bytecode.OpRestArgs {
+				from := max(int(in.B), 0)
+				to := min(b.NumParams, numRegs)
+				for r := from; r < to; r++ {
+					f.c.step()
+					outBuf[r/64] |= 1 << uint(r%64)
+				}
+				if b.NeedsExtra {
+					extraOut = true
+				}
 			}
 
 			dst := live[pc*words : (pc+1)*words]
@@ -377,22 +473,15 @@ func (f *fn) clearDeadAtSuspensions() {
 	suspendLive := poll.MakeSlice[uint64](f.c.poll, suspendCount*words)
 	si := suspendCount
 
-	if hasHandlers {
-		poll.Clear(f.c.poll, activeMask)
-		poll.Clear(f.c.poll, bitCount)
-		activeExtraCount = 0
-	}
-	evPC := len(code) - 1
+	resetHandlers()
 	for _, pc := range slices.Backward(pcs) {
 		f.c.step()
-		if hasHandlers {
-			advanceHandlers(&evPC, pc)
-		}
+		curHandlerMask, curHandlerExtra := advanceHandlers(pc)
 		in := code[pc]
 		switch in.Op {
 		case bytecode.OpInitialYield:
 			if b.NeedsExtra && !pinAllRegs {
-				extraNeeded := hasHandlers && activeExtraCount > 0
+				extraNeeded := curHandlerExtra
 				if next := bytecode.NextPC(code, pc); next < len(code) && extraLive[next] {
 					extraNeeded = true
 				}
@@ -407,8 +496,8 @@ func (f *fn) clearDeadAtSuspensions() {
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
 			}
-			if hasHandlers {
-				orBits(f.c, outBuf, activeMask)
+			if curHandlerMask != nil {
+				orBits(f.c, outBuf, curHandlerMask)
 			}
 			if next := bytecode.NextPC(code, pc); next < len(code) {
 				orBits(f.c, outBuf, live[next*words:(next+1)*words])
@@ -419,7 +508,7 @@ func (f *fn) clearDeadAtSuspensions() {
 		case bytecode.OpYield, bytecode.OpAwait:
 			origC := int(in.C)
 			if b.NeedsExtra && !pinAllRegs {
-				extraNeeded := hasHandlers && activeExtraCount > 0
+				extraNeeded := curHandlerExtra
 				if next := bytecode.NextPC(code, pc); next < len(code) && extraLive[next] {
 					extraNeeded = true
 				}
@@ -434,8 +523,8 @@ func (f *fn) clearDeadAtSuspensions() {
 					outBuf[in.A/64] &^= 1 << uint(in.A%64)
 				}
 			}
-			if hasHandlers {
-				orBits(f.c, outBuf, activeMask)
+			if curHandlerMask != nil {
+				orBits(f.c, outBuf, curHandlerMask)
 			}
 			orBits(f.c, outBuf, pinned)
 			if origC >= 0 && origC < numRegs {
@@ -514,7 +603,7 @@ func readsParamRegs(in bytecode.Instr) bool {
 		return true
 	}
 	switch in.Op {
-	case bytecode.OpArguments, bytecode.OpRestArgs:
+	case bytecode.OpArguments:
 		return true
 	case bytecode.OpSuperSpread:
 		return in.C != 0
@@ -598,47 +687,66 @@ func orBitsChanged(c *compiler, dst, src []uint64) bool {
 	return changed
 }
 
-// computeOpenUpvals runs a forward may-analysis to determine, for each instruction pc, which
-// registers may have an open by-reference upvalue upon entering pc.
-func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int) ([]uint64, bool) {
+// sortNestedHandlers returns valid handler indices ordered by Start ascending, End descending,
+// index descending, whether all handlers are properly nested, and the maximum nesting depth.
+func (f *fn) sortNestedHandlers() ([]int32, bool, int) {
 	b := f.f
-	code := b.Code
-	var hOrder []int32
-	if len(b.Handlers) > 0 {
-		hOrder = poll.MakeSliceCap[int32](f.c.poll, 0, len(b.Handlers))
-		for i, h := range b.Handlers {
-			f.c.step()
-			start := max(int(h.Start), 0)
-			end := min(int(h.End), len(code))
-			if start < end && h.Target >= 0 && int(h.Target) < len(code) {
-				hOrder = append(hOrder, int32(i))
-			}
-		}
-		poll.SortFunc(f.c.poll, hOrder, poll.Interval, func(a, c int32) int {
-			ha, hc := b.Handlers[a], b.Handlers[c]
-			if d := cmp.Compare(ha.Start, hc.Start); d != 0 {
-				return d
-			}
-			if d := cmp.Compare(hc.End, ha.End); d != 0 {
-				return d
-			}
-			return cmp.Compare(c, a)
-		})
-		// Verify that handlers are properly nested so a single stack tracks active handlers.
-		var checkStack []int32
-		for _, hi := range hOrder {
-			f.c.step()
-			h := b.Handlers[hi]
-			for len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End <= h.Start {
-				f.c.step()
-				checkStack = checkStack[:len(checkStack)-1]
-			}
-			if len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End < h.End {
-				return nil, false
-			}
-			checkStack = append(checkStack, hi)
+	codeLen := len(b.Code)
+	if len(b.Handlers) == 0 {
+		return nil, true, 0
+	}
+	order := poll.MakeSliceCap[int32](f.c.poll, 0, len(b.Handlers))
+	for i, h := range b.Handlers {
+		f.c.step()
+		start := max(int(h.Start), 0)
+		end := min(int(h.End), codeLen)
+		if start < end && h.Target >= 0 && int(h.Target) < codeLen {
+			order = append(order, int32(i))
 		}
 	}
+	if len(order) == 0 {
+		return nil, true, 0
+	}
+	poll.SortFunc(f.c.poll, order, poll.Interval, func(a, c int32) int {
+		ha, hc := b.Handlers[a], b.Handlers[c]
+		if d := cmp.Compare(ha.Start, hc.Start); d != 0 {
+			return d
+		}
+		if d := cmp.Compare(hc.End, ha.End); d != 0 {
+			return d
+		}
+		return cmp.Compare(c, a)
+	})
+	nested := true
+	maxDepth := 0
+	checkStack := poll.MakeSliceCap[int32](f.c.poll, 0, len(order))
+	for _, hi := range order {
+		f.c.step()
+		h := b.Handlers[hi]
+		for len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End <= h.Start {
+			f.c.step()
+			checkStack = checkStack[:len(checkStack)-1]
+		}
+		if len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End < h.End {
+			nested = false
+			break
+		}
+		checkStack = append(checkStack, hi)
+		if len(checkStack) > maxDepth {
+			maxDepth = len(checkStack)
+		}
+	}
+	return order, nested, maxDepth
+}
+
+// computeOpenUpvals runs a forward may-analysis to determine, for each instruction pc, which
+// registers may have an open by-reference upvalue upon entering pc.
+func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int, hOrder []int32, handlersNested bool) ([]uint64, bool) {
+	if len(hOrder) > 0 && !handlersNested {
+		return nil, false
+	}
+	b := f.f
+	code := b.Code
 
 	openAt := poll.MakeSlice[uint64](f.c.poll, len(code)*words)
 	afterBuf := poll.MakeSlice[uint64](f.c.poll, words)
@@ -772,44 +880,12 @@ func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int) ([]uint64, bool) {
 
 // computeMappedArgs runs a forward may-analysis to determine, for each instruction pc, whether
 // a mapped arguments object may have been materialized on some path reaching pc.
-func (f *fn) computeMappedArgs(pcs []int) ([]bool, bool) {
+func (f *fn) computeMappedArgs(pcs []int, hOrder []int32, handlersNested bool) ([]bool, bool) {
+	if len(hOrder) > 0 && !handlersNested {
+		return nil, false
+	}
 	b := f.f
 	code := b.Code
-	var hOrder []int32
-	if len(b.Handlers) > 0 {
-		hOrder = poll.MakeSliceCap[int32](f.c.poll, 0, len(b.Handlers))
-		for i, h := range b.Handlers {
-			f.c.step()
-			start := max(int(h.Start), 0)
-			end := min(int(h.End), len(code))
-			if start < end && h.Target >= 0 && int(h.Target) < len(code) {
-				hOrder = append(hOrder, int32(i))
-			}
-		}
-		poll.SortFunc(f.c.poll, hOrder, poll.Interval, func(a, c int32) int {
-			ha, hc := b.Handlers[a], b.Handlers[c]
-			if d := cmp.Compare(ha.Start, hc.Start); d != 0 {
-				return d
-			}
-			if d := cmp.Compare(hc.End, ha.End); d != 0 {
-				return d
-			}
-			return cmp.Compare(c, a)
-		})
-		var checkStack []int32
-		for _, hi := range hOrder {
-			f.c.step()
-			h := b.Handlers[hi]
-			for len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End <= h.Start {
-				f.c.step()
-				checkStack = checkStack[:len(checkStack)-1]
-			}
-			if len(checkStack) > 0 && b.Handlers[checkStack[len(checkStack)-1]].End < h.End {
-				return nil, false
-			}
-			checkStack = append(checkStack, hi)
-		}
-	}
 
 	mappedAt := poll.MakeSlice[bool](f.c.poll, len(code))
 	var hMapped []bool
