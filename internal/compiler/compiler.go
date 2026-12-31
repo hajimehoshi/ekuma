@@ -79,6 +79,9 @@ type binding struct {
 	sym   *symbol
 	scope *scope
 
+	// scopeIdx is the index of this binding in scope.binds while it is bound to scope.
+	scopeIdx int
+
 	// shadowed is the binding of the same name that this one hides, while scope is open.
 	shadowed *binding
 
@@ -135,7 +138,7 @@ type scope struct {
 	fn     *fn
 	parent *scope
 
-	// binds are the bindings that the scope declares, in declaration order.
+	// binds are the bindings that the scope declares.
 	binds  []*binding
 	inline [4]*binding
 
@@ -157,8 +160,9 @@ type scope struct {
 	// used is set once a using declaration of the scope was compiled.
 	used bool
 
-	// sortedBindsCache caches binds sorted by name until binds is mutated.
+	// sortedBindsCache caches eval-visible bindings sorted by name while sortedBindsValid is set.
 	sortedBindsCache []*binding
+	sortedBindsValid bool
 
 	// evalSiteIdx caches the EvalScopes index for sibling direct eval calls in this scope.
 	evalSiteIdx      int32
@@ -416,6 +420,10 @@ type fn struct {
 	// loopSeals holds the bindings that loops being compiled set loopSealed of.
 	loopSeals []*binding
 	loopScan  loopScan
+
+	// boundRegs is a bitset of registers currently occupied by open bindings or scope dispose slots.
+	boundRegs       []uint64
+	boundRegsInline [2]uint64
 }
 
 type compiler struct {
@@ -1189,6 +1197,11 @@ func (f *fn) finish() *bytecode.Func {
 		poll.Clear(f.c.poll, f.control[:cap(f.control)])
 		control = f.control[:0]
 	}
+	var boundRegs []uint64
+	if cap(f.boundRegs) > len(f.boundRegsInline) && cap(f.boundRegs) <= maxFreeFnSlice {
+		poll.Clear(f.c.poll, f.boundRegs)
+		boundRegs = f.boundRegs[:0]
+	}
 	*f = fn{
 		numConsts:     f.numConsts,
 		strConsts:     f.strConsts,
@@ -1200,6 +1213,7 @@ func (f *fn) finish() *bytecode.Func {
 		upvalSaves:    upvalSaves,
 		accumRegs:     f.accumRegs[:0],
 		control:       control,
+		boundRegs:     boundRegs,
 		mapsPeak:      max(f.mapsPeak, n),
 	}
 	sc.fns = append(sc.fns, f)
@@ -1641,6 +1655,40 @@ func (f *fn) declareAt(name string, kind bindKind, reg int32) *binding {
 	return b
 }
 
+func (f *fn) setBoundReg(reg int32, bound bool) {
+	if reg < 0 {
+		return
+	}
+	word := int(reg) >> 6
+	bit := uint64(1) << (uint(reg) & 63)
+	if !bound {
+		if word < len(f.boundRegs) {
+			f.boundRegs[word] &^= bit
+		}
+		return
+	}
+	if word >= len(f.boundRegs) {
+		need := word + 1
+		if f.boundRegs == nil && need <= len(f.boundRegsInline) {
+			f.boundRegs = f.boundRegsInline[:need]
+		} else {
+			if need > cap(f.boundRegs) {
+				f.boundRegs = growSlice(f.c.poll, f.boundRegs, need-len(f.boundRegs))
+			}
+			f.boundRegs = f.boundRegs[:need]
+		}
+	}
+	f.boundRegs[word] |= bit
+}
+
+func (f *fn) isBoundReg(reg int32) bool {
+	if reg < 0 {
+		return false
+	}
+	word := int(reg) >> 6
+	return word < len(f.boundRegs) && f.boundRegs[word]&(uint64(1)<<(uint(reg)&63)) != 0
+}
+
 // bind adds the binding b of the symbol sym to s. Every scope nested in s that is open must not
 // have a binding of the same name.
 func (s *scope) bind(sym *symbol, b *binding) {
@@ -1651,8 +1699,11 @@ func (s *scope) bind(sym *symbol, b *binding) {
 	if s.binds == nil {
 		s.binds = s.inline[:0]
 	}
+	b.scopeIdx = len(s.binds)
 	s.binds = append(s.binds, b)
+	s.fn.setBoundReg(b.reg, true)
 	s.sortedBindsCache = nil
+	s.sortedBindsValid = false
 	s.evalSiteValid = false
 	s.localEvalBindings = nil
 	s.envEvalBindings = nil
@@ -1662,13 +1713,19 @@ func (s *scope) bind(sym *symbol, b *binding) {
 // unbind removes the binding b from s.
 func (s *scope) unbind(b *binding) {
 	b.unlink()
-	i := len(s.binds) - 1
-	for s.binds[i] != b {
-		s.fn.c.step()
-		i--
+	s.fn.setBoundReg(b.reg, false)
+	i := b.scopeIdx
+	lastIdx := len(s.binds) - 1
+	if i != lastIdx {
+		last := s.binds[lastIdx]
+		s.binds[i] = last
+		last.scopeIdx = i
 	}
-	s.binds = slices.Delete(s.binds, i, i+1)
+	s.binds[lastIdx] = nil
+	s.binds = s.binds[:lastIdx]
+	b.scopeIdx = -1
 	s.sortedBindsCache = nil
+	s.sortedBindsValid = false
 	s.evalSiteValid = false
 	s.localEvalBindings = nil
 	s.envEvalBindings = nil
@@ -1695,6 +1752,7 @@ func (s *scope) close() {
 	for _, b := range slices.Backward(s.binds) {
 		s.fn.c.step()
 		b.unlink()
+		s.fn.setBoundReg(b.reg, false)
 	}
 }
 
@@ -1705,6 +1763,7 @@ func (s *scope) reopen() {
 		s.fn.c.step()
 		b.shadowed = b.sym.top
 		b.sym.top = b
+		s.fn.setBoundReg(b.reg, true)
 	}
 }
 
@@ -1727,7 +1786,7 @@ func (s *scope) sortedBinds() []*binding {
 	if len(s.binds) == 0 {
 		return nil
 	}
-	if s.sortedBindsCache != nil {
+	if s.sortedBindsValid {
 		return s.sortedBindsCache
 	}
 	var bs []*binding
@@ -1742,12 +1801,15 @@ func (s *scope) sortedBinds() []*binding {
 		bs = append(bs, b)
 	}
 	if len(bs) == 0 {
+		s.sortedBindsCache = nil
+		s.sortedBindsValid = true
 		return nil
 	}
 	poll.SortFunc(s.fn.c.poll, bs, poll.Interval, func(a, b *binding) int {
 		return poll.CompareString(s.fn.c.poll, a.name, b.name)
 	})
 	s.sortedBindsCache = bs
+	s.sortedBindsValid = true
 	return bs
 }
 

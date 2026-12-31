@@ -407,6 +407,7 @@ func (f *fn) disposing(async bool, body func()) {
 	sc := f.scope
 	sc.dispose = f.newReg()
 	sc.hasDispose = true
+	f.setBoundReg(sc.dispose, true)
 	f.emit(bytecode.OpLoadUndef, sc.dispose, 0, 0)
 	fin := f.newFinally()
 	fin.disposes = sc
@@ -434,6 +435,7 @@ func (f *fn) disposing(async bool, body func()) {
 	f.patchC(step)
 	f.emit(bytecode.OpDisposeEnd, sc.dispose, 0, 0)
 	sc.hasDispose = false
+	f.setBoundReg(sc.dispose, false)
 	f.leaveFinally(fin)
 }
 

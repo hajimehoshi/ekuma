@@ -600,20 +600,8 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 }
 
 func (f *fn) isTempReg(reg int32) bool {
-	if reg <= 0 || reg < int32(f.f.NumParams) || reg == f.completion {
+	if reg <= 0 || reg < int32(f.f.NumParams) || reg == f.completion || f.isBoundReg(reg) {
 		return false
-	}
-	for s := f.scope; s != nil; s = s.parent {
-		f.c.step()
-		if s.hasDispose && reg == s.dispose {
-			return false
-		}
-		for _, b := range s.binds {
-			f.c.step()
-			if b.reg == reg {
-				return false
-			}
-		}
 	}
 	for _, c := range f.control {
 		f.c.step()
