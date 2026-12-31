@@ -101,6 +101,9 @@ func (fr *frame) leaveScopes(n int) {
 	for len(fr.scopes) > n {
 		fr.scopes = heap.WithoutLast(fr.scopes)
 	}
+	if len(fr.scopes) == 0 {
+		fr.scopes = nil
+	}
 }
 
 // thrownErrorKinds maps the error kinds of OpThrowError to [ErrorKind] values.
@@ -567,6 +570,90 @@ func (ag *agent) captureRegister(fr *frame, index int) *heap.Upvalue {
 		return fr.gen.findUpval(&ag.Poller, index)
 	}
 	return ag.findUpval(fr.base + index)
+}
+
+// captureMappedParams captures the unshadowed parameters in [0, n) of fr into m in linear time
+// relative to n and the existing open upvalue list.
+func (ag *agent) captureMappedParams(fr *frame, n int, shadowed []bool, mappedCount int, m *argumentsMap, useSparse bool) {
+	regs := ag.frameRegs(fr)
+	var open []*heap.Upvalue
+	var base int
+	if fr.gen != nil {
+		open, base = fr.gen.openUpvals, 0
+	} else {
+		open, base = ag.openUpvals, fr.base
+	}
+	store := func(i int, u *heap.Upvalue) {
+		if useSparse {
+			m.sparse.Set(uint32(i), u)
+		} else {
+			m.params[i] = u
+		}
+		m.remaining++
+	}
+	if len(open) == 0 || open[len(open)-1].Index() < base {
+		if need := len(open) + mappedCount; cap(open) < need {
+			next := poll.MakeSliceCap[*heap.Upvalue](&ag.Poller, len(open), max(need, len(open)+len(open)/4))
+			poll.Copy(&ag.Poller, next, open)
+			open = next
+		}
+		var pacer poll.Pacer
+		for i := range n {
+			pacer.Step(&ag.Poller)
+			if i < len(shadowed) && shadowed[i] {
+				continue
+			}
+			u := heap.NewOpenUpvalue(&regs[i], base+i)
+			open = append(open, u)
+			store(i, u)
+		}
+		pacer.Flush(&ag.Poller)
+		if fr.gen != nil {
+			fr.gen.openUpvals = open
+		} else {
+			ag.openUpvals = open
+		}
+		return
+	}
+	split := sort.Search(len(open), func(j int) bool {
+		return open[j].Index() >= base
+	})
+	out := poll.MakeSliceCap[*heap.Upvalue](&ag.Poller, split, len(open)+mappedCount)
+	poll.Copy(&ag.Poller, out, open[:split])
+	j := split
+	var pacer poll.Pacer
+	for i := range n {
+		pacer.Step(&ag.Poller)
+		if i < len(shadowed) && shadowed[i] {
+			continue
+		}
+		idx := base + i
+		for j < len(open) && open[j].Index() < idx {
+			pacer.Step(&ag.Poller)
+			out = append(out, open[j])
+			j++
+		}
+		var u *heap.Upvalue
+		if j < len(open) && open[j].Index() == idx {
+			u = open[j]
+			j++
+		} else {
+			u = heap.NewOpenUpvalue(&regs[i], idx)
+		}
+		out = append(out, u)
+		store(i, u)
+	}
+	pacer.Flush(&ag.Poller)
+	if rem := len(open) - j; rem > 0 {
+		prev := len(out)
+		out = out[:prev+rem]
+		poll.Copy(&ag.Poller, out[prev:], open[j:])
+	}
+	if fr.gen != nil {
+		fr.gen.openUpvals = out
+	} else {
+		ag.openUpvals = out
+	}
 }
 
 // closeFrameUpvals detaches captured registers of fr starting at from.

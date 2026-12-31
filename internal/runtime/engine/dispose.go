@@ -183,6 +183,8 @@ func (cx *ExecutionContext) disposeError(dc *DisposeCapability, e heap.Value) {
 func (dc *DisposeCapability) endDispose() (heap.Value, bool) {
 	v, thrown := dc.completion, dc.thrown
 	dc.completion = heap.Undefined
+	dc.thrown = false
+	dc.stack = nil
 	return v, thrown
 }
 

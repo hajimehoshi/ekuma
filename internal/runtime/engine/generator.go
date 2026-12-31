@@ -203,6 +203,9 @@ func (g *generator) suspend(ag *agent, fp *heap.FuncProto, regs []heap.Value, su
 	} else {
 		g.clearDeadTail(ag, regs, liveCeiling)
 	}
+	if len(g.openUpvals) > 0 {
+		g.openUpvals = poll.ShrinkSlice(ag, g.openUpvals, 64)
+	}
 	g.pc = nextPC
 	if resumeReg >= 0 {
 		g.resumeReg = int32(resumeReg)
@@ -219,6 +222,10 @@ func (g *generator) closeUpvals(from int) {
 	for n > 0 && g.openUpvals[n-1].Index() >= from {
 		n--
 		g.openUpvals[n].Close()
+	}
+	if n == 0 {
+		g.openUpvals = nil
+		return
 	}
 	//ekuma:bounded-bulk unwind/close cleanup of a generator's open upvalues; cannot interrupt mid-close
 	clear(g.openUpvals[n:])

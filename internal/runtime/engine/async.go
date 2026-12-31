@@ -144,6 +144,7 @@ func (g *generator) resumeAsyncFunction(body *ExecutionContext, mode ResumeMode,
 		if !body.protect(func() {
 			r, done = g.resume(body, mode, v)
 		}) {
+			g.complete()
 			body.rejectPromise(promise, body.takeThrown())
 			return
 		}

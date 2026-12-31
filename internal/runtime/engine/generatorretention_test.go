@@ -2006,3 +2006,145 @@ func TestCoroutineArgumentsLengthReleasesArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestAsyncRestReleasesDeadParamAcrossAwait(t *testing.T) {
+	cx := newTestContext(t)
+	var deadParam weak.Pointer[heap.Object]
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		if len(args) > 0 && args[0].IsObject() {
+			deadParam = weak.Make(args[0].Object())
+		}
+		return args[0]
+	}), heap.FlagsData)
+
+	evalHelperTestScript(t, cx, "rest-await.js", `
+		var resolveP;
+		var pending = new Promise(r => { resolveP = r; });
+		async function run(a, ...rest) {
+			let n = a.v;
+			let v = await pending;
+			return n + ":" + v + ":" + rest.join(",");
+		}
+		var out = run(track({ v: 7, big: new Array(1024) }), "x", "y");
+	`)
+	for {
+		ran, err := cx.RunJobs()
+		if err != nil {
+			t.Fatalf("RunJobs: %v", err)
+		}
+		if !ran {
+			break
+		}
+	}
+
+	waitForWeakNil(t, deadParam, "dead parameter across await in async function with rest parameter")
+
+	evalHelperTestScript(t, cx, "rest-await2.js", `
+		var got = "";
+		out.then(v => { got = v; });
+		resolveP("ok");
+	`)
+	for {
+		ran, err := cx.RunJobs()
+		if err != nil {
+			t.Fatalf("RunJobs: %v", err)
+		}
+		if !ran {
+			break
+		}
+	}
+	evalHelperTestScript(t, cx, "rest-await3.js", `
+		if (got !== "7:ok:x,y") throw new Error("unexpected result: " + got);
+	`)
+}
+
+func TestSuspendedGeneratorReleasesClosedUpvalsAndExitedWithScope(t *testing.T) {
+	cx := newTestContext(t)
+	var tracked []weak.Pointer[heap.Object]
+	cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		if len(args) > 0 && args[0].IsObject() {
+			tracked = append(tracked, weak.Make(args[0].Object()))
+		}
+		return args[0]
+	}), heap.FlagsData)
+
+	evalHelperTestScript(t, cx, "with-and-upvals.js", `
+		function* gen() {
+			{
+				let scopeObj = track({ prop: 42 });
+				let acc = 0;
+				with (scopeObj) {
+					acc += prop;
+				}
+				for (let i = 0; i < 80; i++) {
+					let payload = track({ n: i });
+					let fn = () => payload.n;
+					acc += fn();
+				}
+				yield acc;
+			}
+			yield "still-suspended";
+			return "done";
+		}
+		var g = gen();
+		var first = g.next();
+		if (first.value !== 42 + (79 * 80) / 2) throw new Error("unexpected first yield: " + first.value);
+		var second = g.next();
+		if (second.value !== "still-suspended") throw new Error("unexpected second yield: " + second.value);
+	`)
+
+	waitForAllWeakNil(t, tracked, "exited with-scope object and closed loop upvalues across yield")
+
+	evalHelperTestScript(t, cx, "with-and-upvals2.js", `
+		var end = g.next();
+		if (!end.done || end.value !== "done") throw new Error("unexpected completion");
+	`)
+}
+
+func TestCoroutineCompletionReleasesState(t *testing.T) {
+	cases := []struct {
+		name   string
+		finish string
+	}{
+		{
+			name:   "NormalReturn",
+			finish: `{ const r = g.next(); if (!r.done) throw new Error("expected done"); }`,
+		},
+		{
+			name:   "MethodReturn",
+			finish: `{ const r = g.return("early"); if (!r.done || r.value !== "early") throw new Error("expected early return"); }`,
+		},
+		{
+			name:   "MethodThrow",
+			finish: `{ let threw = false; try { g.throw(new Error("boom")); } catch { threw = true; } if (!threw) throw new Error("expected throw"); }`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			var tracked []weak.Pointer[heap.Object]
+			cx.Define(cx.GlobalObject().Object(), cx.Intern("track"), cx.NewFunction("track", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+				if len(args) > 0 && args[0].IsObject() {
+					tracked = append(tracked, weak.Make(args[0].Object()))
+				}
+				return args[0]
+			}), heap.FlagsData)
+
+			evalHelperTestScript(t, cx, "gen-complete.js", `
+				function* gen(p) {
+					let live = track({ big: new Array(256) });
+					let held = () => live.big.length;
+					yield held();
+					return p;
+				}
+				var g = gen(track({ arg: 1 }));
+				if (g.next().value !== 256) throw new Error("unexpected yield");
+			`)
+			evalHelperTestScript(t, cx, "gen-complete-finish.js", tc.finish)
+
+			waitForAllWeakNil(t, tracked, "completed generator state after "+tc.name)
+			evalHelperTestScript(t, cx, "gen-complete-keep.js", `if (g.next().done !== true) throw new Error("generator should stay completed");`)
+		})
+	}
+}

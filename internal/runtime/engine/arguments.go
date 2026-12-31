@@ -63,14 +63,16 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 		return o
 	}
 	shadowed := fr.fp.ShadowedParams
-	unmapped := len(extra)
+	shadowedCount := 0
 	for i := range min(n, len(shadowed)) {
 		cx.PollAt(int64(i))
 		if shadowed[i] {
-			unmapped++
+			shadowedCount++
 		}
 	}
 	cx.FinishPollAt(int64(min(n, len(shadowed))))
+	unmapped := len(extra) + shadowedCount
+	mappedCount := n - shadowedCount
 	// Avoid allocating dense elems when all arguments are mapped or dense storage would be
 	// mostly holes.
 	const argumentsSparsifyFactor = 16
@@ -81,8 +83,19 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 	} else {
 		o = heap.RealmNewArgumentsObject(cx.realmPart, fr.argc, args, extra)
 	}
-	m := &argumentsMap{
-		params: poll.MakeSlice[*heap.Upvalue](cx, n),
+	if mappedCount > 0 {
+		m := &argumentsMap{}
+		useSparse := n > minShrinkArgumentsParams && mappedCount <= n/4
+		if useSparse {
+			poll.BeforeAllocFor[struct {
+				key uint32
+				val *heap.Upvalue
+			}](cx, mappedCount)
+		} else {
+			m.params = poll.MakeSlice[*heap.Upvalue](cx, n)
+		}
+		cx.captureMappedParams(fr, n, shadowed, mappedCount, m, useSparse)
+		heap.ObjectSetExtState(o, m)
 	}
 	for i := range n {
 		cx.PollAt(int64(i))
@@ -92,8 +105,6 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 			}
 			continue
 		}
-		m.params[i] = cx.captureRegister(fr, i)
-		m.remaining++
 		heap.RealmAddMappedElement(cx.realmPart, o, uint32(i))
 	}
 	cx.FinishPollAt(int64(n))
@@ -103,9 +114,6 @@ func (cx *ExecutionContext) newArguments(fr *frame, mapped bool) *heap.Object {
 			heap.SpaceAdd(cx.space, o, heap.RealmIndexName(cx.realmPart, uint32(n+i)), v, heap.FlagsData)
 		}
 		cx.FinishPollAt(int64(len(extra)))
-	}
-	if m.remaining > 0 {
-		heap.ObjectSetExtState(o, m)
 	}
 	heap.SpaceAdd(cx.space, o, cx.Key(heap.KeyCallee), heap.RawObjectValue(fr.cl), heap.FlagsHidden)
 	return o

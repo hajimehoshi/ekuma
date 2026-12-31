@@ -429,3 +429,110 @@ func TestDefineMappedArgumentPollInterrupt(t *testing.T) {
 		t.Errorf("ArgumentsMapStats after unmapping all params = (%t, %d, %d), want (false, 0, 0)", hasMap, length, capacity)
 	}
 }
+
+func TestMappedArgumentsShadowedDuplicatesSparseAndEmpty(t *testing.T) {
+	t.Run("HeavilyShadowedUsesSparseDirectly", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		const n = 200
+		var b strings.Builder
+		for i := range n {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString("a")
+		}
+		src := fmt.Sprintf(`
+			function f(%s) {
+				a = 999;
+				if (arguments[0] !== 0 || arguments[%d] !== 999) {
+					throw new Error("duplicate param mapping broken");
+				}
+				return arguments;
+			}
+			const args = Array.from({ length: %d }, (_, i) => i);
+			f.apply(null, args);
+		`, b.String(), n-1, n)
+		v := evalHelperTestScript(t, cx, "shadowed_sparse.js", src)
+		o := heap.ValueRawObject(v)
+		if hasMap, length, capacity := engine.ArgumentsMapStats(o); !hasMap || length != 0 || capacity != 0 {
+			t.Errorf("ArgumentsMapStats = (%t, %d, %d), want (true, 0, 0) for direct sparse map", hasMap, length, capacity)
+		}
+		if remaining, sparseLen, _ := engine.ArgumentsMapSparseStats(o); remaining != 1 || sparseLen != 1 {
+			t.Errorf("ArgumentsMapSparseStats = (%d, %d), want (1, 1)", remaining, sparseLen)
+		}
+		if err := engine.ArgumentsMapConsistent(o); err != nil {
+			t.Errorf("ArgumentsMapConsistent: %v", err)
+		}
+	})
+
+	t.Run("AllPassedArgsShadowedSkipsArgumentsMap", func(t *testing.T) {
+		cx, _ := engine.NewExecutionContext(nil)
+		builtin.Install(cx)
+		const n = 100
+		var b strings.Builder
+		for i := range n {
+			if i > 0 {
+				b.WriteByte(',')
+			}
+			b.WriteString("a")
+		}
+		src := fmt.Sprintf(`
+			function f(%s) {
+				a = 777;
+				if (arguments.length !== 50 || arguments[0] !== 0 || arguments[49] !== 49) {
+					throw new Error("shadowed arguments values broken");
+				}
+				return arguments;
+			}
+			const args = Array.from({ length: 50 }, (_, i) => i);
+			f.apply(null, args);
+		`, b.String())
+		v := evalHelperTestScript(t, cx, "shadowed_none.js", src)
+		o := heap.ValueRawObject(v)
+		if hasMap, length, capacity := engine.ArgumentsMapStats(o); hasMap || length != 0 || capacity != 0 {
+			t.Errorf("ArgumentsMapStats = (%t, %d, %d), want (false, 0, 0)", hasMap, length, capacity)
+		}
+	})
+}
+
+func TestLazyArgumentsAfterClosureCapture(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+	src := `
+		function regular(a, b, c) {
+			let local1 = 10;
+			let local2 = 20;
+			const getA = () => a;
+			const getLocals = () => local1 + local2;
+			const args = eval("arguments");
+			args[0] = 100;
+			b = 200;
+			local1 = 30;
+			if (getA() !== 100 || args[1] !== 200 || args[2] !== 3 || args[3] !== 4 || getLocals() !== 50) {
+				throw new Error("regular lazy arguments merge broken");
+			}
+		}
+		regular(1, 2, 3, 4);
+
+		function* gen(a, b, c) {
+			let local1 = 10;
+			let local2 = 20;
+			const getA = () => a;
+			const getLocals = () => local1 + local2;
+			const args = eval("arguments");
+			yield args[0] + getLocals();
+			args[0] = 500;
+			b = 600;
+			local2 = 40;
+			return getA() + args[1] + args[2] + args[3] + getLocals();
+		}
+		const g = gen(1, 2, 3, 4);
+		if (g.next().value !== 31) throw new Error("generator yield mismatch");
+		const end = g.next();
+		if (!end.done || end.value !== 500 + 600 + 3 + 4 + 50) {
+			throw new Error("generator lazy arguments merge broken: " + end.value);
+		}
+	`
+	evalHelperTestScript(t, cx, "lazy_args_merge.js", src)
+}
