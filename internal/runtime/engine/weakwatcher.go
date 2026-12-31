@@ -29,7 +29,7 @@ func (l *weakWatcherList[T]) add(p poll.Poller, v *T) {
 	}
 	threshold := 2 * max(l.swept, minWeakWatcherSweep)
 	if len(l.rest) >= threshold || (len(l.rest) > 0 && len(l.rest) == cap(l.rest)) {
-		if ep := heap.CurrentGCEpoch(); ep-l.lastSweepEpoch >= 2 {
+		if ep, ok := heap.GCCyclesElapsed(l.lastSweepEpoch); ok {
 			l.sweep(p, ep)
 			if l.first == (weak.Pointer[T]{}) {
 				l.first = weak.Make(v)

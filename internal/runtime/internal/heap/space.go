@@ -148,6 +148,12 @@ func GCCyclesElapsed(lastEpoch uint32) (uint32, bool) {
 	return gcCyclesElapsed(lastEpoch)
 }
 
+// GCCyclesElapsedAt reports whether at least two completed GC cycles have elapsed between
+// lastEpoch and curEpoch.
+func GCCyclesElapsedAt(lastEpoch, curEpoch uint32) bool {
+	return gcCyclesElapsedAt(lastEpoch, curEpoch)
+}
+
 // SpaceNeedsSweep reports whether sp has weak or idle tables eligible for epoch sweeping.
 func SpaceNeedsSweep(sp *Space) bool {
 	return sp.sparseIndices.retainedCount() > maxIdleSparseIndices ||
@@ -158,7 +164,8 @@ func SpaceNeedsSweep(sp *Space) bool {
 }
 
 // SpaceSweepStale advances weak-table sweeping for interned strings, the symbol registry, and
-// live shape transition tables when a garbage collection cycle has completed since the last sweep.
+// live shape transition tables when at least two garbage collection cycles have completed since
+// the last sweep.
 func SpaceSweepStale(sp *Space, p poll.Poller) {
 	if !SpaceNeedsSweep(sp) {
 		return
@@ -168,7 +175,7 @@ func SpaceSweepStale(sp *Space, p poll.Poller) {
 
 // SpaceSweepStaleEpoch advances weak-table sweeping for sp using a pre-fetched GC epoch.
 func SpaceSweepStaleEpoch(sp *Space, p poll.Poller, ep uint32) {
-	if ep == sp.lastSweepEpoch {
+	if !gcCyclesElapsedAt(sp.lastSweepEpoch, ep) {
 		return
 	}
 	// Loading the weak pointer during marking keeps the shape alive for that cycle.
@@ -199,7 +206,7 @@ func (sp *Space) sweepTransitionShapes(p poll.Poller, ep uint32) {
 			delete(t.entries, id)
 			continue
 		}
-		if len(s.transitions.rest.entries) > 0 && (ep != s.transitions.rest.epoch || s.transitions.rest.partial) {
+		if len(s.transitions.rest.entries) > 0 && (gcCyclesElapsedAt(s.transitions.rest.epoch, ep) || s.transitions.rest.partial) {
 			sweptTableSweep(&s.transitions.rest, mode, nil)
 		}
 		if len(s.transitions.rest.entries) == 0 {

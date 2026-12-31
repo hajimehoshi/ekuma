@@ -432,6 +432,8 @@ func TestSpaceSweepStaleSweepsShapeTransitions(t *testing.T) {
 			break
 		}
 	}
+	// Ensure at least two GC cycles have elapsed for the 2-cycle sweep guard.
+	runtime.GC()
 	if sampleWeak.Value() != nil {
 		t.Fatal("ephemeral child shape was not collected")
 	}

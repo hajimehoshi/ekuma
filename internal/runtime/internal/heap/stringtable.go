@@ -583,10 +583,10 @@ func (t *stringTable) idleSweepDue() bool {
 }
 
 func (t *stringTable) sweepIfNewEpoch(p poll.Poller, ep uint32) {
-	if len(t.interned.entries) > 0 && ep != t.interned.epoch {
+	if len(t.interned.entries) > 0 && gcCyclesElapsedAt(t.interned.epoch, ep) {
 		t.interned.sweep(p, isKept)
 	}
-	if len(t.large.entries) > 0 && ep != t.large.epoch {
+	if len(t.large.entries) > 0 && gcCyclesElapsedAt(t.large.epoch, ep) {
 		t.large.addedBytes = 0
 		largeStringSweep(&t.large, poll.Active{Poller: p})
 	}

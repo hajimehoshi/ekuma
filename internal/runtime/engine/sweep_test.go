@@ -5,6 +5,7 @@ package engine_test
 
 import (
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"testing"
 
@@ -330,5 +331,72 @@ func TestNonExtensibleDeleteReleasesDenseElems(t *testing.T) {
 				t.Error("non-extensible semantics or remaining elements corrupted after dense storage release")
 			}
 		})
+	}
+}
+
+func TestSweepEpochConvergesAcrossTwoGCCycles(t *testing.T) {
+	oldGC := debug.SetGCPercent(-1)
+	defer debug.SetGCPercent(oldGC)
+	runtime.GC()
+
+	cx := newTestContext(t)
+	// Establish a clean sweep baseline on cx.
+	runtime.GC()
+	runtime.GC()
+	if _, err := runScript(cx, "baseline", "0"); err != nil {
+		t.Fatalf("runScript baseline: %v", err)
+	}
+
+	// Populate both shape transitions and the compiled dynamic code cache.
+	if _, err := runScript(cx, "populate", `
+		for (let j = 0; j < 200; j++) {
+			o = {};
+			o["two_cycle_" + j] = j;
+		}
+		o = null;
+		globalThis.__fn = new Function("return 123");
+	`); err != nil {
+		t.Fatalf("runScript populate: %v", err)
+	}
+	if got := engine.CodeCacheLen(cx); got != 1 {
+		t.Fatalf("CodeCacheLen after populate = %d, want 1", got)
+	}
+	beforeTransitions := engine.ObjectTransitionCount(cx)
+	if beforeTransitions < 200 {
+		t.Fatalf("ObjectTransitionCount after populate = %d, want >= 200", beforeTransitions)
+	}
+
+	// A single GC cycle must not trigger the 2-cycle sweep guard yet.
+	runtime.GC()
+	if _, err := runScript(cx, "after1gc", "0"); err != nil {
+		t.Fatalf("runScript after1gc: %v", err)
+	}
+	if hot, cold := engine.CodeCacheGenCounts(cx); hot != 1 || cold != 0 {
+		t.Errorf("after 1 GC cycle: codeCache hot=%d cold=%d, want 1, 0", hot, cold)
+	}
+	if got := engine.ObjectTransitionCount(cx); got != beforeTransitions {
+		t.Errorf("after 1 GC cycle: ObjectTransitionCount = %d, want %d (unswept)", got, beforeTransitions)
+	}
+
+	// After a second GC cycle, both the space weak-table sweep and code cache sweep converge.
+	runtime.GC()
+	if _, err := runScript(cx, "after2gc", "0"); err != nil {
+		t.Fatalf("runScript after2gc: %v", err)
+	}
+	if hot, cold := engine.CodeCacheGenCounts(cx); hot != 0 || cold != 1 {
+		t.Errorf("after 2 GC cycles: codeCache hot=%d cold=%d, want 0, 1", hot, cold)
+	}
+	if got := engine.ObjectTransitionCount(cx); got >= beforeTransitions {
+		t.Errorf("after 2 GC cycles: ObjectTransitionCount = %d, want < %d", got, beforeTransitions)
+	}
+
+	// Two more GC cycles drop the cold code cache entry.
+	runtime.GC()
+	runtime.GC()
+	if _, err := runScript(cx, "after4gc", "0"); err != nil {
+		t.Fatalf("runScript after4gc: %v", err)
+	}
+	if got := engine.CodeCacheLen(cx); got != 0 {
+		t.Errorf("after 4 GC cycles: CodeCacheLen = %d, want 0", got)
 	}
 }

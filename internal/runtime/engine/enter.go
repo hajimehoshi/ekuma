@@ -296,7 +296,7 @@ func (ag *agent) releaseIdle() {
 	ag.releaseStack()
 }
 
-// sweepEpoch performs Phase 2 (single GC-epoch sweep) for weak tables and compiled caches.
+// sweepEpoch performs Phase 2 (GC-epoch-gated sweep) for weak tables and compiled caches.
 func (cx *ExecutionContext) sweepEpoch() {
 	needSpace := heap.SpaceNeedsSweep(cx.space)
 	hasCompiled := cx.codeCache.hasEntries()
@@ -304,19 +304,19 @@ func (cx *ExecutionContext) sweepEpoch() {
 		return
 	}
 	ep := heap.CurrentGCEpoch()
-	needSpace = needSpace && ep != cx.lastSweepEpoch
-	needCompiled := hasCompiled && ep != cx.codeCache.epoch
+	needSpace = needSpace && heap.GCCyclesElapsedAt(cx.lastSweepEpoch, ep)
+	needCompiled := hasCompiled && heap.GCCyclesElapsedAt(cx.codeCache.epoch, ep)
 	if !needSpace && !needCompiled {
 		return
 	}
 	cx.protect(func() {
 		if needSpace {
 			heap.SpaceSweepStaleEpoch(cx.space, cx, ep)
+			cx.lastSweepEpoch = ep
 		}
 		if needCompiled {
 			cx.sweepCodeCache(cx, ep)
 		}
-		cx.lastSweepEpoch = ep
 	})
 }
 

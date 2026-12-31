@@ -75,10 +75,10 @@ func (r *symbolRegistry) hasEntries() bool {
 }
 
 func (r *symbolRegistry) sweepIfNewEpoch(p poll.Poller, ep uint32) {
-	if len(r.table.entries) > 0 && ep != r.table.epoch {
+	if len(r.table.entries) > 0 && gcCyclesElapsedAt(r.table.epoch, ep) {
 		r.table.sweep(p, nil)
 	}
-	if r.large != nil && len(r.large.entries) > 0 && ep != r.large.epoch {
+	if r.large != nil && len(r.large.entries) > 0 && gcCyclesElapsedAt(r.large.epoch, ep) {
 		r.large.addedBytes = 0
 		largeStringSweep(r.large, poll.Active{Poller: p})
 		if len(r.large.entries) == 0 {

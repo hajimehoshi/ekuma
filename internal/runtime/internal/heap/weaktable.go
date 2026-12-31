@@ -115,11 +115,17 @@ func currentGCEpochLocked() uint32 {
 	return ep
 }
 
+// gcCyclesElapsedAt reports whether at least two completed GC cycles have elapsed between
+// lastEpoch and curEpoch.
+func gcCyclesElapsedAt(lastEpoch, curEpoch uint32) bool {
+	return curEpoch-lastEpoch >= 2
+}
+
 // gcCyclesElapsed reports whether at least two completed GC cycles have elapsed since lastEpoch,
 // returning the current GC epoch.
 func gcCyclesElapsed(lastEpoch uint32) (uint32, bool) {
 	ep := currentGCEpoch()
-	return ep, ep-lastEpoch >= 2
+	return ep, gcCyclesElapsedAt(lastEpoch, ep)
 }
 
 // weakUsage tracks the insertions into the storage of a weak table, so that the storage gives up
@@ -261,7 +267,7 @@ func (keys *weakTableKeys) check(p *Poller) {
 		keys.room = room
 		return
 	}
-	if epoch-keys.sweepEpoch >= 2 {
+	if gcCyclesElapsedAt(keys.sweepEpoch, epoch) {
 		keys.sweep(p, epoch)
 	}
 	if need := len(keys.entries) + recent; weakMapOversized(need, room) {
@@ -555,7 +561,7 @@ func (p *weakPrims) check(poller *Poller) {
 		p.usage.commitRecentInserts(epoch)
 		return
 	}
-	if epoch-p.sweepEpoch >= 2 {
+	if gcCyclesElapsedAt(p.sweepEpoch, epoch) {
 		if p.oversized(p.count-p.deleted+recent) || p.oversized(p.sampledLive()+recent) {
 			p.rebuild(poller, recent, true, epoch)
 		}

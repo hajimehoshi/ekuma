@@ -180,6 +180,7 @@ func TestAgentCodeCacheGenerationalPromotionAndReclaim(t *testing.T) {
 		globalThis.runPromo();
 	`).Object()).Code()
 	runtime.GC()
+	runtime.GC()
 	evalHelperTestScript(t, cx, "idle1.js", "0")
 	hot, cold := engine.CodeCacheGenCounts(cx)
 	if hot != 0 || cold != 1 {
@@ -194,12 +195,14 @@ func TestAgentCodeCacheGenerationalPromotionAndReclaim(t *testing.T) {
 		t.Fatalf("after cold hit promotion: hot=%d cold=%d, want 1, 0", hot, cold)
 	}
 	runtime.GC()
+	runtime.GC()
 	evalHelperTestScript(t, cx, "idle2.js", "0")
 	if got := engine.CodeCacheLen(cx); got != 1 {
 		t.Errorf("promoted entry dropped too early: len=%d, want 1", got)
 	}
 
 	// 2. Unaccessed entry is dropped on the next GC-epoch sweep.
+	runtime.GC()
 	runtime.GC()
 	evalHelperTestScript(t, cx, "idle3.js", "0")
 	if got := engine.CodeCacheLen(cx); got != 0 {
@@ -260,8 +263,9 @@ func TestAgentCodeCacheReclaimsRealmModuleAndFuncProto(t *testing.T) {
 
 	for range 10 {
 		runtime.GC()
+		runtime.GC()
 		evalHelperTestScript(t, cx, "idle.js", "0")
-		if wRealm.Value() == nil && wMod.Value() == nil && wEncloser.Value() == nil && wEvalProto.Value() == nil {
+		if wRealm.Value() == nil && wMod.Value() == nil && wEncloser.Value() == nil && wEvalProto.Value() == nil && engine.CodeCacheLen(cx) == 0 {
 			break
 		}
 	}

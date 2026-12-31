@@ -970,6 +970,7 @@ func TestSpaceSweepStalePolls(t *testing.T) {
 		held[i] = r.Intern(wtf8.String(fmt.Sprintf("poll_key_%d", i)))
 	}
 	runtime.GC()
+	runtime.GC()
 	var sentinel struct{}
 	polls := 0
 	func() {
