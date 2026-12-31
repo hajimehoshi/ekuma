@@ -345,7 +345,7 @@ available.
 ## Static boundary and invariant test suite
 
 Architectural invariants are enforced automatically by static AST, `go/types`, cross-target `vet`,
-and binary DWARF tests. The 25 Go files in `internal/archtest/` cover the following checks and helpers:
+and binary DWARF tests. The 27 Go files in `internal/archtest/` cover the following checks and helpers:
 
 - `program_test.go` loads cross-target `go/types` programs; `bounds_test.go` provides shared
   static bound analysis (read-only package tables, `sync.Once`/`init` setup, `poll.Span`/`wtf8.Chunk`,
@@ -394,6 +394,9 @@ and binary DWARF tests. The 25 Go files in `internal/archtest/` cover the follow
   statement-level `//ekuma:bounded-*` directives for audited exceptions.
 - `intlboundary_test.go`: Enforces `Intl` isolation and audited locale/region access patterns across
   `internal/intl/*` and `internal/builtin/intl`.
+- `backedstring_test.go`, `codecache_test.go`, `kernelcontract_test.go`, `modulestatus_test.go`,
+  and `regsreload_test.go`: Enforce backed-string metadata invariants, dynamic code-cache
+  handling, built-in kernel contracts, module status transitions, and interpreter register reloads.
 - `vet_test.go`: Runs `go vet` across representative non-host OS/architecture targets.
 
 Additional static invariant tests outside `internal/archtest/` include:

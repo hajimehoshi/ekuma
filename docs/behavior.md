@@ -69,6 +69,9 @@
 - `Intl.NumberFormat.prototype.formatRange` emits `approximatelySign` for collapsed negative
   `accounting` currency ranges (such as `~($1.00)`), where ICU omits it, and keeps compact affixes
   and bidi-wrapped signs or single-character symbols on both endpoints where ICU collapses them.
+- `Intl.PluralRules` walks right-to-left subtag truncation to `"und"` rather than general
+  `parentLocales`, matching CLDR 49's empty `plurals` `parentLocales` component (so locales such
+  as `hi-Latn` and `pt-AO` inherit from `hi` and `pt` rather than `en-IN` and `pt-PT`).
 - Best-fit locale matching keeps the lookup match of a request whose script is too far from
   every available locale, such as `ha` for `ha-Arab`, where ICU selects the default locale.
 - Property inline caches on live functions may retain a small bounded number of the most recently
@@ -90,6 +93,17 @@
   `Proxy` hops at the engine depth limit (`MaxEngineDepth`, 400 on non-Wasm targets and 300 on
   Wasm) and throw a `RangeError` once exceeded, stopping cyclic or unbounded `Proxy` prototype
   chains; ordinary non-`Proxy` prototype chains are not subject to this cap.
+- On 32-bit and WebAssembly targets (`limits.SmallAddressSpace`), dense array backing storage
+  (boxed `[]Value`, packed `[]int32`, and packed `[]float64`) is capped at 2^25 (33,554,432)
+  elements, strings are capped at 2^27 - 1 bytes (vs 2^30 - 1 on 64-bit targets), and
+  `ArrayBuffer` lengths are capped at 2^30 bytes (vs 2^32 - 1 on 64-bit targets). Direct element
+  writes (`a[i] = v`, `Object.defineProperty`) transition to sparse storage past the dense limit
+  across both boxed and packed representations (supporting indices up to 2^32 - 2), while dense
+  bulk operations (`Array.prototype.push` on plain dense arrays, `Array.prototype.fill` from a
+  dense prefix, and dense array builders such as array spread, `Array.from`, `Array.of`, `concat`,
+  `slice`, `map`, `filter`, `flat`, `flatMap`, `toReversed`, `toSpliced`, `with`, and `toSorted`)
+  throw a `RangeError` (closing any active iterator per ECMA-262) when their dense output would
+  exceed the limit.
 - A BigInt has at most 2^30 bits, as in V8: an operation or a conversion whose result would be
   larger throws a RangeError, and a larger literal is a SyntaxError. `VM.ValueOf` panics for a
   larger `*big.Int`, and a `Func` that returns one throws a RangeError.
@@ -126,7 +140,8 @@
   `SharedArrayBuffer` becomes unreachable. If a Promise reaction attached to the waiter's promise
   captures that `SharedArrayBuffer`, the waiter entry and buffer keep each other alive until
   notified or the VM is discarded, and `VM.AwaitJobs` continues to wait while the waiter remains
-  live.
+  live. Both synchronous `Atomics.wait` and `Atomics.waitAsync` treat finite timeouts whose
+  deadline would exceed the clamped system clock upper bound as non-expiring rather than spinning.
 - When a `Map` or `Set` is compacted, an unfinished iterator keeps the positions of deleted
   entries until its next step so it can resume in insertion order.
 - Top-level `Value` and `*ScriptError` ownership checks run before entering the VM boundary, while

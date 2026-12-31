@@ -42,9 +42,12 @@ the same file, boundary or mechanism, identify the invariant and enforce it acro
   If validation rejects a foreign `Value` or `*ScriptError` by panicking before JavaScript
   execution begins, the idle receiving VM must remain usable.
 - When `internal/archtest` fails, first use the standard polling, bounding or detachment
-  helpers. Add an exception to `internal/archtest/testdata/*.tsv` only if you can prove
-  and document a static bound that the helpers cannot express. Keep each file strictly
-  sorted and duplicate-free.
+  helpers. Place a statement-level `//ekuma:bounded-* <reason>` directive (`bounded-loop`,
+  `bounded-stdlib`, `bounded-chunk`, `bounded-alloc`, `bounded-bulk`, `bounded-narrow`,
+  `bounded-recursion`, `bounded-wtf8`, or `bounded-nilpoll`) directly above the exempted
+  statement or recursive `func` declaration only if you can prove and document a static
+  bound that the helpers cannot express. Keep `internal/archtest/testdata/rawusers.txt`
+  strictly sorted and duplicate-free for raw-storage ownership entries.
 - Use `wasm` for architecture-specific code shared by `js/wasm` and `wasip1/wasm`.
   Use `js && wasm` for JavaScript host interop. Respect `limits.SmallAddressSpace` on
   32-bit targets, including `386` and `wasm`.
