@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hajimehoshi/ekuma/internal/limits"
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -214,4 +215,80 @@ func TestStringLengthPrecomputedAtInterval(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSliceStringInvariants(t *testing.T) {
+	r := heap.NewTestArrayRealm()
+	minBacking := limits.MinDetachBackingBytes
+
+	cases := []struct {
+		name   string
+		parent wtf8.String
+		slices []int
+	}{
+		{
+			name:   "ascii_exact_min_backing",
+			parent: wtf8.String(strings.Repeat("a", minBacking)),
+			slices: []int{0, 16, minBacking - 1, minBacking},
+		},
+		{
+			name:   "ascii_double_min_backing",
+			parent: wtf8.String(strings.Repeat("b", 2*minBacking)),
+			slices: []int{0, minBacking, 2*minBacking - 1, 2 * minBacking},
+		},
+		{
+			name:   "non_ascii_exact_min_backing",
+			parent: wtf8.String(strings.Repeat("é", minBacking/2)),
+			slices: []int{0, 16, minBacking - 2, minBacking},
+		},
+		{
+			name:   "non_ascii_double_min_backing",
+			parent: wtf8.String(strings.Repeat("é", minBacking)),
+			slices: []int{0, minBacking, 2*minBacking - 2, 2 * minBacking},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			parent := r.NewString(tc.parent)
+			heap.CheckStringInvariants(parent)
+			raw := parent.String()
+			for _, n := range tc.slices {
+				piece := raw[:n]
+				got := r.SliceString(parent, piece)
+				heap.CheckStringInvariants(got)
+				if got.String() != piece {
+					t.Errorf("SliceString(len=%d) content mismatch", n)
+				}
+			}
+		})
+	}
+
+	t.Run("already_sliced_parents", func(t *testing.T) {
+		largeASCII := r.NewString(wtf8.String(strings.Repeat("x", 4*minBacking)))
+		midASCII := r.SliceString(largeASCII, largeASCII.String()[:minBacking+2048])
+		heap.CheckStringInvariants(midASCII)
+
+		for _, n := range []int{0, 128, len(midASCII.String()) - 1, len(midASCII.String())} {
+			piece := midASCII.String()[:n]
+			got := r.SliceString(midASCII, piece)
+			heap.CheckStringInvariants(got)
+			if got.String() != piece {
+				t.Errorf("SliceString(midASCII, len=%d) content mismatch", n)
+			}
+		}
+
+		largeNonASCII := r.NewString(wtf8.String(strings.Repeat("é", 2*minBacking)))
+		midNonASCII := r.SliceString(largeNonASCII, largeNonASCII.String()[:minBacking+2048])
+		heap.CheckStringInvariants(midNonASCII)
+
+		for _, n := range []int{0, 128, len(midNonASCII.String()) - 2, len(midNonASCII.String())} {
+			piece := midNonASCII.String()[:n]
+			got := r.SliceString(midNonASCII, piece)
+			heap.CheckStringInvariants(got)
+			if got.String() != piece {
+				t.Errorf("SliceString(midNonASCII, len=%d) content mismatch", n)
+			}
+		}
+	})
 }
