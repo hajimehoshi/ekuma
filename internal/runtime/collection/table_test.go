@@ -2201,3 +2201,246 @@ func TestMergeRemovedZeroLiveClearsAncestors(t *testing.T) {
 	c0.Release()
 	c1.Release()
 }
+
+func TestDormantIteratorWithContinuousAbandonedWeakCursorsBounded(t *testing.T) {
+	for _, dormantWeak := range []bool{false, true} {
+		name := "strong dormant"
+		if dormantWeak {
+			name = "weak dormant"
+		}
+		t.Run(name, func(t *testing.T) {
+			var tab collection.Table
+			const initial = 32
+			for i := range initial {
+				tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+			}
+			dormant := new(collection.Cursor)
+			if dormantWeak {
+				tab.StartWeak(nil, dormant)
+			} else {
+				*dormant = tab.Start()
+			}
+			for i := range 4 {
+				if k, _, ok := tab.Next(nil, dormant); !ok || k.Number() != float64(i) {
+					t.Fatalf("initial Next #%d = (%v, %t), want (%d, true)", i, k, ok, i)
+				}
+			}
+			for i := 4; i < 28; i++ {
+				tab.Delete(nil, heap.Number(float64(i)))
+			}
+
+			// Continuously create and abandon weak cursors across many rounds while periodic GC
+			// runs. Even though t.gen.prev is continuously replaced with a young weakGenLink,
+			// older retired generations must still collapse into dormant's generation.
+			const rounds = 60
+			for r := range rounds {
+				base := 1000 + r*32
+				for i := range 32 {
+					tab.Set(nil, heap.Number(float64(base+i)), heap.Number(float64(base+i)))
+				}
+				wc := new(collection.Cursor)
+				tab.StartWeak(nil, wc)
+				for i := range 32 {
+					tab.Delete(nil, heap.Number(float64(base+i)))
+				}
+				if r%6 == 5 {
+					runtime.GC()
+					runtime.GC()
+				}
+			}
+
+			// The chain must stay bounded by roughly the rounds within the last 2 GC cycles,
+			// far below the total number of rounds (60 rounds * 32 = 1920 removed entries).
+			if got := collection.GenerationChainLength(dormant); got > 20 {
+				t.Errorf("GenerationChainLength after %d rounds with abandoned weak cursors = %d, want <= 20", rounds, got)
+			}
+			if got := collection.GenerationRemovedLen(dormant); got > initial+12*32 {
+				t.Errorf("GenerationRemovedLen after %d rounds = %d, want <= %d", rounds, got, initial+12*32)
+			}
+
+			// After 2 more GC cycles and one compaction without new cursors, all remaining
+			// abandoned generations collapse down to dormant's generation and t.gen.
+			runtime.GC()
+			runtime.GC()
+			for i := range 32 {
+				tab.Set(nil, heap.Number(float64(8000+i)), heap.Number(float64(8000+i)))
+			}
+			for i := range 32 {
+				tab.Delete(nil, heap.Number(float64(8000+i)))
+			}
+			if got := collection.GenerationChainLength(dormant); got > 2 {
+				t.Errorf("GenerationChainLength after final GC + compaction = %d, want <= 2", got)
+			}
+			if got := collection.GenerationRemovedLen(dormant); got > initial {
+				t.Errorf("GenerationRemovedLen after final GC + compaction = %d, want <= %d", got, initial)
+			}
+
+			// Verify exact ECMA-262 insertion order from the dormant cursor.
+			tab.Set(nil, heap.Number(9001), heap.Number(9001))
+			want := []float64{28, 29, 30, 31, 9001}
+			if got := rest(&tab, dormant); !slices.Equal(got, want) {
+				t.Errorf("dormant cursor keys = %v, want %v", got, want)
+			}
+			dormant.Release()
+		})
+	}
+}
+
+func TestBufferNodeLiveTracksPredecessorAndClearsPromptly(t *testing.T) {
+	var tab collection.Table
+	for i := range 24 {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	dormant := new(collection.Cursor)
+	tab.StartWeak(nil, dormant)
+	// Delete 16 entries from the back (keeping key 0 so t.head == 0) to trigger compaction and
+	// retire G_0 with live == 8 (entries 0..7).
+	for i := 8; i < 24; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+
+	// Add 100 newer entries in t.gen, then delete all 8 surviving entries from G_0 plus enough
+	// newer entries (keeping 100 so t.head == 0? No, deleting 0..7 advances head to 8, so delete
+	// from the back of 100..199 to trigger compaction while G_0 is still epoch-gated).
+	for i := 100; i < 200; i++ {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	for i := range 8 {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	for i := 108; i < 200; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+
+	// Because all 8 entries from G_0 were deleted, t.gen must clear immediately (t.gen == nil)
+	// instead of creating a buffer node sized to t.live.
+	if collection.HasGeneration(&tab) {
+		t.Error("table retained t.gen after all predecessor entries were deleted")
+	}
+
+	want := []float64{100, 101, 102, 103, 104, 105, 106, 107}
+	if got := rest(&tab, dormant); !slices.Equal(got, want) {
+		t.Errorf("dormant cursor keys = %v, want %v", got, want)
+	}
+	dormant.Release()
+}
+
+func TestZeroLiveIteratorsReclaimsGenerationsAndRestoresFastPath(t *testing.T) {
+	var tab collection.Table
+	for i := range 128 {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+
+	var weakRemoved weak.Pointer[int32]
+	func() {
+		// Create an abandoned weak cursor on G_0, compact (keeping key 0 so t.head == 0), then
+		// create and release a strong cursor on G_1 so G_1 becomes a zero-cursor buffer node
+		// backed by weak G_0.
+		w := new(collection.Cursor)
+		tab.StartWeak(nil, w)
+		for i := 1; i <= 80; i++ {
+			tab.Delete(nil, heap.Number(float64(i)))
+		}
+		weakRemoved = collection.WeakPrevGenRemoved(&tab)
+		if weakRemoved.Value() == nil {
+			t.Fatal("expected prevGen.removed to be populated")
+		}
+
+		s := tab.Start()
+		for i := 1000; i < 1032; i++ {
+			tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+		}
+		for i := 1000; i < 1032; i++ {
+			tab.Delete(nil, heap.Number(float64(i)))
+		}
+		s.Release()
+	}()
+
+	// After GC cycles and a compaction that deletes only newer entries (len(removed) == 0),
+	// both G_0 and the zero-cursor buffer node G_1 must be reclaimed and t.gen must return to nil.
+	for range 4 {
+		runtime.GC()
+		runtime.GC()
+		for i := 2000; i < 2064; i++ {
+			tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+		}
+		for i := 2000; i < 2064; i++ {
+			tab.Delete(nil, heap.Number(float64(i)))
+		}
+		if !collection.HasGeneration(&tab) && weakRemoved.Value() == nil {
+			break
+		}
+	}
+
+	if collection.HasGeneration(&tab) {
+		t.Error("t.gen still non-nil after all iterators were released/GC'd and compacted")
+	}
+	if weakRemoved.Value() != nil {
+		t.Error("retired generation removed slice still retained after all iterators were GC'd")
+	}
+
+	// Deleting the last entry on an oversized table with a live generation must trigger full
+	// Clear cleanup when t.live reaches 0.
+	var oversizedTab collection.Table
+	oversizedTab.Reserve(nil, 256)
+	oversizedTab.Set(nil, heap.Number(1), heap.Number(1))
+	c := oversizedTab.Start()
+	oversizedTab.Delete(nil, heap.Number(1))
+	if collection.HasGeneration(&oversizedTab) {
+		t.Error("t.gen still non-nil after deleting last entry on oversized table")
+	}
+	if got := collection.EntryStorage(&oversizedTab); got != 0 {
+		t.Errorf("EntryStorage after deleting last entry on oversized table = %d, want 0", got)
+	}
+	c.Release()
+}
+
+func TestRetiredGenerationWeakCursorsShrinkWithDormantIterator(t *testing.T) {
+	var tab collection.Table
+	for i := range 32 {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+
+	// Create 1 dormant iterator and a burst of 1000 iterators on the same generation.
+	const burst = 1000
+	dormant := new(collection.Cursor)
+	tab.StartWeak(nil, dormant)
+	others := make([]*collection.Cursor, burst)
+	for i := range others {
+		c := new(collection.Cursor)
+		tab.StartWeak(nil, c)
+		others[i] = c
+	}
+
+	// Retire the generation so AddWith is never called on it again.
+	for i := 8; i < 32; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	_, _, peakCap := collection.CursorGenWeakCursorStorage(dormant)
+	if peakCap < burst {
+		t.Fatalf("retired generation peak weakCursors cap = %d, want >= %d", peakCap, burst)
+	}
+
+	// Release all 1000 burst iterators while keeping the 1 dormant iterator alive.
+	for _, c := range others {
+		c.Release()
+	}
+
+	active, length, capacity := collection.CursorGenWeakCursorStorage(dormant)
+	if active != 1 {
+		t.Errorf("retired weakCursors storage = (active=%d, len=%d, cap=%d), want active=1", active, length, capacity)
+	}
+	if capacity > 64 {
+		t.Errorf("retired weakCursors cap with 1 dormant iterator = %d, want <= 64 (peak was %d)", capacity, peakCap)
+	}
+
+	// Dormant iterator must still yield exact remaining entries and release cleanly.
+	want := []float64{0, 1, 2, 3, 4, 5, 6, 7}
+	if got := rest(&tab, dormant); !slices.Equal(got, want) {
+		t.Errorf("dormant cursor keys = %v, want %v", got, want)
+	}
+	dormant.Release()
+	if collection.HasGeneration(&tab) {
+		t.Error("t.gen still non-nil after releasing last dormant iterator")
+	}
+}
