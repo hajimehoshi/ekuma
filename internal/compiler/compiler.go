@@ -439,8 +439,7 @@ type compiler struct {
 	sourceBudget int
 
 	// A binding can appear in many eval scopes across detached functions.
-	detachedEvalNames    map[string]string
-	detachedEvalBindings map[*bytecode.EvalBindings]struct{}
+	detachedEvalNames map[string]string
 
 	// isExpression holds the named function expressions, whose names are bound inside them.
 	isExpression map[*ast.Function]bool
@@ -949,16 +948,18 @@ func (c *compiler) attachSource(b *bytecode.Func, parent *fn, span ast.Node) boo
 	return c.detachedSource || parentTable != c.lines
 }
 
-// markEvalBindingsImmutable records node so detachFuncStrings stops before
-// mutating pre-existing shared EvalBindings chains inherited from an outer scope.
-func (c *compiler) markEvalBindingsImmutable(node *bytecode.EvalBindings) {
-	if node == nil {
-		return
+// detachEvalName returns an interned detached copy of name so EvalVar.Name never pins
+// the backing source buffer of an outer script.
+func (c *compiler) detachEvalName(name string) string {
+	if s, ok := c.detachedEvalNames[name]; ok {
+		return s
 	}
-	if c.detachedEvalBindings == nil {
-		c.detachedEvalBindings = make(map[*bytecode.EvalBindings]struct{})
+	if c.detachedEvalNames == nil {
+		c.detachedEvalNames = make(map[string]string)
 	}
-	c.detachedEvalBindings[node] = struct{}{}
+	s := wtf8.Clone(c.poll, name)
+	c.detachedEvalNames[s] = s
+	return s
 }
 
 // detachFuncStrings clones string metadata on a detached bytecode.Func so none of its strings
@@ -996,36 +997,11 @@ func (c *compiler) detachFuncStrings(b *bytecode.Func) {
 			b.Templates[i].Raw[j] = clone(b.Templates[i].Raw[j])
 		}
 	}
-	detachEvalVar := func(v *bytecode.EvalVar) {
-		name, ok := c.detachedEvalNames[v.Name]
-		if !ok {
-			if c.detachedEvalNames == nil {
-				c.detachedEvalNames = make(map[string]string)
-			}
-			name = wtf8.Clone(c.poll, v.Name)
-			c.detachedEvalNames[name] = name
-		}
-		v.Name = name
-	}
 	for i := range b.EvalScopes {
 		pacer.Step(c.poll)
 		for j := range b.EvalScopes[i].Vars {
 			pacer.Step(c.poll)
-			detachEvalVar(&b.EvalScopes[i].Vars[j])
-		}
-		for node := b.EvalScopes[i].Bindings; node != nil; node = node.Parent {
-			pacer.Step(c.poll)
-			if _, seen := c.detachedEvalBindings[node]; seen {
-				break
-			}
-			if c.detachedEvalBindings == nil {
-				c.detachedEvalBindings = make(map[*bytecode.EvalBindings]struct{})
-			}
-			c.detachedEvalBindings[node] = struct{}{}
-			for j := range node.Vars {
-				pacer.Step(c.poll)
-				detachEvalVar(&node.Vars[j])
-			}
+			b.EvalScopes[i].Vars[j].Name = c.detachEvalName(b.EvalScopes[i].Vars[j].Name)
 		}
 	}
 	pacer.Flush(c.poll)

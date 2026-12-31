@@ -206,11 +206,16 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 		if len(e.scope.Vars) == 0 {
 			return nil
 		}
+		vars := poll.MakeSlice[bytecode.EvalVar](c.poll, len(e.scope.Vars))
+		for i, v := range e.scope.Vars {
+			c.step()
+			v.Name = c.detachEvalName(v.Name)
+			vars[i] = v
+		}
 		e.callerEnvNode = &bytecode.EvalBindings{
-			Vars:        e.scope.Vars,
+			Vars:        vars,
 			IsEvalOuter: true,
 		}
-		c.markEvalBindingsImmutable(e.callerEnvNode)
 		return e.callerEnvNode
 	}
 	var locals []*bytecode.EvalBindings
@@ -229,7 +234,6 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 			break
 		}
 	}
-	c.markEvalBindingsImmutable(tail)
 	cur := tail
 	for _, node := range slices.Backward(locals) {
 		c.step()
@@ -247,6 +251,7 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 		vars := poll.MakeSlice[bytecode.EvalVar](c.poll, len(node.Vars))
 		for j, v := range node.Vars {
 			c.step()
+			v.Name = c.detachEvalName(v.Name)
 			v.Local = false
 			v.Index = int32(j)
 			vars[j] = v
@@ -398,7 +403,7 @@ func (f *fn) ensureOuterEvalEnv() (upvalIdx int32, hasUpval bool, bindings *byte
 			for i, b := range bs {
 				f.c.step()
 				vars[i] = bytecode.EvalVar{
-					Name:  b.name,
+					Name:  f.c.detachEvalName(b.name),
 					Kind:  evalVarKinds[b.kind],
 					Index: b.reg,
 					Check: b.tdz || b.alwaysCheck || b.kind == bindLet || b.kind == bindConst || b.kind == bindClass,
@@ -491,7 +496,7 @@ func (f *fn) evalEnvForChild() (innerReg int32, hasInnerReg bool, outerUpval int
 				f.c.step()
 				regs[i] = b.reg
 				vars[i] = bytecode.EvalVar{
-					Name:  b.name,
+					Name:  f.c.detachEvalName(b.name),
 					Kind:  evalVarKinds[b.kind],
 					Index: int32(i),
 					Check: b.tdz || b.alwaysCheck || b.kind == bindLet || b.kind == bindConst || b.kind == bindClass,
@@ -649,7 +654,7 @@ func (f *fn) evalSite() int32 {
 			for i, b := range bs {
 				f.c.step()
 				vars[i] = bytecode.EvalVar{
-					Name:  b.name,
+					Name:  f.c.detachEvalName(b.name),
 					Kind:  evalVarKinds[b.kind],
 					Index: b.reg,
 					Local: true,

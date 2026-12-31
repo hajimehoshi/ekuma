@@ -112,6 +112,34 @@ func TestEvalEnvDoesNotRetainOuterFuncProto(t *testing.T) {
 	}
 }
 
+func TestNestedDirectEvalClosureDoesNotPinOuterScriptSource(t *testing.T) {
+	cx := newTestContext(t)
+	var wp weak.Pointer[byte]
+	func() {
+		src := "// " + strings.Repeat("x", 1<<20) + "\n" + `
+			var kept;
+			(function () {
+				let outerVar = 42;
+				eval("kept = function () { return eval('outerVar'); };");
+			})();
+		`
+		wp = weak.Make(unsafe.StringData(src))
+		evalHelperTestScript(t, cx, "nested-eval-pin.js", src)
+	}()
+	for range 20 {
+		runtime.GC()
+		if wp.Value() == nil {
+			break
+		}
+	}
+	if wp.Value() != nil {
+		t.Error("nested direct eval closure pinned outer script source via EvalVar.Name")
+	}
+	if got := cx.ToString(evalHelperTestScript(t, cx, "call-kept.js", "kept()")); string(got) != "42" {
+		t.Errorf("kept() = %q, want %q", got, "42")
+	}
+}
+
 func TestClosureCapturesActiveScriptOrModule(t *testing.T) {
 	cx := newTestContext(t)
 	other := cx.CreateRealm(builtin.Install)
