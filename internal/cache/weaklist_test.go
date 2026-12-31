@@ -172,3 +172,46 @@ func TestWeakListAddShrinksAfterPostBurstGCWhenLenLessThanCap(t *testing.T) {
 	}
 	runtime.KeepAlive(live)
 }
+
+func TestWeakListRemoveWithShrinksWhileActivePositive(t *testing.T) {
+	var l cache.WeakList[weakTestItem]
+	keep := func(it *weakTestItem, idx int) bool {
+		it.idx = idx
+		return true
+	}
+
+	const total = 1024
+	items := make([]*weakTestItem, total)
+	for i := range items {
+		items[i] = &weakTestItem{
+			id: i,
+		}
+		items[i].idx = l.AddWith(nil, items[i], keep)
+	}
+	_, _, peakCap := l.Storage()
+	if peakCap < total {
+		t.Fatalf("peak capacity = %d, want >= %d", peakCap, total)
+	}
+
+	// Keep the last item dormant (at the tail of the slice) and remove all others from the
+	// front/middle so tail pops cannot reclaim capacity on their own.
+	dormant := items[total-1]
+	for i := range total - 1 {
+		l.RemoveWith(nil, items[i].idx, keep)
+	}
+
+	active, length, capacity := l.Storage()
+	if active != 1 {
+		t.Errorf("Storage() with 1 dormant item = (active=%d, len=%d, cap=%d), want active=1", active, length, capacity)
+	}
+	if capacity > 64 {
+		t.Errorf("backing capacity with 1 dormant item = %d, want <= 64 (peak was %d)", capacity, peakCap)
+	}
+
+	// The dormant item's handle must remain valid after compaction/shrinking.
+	l.RemoveWith(nil, dormant.idx, keep)
+	if active, length, capacity := l.Storage(); active != 0 || length != 0 || capacity != 0 {
+		t.Errorf("Storage() after removing dormant item = (%d, %d, %d), want (0, 0, 0)", active, length, capacity)
+	}
+	runtime.KeepAlive(items)
+}

@@ -158,13 +158,49 @@ func (l *WeakList[T]) Remove(idx int) {
 	l.free = int32(idx + 1)
 }
 
+// ShouldShrinkOnRemove reports whether the next removal from l will compact and shrink
+// the backing slice.
+func (l *WeakList[T]) ShouldShrinkOnRemove() bool {
+	return l.active > 1 && cap(l.slots) > weakListMinShrink && l.active-1 <= cap(l.slots)/4
+}
+
+// RemoveWith detaches the slot at idx and compacts the backing slice when sparse.
+// When compaction runs, keep is called with each live value and its new slot index;
+// returning false drops the entry. If keep is nil, all live values are retained.
+func (l *WeakList[T]) RemoveWith(p poll.Poller, idx int, keep func(*T, int) bool) {
+	if idx < 0 || idx >= len(l.slots) {
+		return
+	}
+	if l.slots[idx].ptr == (weak.Pointer[T]{}) {
+		return
+	}
+	l.active--
+	if l.active == 0 {
+		l.Clear()
+		return
+	}
+	if idx == len(l.slots)-1 {
+		l.slots[idx] = weakListSlot[T]{}
+		l.slots = l.slots[:idx]
+	} else {
+		l.slots[idx] = weakListSlot[T]{
+			next: l.free,
+		}
+		l.free = int32(idx + 1)
+	}
+	if cap(l.slots) > weakListMinShrink && l.active <= cap(l.slots)/4 {
+		l.sweep(p, currentGCEpoch(), keep)
+	}
+}
+
 // HasLive reports whether l contains any live entries, sweeping when at least two GC cycles
-// have elapsed since the last sweep.
+// have elapsed since the last sweep or when the backing slice is sparse.
 func (l *WeakList[T]) HasLive(p poll.Poller, keep func(*T, int) bool) bool {
 	if l.active == 0 {
 		return false
 	}
-	if ep := currentGCEpoch(); ep-l.sweepEpoch >= 2 {
+	ep := currentGCEpoch()
+	if ep-l.sweepEpoch >= 2 || (cap(l.slots) > weakListMinShrink && l.active <= cap(l.slots)/4) {
 		l.sweep(p, ep, keep)
 	}
 	return l.active > 0
