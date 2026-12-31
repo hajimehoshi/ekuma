@@ -61,9 +61,11 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 		formats: map[string]*[calCount]pattern{},
 	}
 	fields := d.calendarFields("I")
+	//ekuma:bounded-stdlib d.chain[0] is a CLDR data locale ID
 	lang, _, _ := strings.Cut(string(d.chain[0]), "-")
 	//ekuma:bounded-loop loads fixed CLDR interval formats for a locale/calendar (cached)
 	for _, k := range sortedKeys(fields) {
+		//ekuma:bounded-stdlib k is a CLDR interval format key
 		raw := fields[k]
 		if lang == "en" {
 			// English date ranges use ordinary spaces around the en dash for web compatibility.
@@ -74,6 +76,7 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 			info.fallback = raw
 			continue
 		}
+		//ekuma:bounded-stdlib k is a CLDR interval format key
 		skel, letter, ok := strings.Cut(k, "/")
 		if !ok || len(letter) != 1 {
 			continue
@@ -82,9 +85,11 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 		if f < 0 {
 			continue
 		}
+		//ekuma:bounded-stdlib skel is a CLDR date skeleton
 		ps, ok := info.formats[skel]
 		if !ok {
 			ps = &[calCount]pattern{}
+			//ekuma:bounded-stdlib skel is a CLDR date skeleton
 			info.formats[skel] = ps
 			info.skeletons = append(info.skeletons, skel)
 		}
@@ -100,6 +105,7 @@ func newIntervalInfo(d *localeData) *intervalInfo {
 
 // pattern returns the interval pattern of the skeleton for the calendar field.
 func (info *intervalInfo) pattern(skel string, field int) pattern {
+	//ekuma:bounded-stdlib skel is a CLDR date skeleton
 	if ps, ok := info.formats[skel]; ok {
 		return ps[field]
 	}
@@ -634,6 +640,7 @@ type RangePart struct {
 // largestDifference returns the largest calendar field in which a and b differ, or calCount.
 func largestDifference(a, b localTime) int {
 	switch {
+	//ekuma:bounded-stdlib era names are canonical short calendar era IDs
 	case a.era != b.era || a.gregorianEra != b.gregorianEra:
 		return calEra
 	case a.year != b.year:
@@ -708,6 +715,7 @@ func (fm *Formatter) flexibleDayPeriodDiffers(p pattern, a, b localTime) bool {
 	if n == 0 {
 		return false
 	}
+	//ekuma:bounded-stdlib flexible day period names are short CLDR identifiers
 	return fm.flexibleDayPeriod(a, n, hasMinute, hasSecond) != fm.flexibleDayPeriod(b, n, hasMinute, hasSecond)
 }
 
@@ -728,6 +736,7 @@ func (fm *Formatter) timeZoneDiffers(p pattern, zx, zy zoneAt) bool {
 			}
 			continue
 		}
+		//ekuma:bounded-stdlib formatted time zone names are short CLDR/GMT labels
 		if fm.zones.format(it.ch, it.n, zx) != fm.zones.format(it.ch, it.n, zy) {
 			return true
 		}

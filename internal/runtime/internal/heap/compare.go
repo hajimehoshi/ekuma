@@ -98,6 +98,7 @@ func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) boo
 			x, y = x[poll.Interval:], y[poll.Interval:]
 		}
 		b.Charge(poller, len(x))
+		//ekuma:bounded-chunk tail after poll.Interval loop is at most poll.Interval bytes
 		return x == y
 	}
 	if other.o == bigInt64Object {

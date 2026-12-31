@@ -4,8 +4,6 @@
 package number
 
 import (
-	"strings"
-
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -69,8 +67,9 @@ func (d *Digits) formatToString(poller poll.Poller, x Decimal) (wtf8.BackedStrin
 	rounded := result.roundedNumber
 	formatted := result.formattedString
 	if d.StripIfInteger && rounded.exp >= 0 {
-		if intPart, _, ok := strings.Cut(formatted.Str, "."); ok {
-			formatted = formatted.Sub(poller, intPart)
+		//ekuma:bounded-wtf8 formatted decimal string contains only ASCII digits and '.'
+		if dot := wtf8.IndexByte(poller, wtf8.String(formatted.Str), '.'); dot >= 0 {
+			formatted = formatted.Sub(poller, formatted.Str[:dot])
 		}
 	}
 	if n := d.MinimumIntegerDigits - result.integerDigits; n > 0 {

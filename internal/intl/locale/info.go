@@ -291,6 +291,7 @@ func preferredHours(lang, r string) (string, bool) {
 // NumberingSystemOf returns the default numbering system of the CLDR locale l.
 func NumberingSystemOf(l CLDR) string {
 	if v, ok := cldr.NumberingSystems.Lookup(string(l)); ok {
+		//ekuma:bounded-stdlib v is a CLDR numberingSystems list
 		first, _, _ := strings.Cut(v, " ")
 		return first
 	}
@@ -330,8 +331,10 @@ func TimeZonesOf(t Tag) ([]string, bool) {
 		return nil, false
 	}
 	zones := datetime.ZonesOfCountry(t.Region)
+	//ekuma:bounded-stdlib zones is the bounded list of IANA zones for one country
 	return slices.DeleteFunc(zones, func(id string) bool {
 		_, primary, _, ok := datetime.LoadZone(id)
+		//ekuma:bounded-stdlib primary and id are validated IANA zone IDs (<= 64 bytes)
 		return !ok || primary != id
 	}), true
 }

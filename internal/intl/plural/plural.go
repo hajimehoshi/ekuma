@@ -83,6 +83,7 @@ func rules(l locale.CLDR, ordinal bool) []rule {
 	var rs []rule
 	//ekuma:bounded-loop parses fixed CLDR plural rule string for a locale (<= 5 categories, cached)
 	for r := range strings.SplitSeq(s, ";") {
+		//ekuma:bounded-stdlib r is a CLDR plural rule entry
 		c, cond, _ := strings.Cut(r, ":")
 		rs = append(rs, rule{
 			category: c,
@@ -113,15 +114,18 @@ func parseCondition(s string) orCondition {
 
 func parseRelation(s string) relation {
 	var r relation
+	//ekuma:bounded-stdlib s is a CLDR plural relation clause
 	op, list, ok := strings.Cut(s, "!=")
 	if ok {
 		r.negate = true
 	} else {
+		//ekuma:bounded-stdlib s is a CLDR plural relation clause
 		op, list, _ = strings.Cut(s, "=")
 	}
 	//ekuma:bounded-stdlib parses fixed CLDR plural rule
 	op = strings.TrimSpace(op)
 	r.operand = op[0]
+	//ekuma:bounded-stdlib op is a CLDR plural operand expression
 	if _, m, ok := strings.Cut(op, "%"); ok {
 		//ekuma:bounded-stdlib parses fixed CLDR plural rule
 		r.mod, _ = strconv.ParseInt(strings.TrimSpace(m), 10, 64)
@@ -383,6 +387,7 @@ func Categories(l locale.CLDR, ordinal bool) []string {
 		}
 		//ekuma:bounded-loop iterates over 6 fixed plural categories and <= 5 locale rules
 		for _, r := range rs {
+			//ekuma:bounded-stdlib plural category names are <= 5 bytes
 			if r.category == c {
 				out = append(out, c)
 				break
@@ -425,10 +430,12 @@ func rangeTable(l locale.CLDR) *[6][6]string {
 	t := new([6][6]string)
 	//ekuma:bounded-loop parses fixed CLDR plural range table (<= 36 entries, cached)
 	for r := range strings.SplitSeq(s, ";") {
+		//ekuma:bounded-stdlib r is a CLDR plural range rule entry
 		a, rest, ok1 := strings.Cut(r, " ")
 		if !ok1 {
 			continue
 		}
+		//ekuma:bounded-stdlib rest is a CLDR plural range rule entry
 		b, val, ok2 := strings.Cut(rest, " ")
 		if !ok2 {
 			continue

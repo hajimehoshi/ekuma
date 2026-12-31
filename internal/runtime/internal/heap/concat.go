@@ -393,6 +393,7 @@ func sameStringsMode[P poll.Mode](p P, a, b *Object) bool {
 		return false
 	}
 	if !poll.Enabled[P]() || len(x) < poll.WorkThreshold {
+		//ekuma:bounded-chunk unpolled mode or len(x) < poll.WorkThreshold
 		return x == y
 	}
 	return wtf8.Equal(p, x, y)

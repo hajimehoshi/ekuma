@@ -425,9 +425,9 @@ type parser struct {
 	pending   []*ast.Scope
 
 	class          *classState
-	privateNameSet polledStrSet[string]
+	privateNameSet poll.StringSet[string]
 
-	exported     polledStrSet[string]
+	exported     poll.StringSet[string]
 	exportLocals []exportLocal
 
 	nodes nodeSlabs
@@ -903,13 +903,13 @@ type scope struct {
 	catchBody bool
 
 	names   []nameEntry
-	index   polledStrMap[string, int32]
+	index   poll.StringMap[string, int32]
 	indexed bool
 }
 
 func (s *scope) lookup(poller poll.Poller, pacer *poll.Pacer, name string) int {
 	if s.indexed {
-		if i, ok := s.index.get(poller, pacer, name); ok {
+		if i, ok := s.index.Get(poller, pacer, name); ok {
 			return int(i)
 		}
 		return -1
@@ -929,14 +929,14 @@ func (s *scope) add(poller poll.Poller, pacer *poll.Pacer, name string, flags na
 		flags: flags,
 	})
 	if s.indexed {
-		s.index.set(poller, pacer, name, int32(len(s.names)-1))
+		s.index.Set(poller, pacer, name, int32(len(s.names)-1))
 		return
 	}
 	if len(s.names) > 16 {
 		s.indexed = true
-		s.index.initShort(poller, 64)
+		s.index.InitShort(poller, 64)
 		for i := range s.names {
-			s.index.set(poller, pacer, s.names[i].name, int32(i))
+			s.index.Set(poller, pacer, s.names[i].name, int32(i))
 		}
 	}
 }
@@ -1258,11 +1258,11 @@ type classState struct {
 	refs  []privateRef
 
 	// index maps the names in names to their indices once there are many.
-	index   polledStrMap[string, int]
+	index   poll.StringMap[string, int]
 	indexed bool
 
 	// refSet tracks the names already recorded in refs once there are many.
-	refSet     polledStrSet[string]
+	refSet     poll.StringSet[string]
 	refIndexed bool
 }
 
@@ -1285,7 +1285,7 @@ type privateRef struct {
 
 func (c *classState) declared(poller poll.Poller, pacer *poll.Pacer, name string) int {
 	if c.indexed {
-		if i, ok := c.index.get(poller, pacer, name); ok {
+		if i, ok := c.index.Get(poller, pacer, name); ok {
 			return i
 		}
 		return -1
@@ -1301,10 +1301,10 @@ func (c *classState) declared(poller poll.Poller, pacer *poll.Pacer, name string
 
 func (c *classState) addRef(poller poll.Poller, pacer *poll.Pacer, r privateRef) {
 	if c.refIndexed {
-		if c.refSet.has(poller, pacer, r.name) {
+		if c.refSet.Has(poller, pacer, r.name) {
 			return
 		}
-		c.refSet.add(poller, pacer, r.name)
+		c.refSet.Add(poller, pacer, r.name)
 		c.refs = poll.Append(poller, c.refs, r)
 		return
 	}
@@ -1316,12 +1316,12 @@ func (c *classState) addRef(poller poll.Poller, pacer *poll.Pacer, r privateRef)
 	}
 	if len(c.refs) == 16 {
 		c.refIndexed = true
-		c.refSet.initShort(poller, 17)
+		c.refSet.InitShort(poller, 17)
 		//ekuma:bounded-loop linear scan and map promotion only run while c.refIndexed is false with at most 16 private refs
 		for i := range c.refs {
-			c.refSet.add(poller, pacer, c.refs[i].name)
+			c.refSet.Add(poller, pacer, c.refs[i].name)
 		}
-		c.refSet.add(poller, pacer, r.name)
+		c.refSet.Add(poller, pacer, r.name)
 	}
 	c.refs = poll.Append(poller, c.refs, r)
 }
@@ -1336,14 +1336,14 @@ func (p *parser) hasEvalPrivateName(name string) bool {
 		}
 		return false
 	}
-	if p.privateNameSet.len() == 0 {
-		p.privateNameSet.initShort(p.opts.Poll, len(p.opts.PrivateNames))
+	if p.privateNameSet.Len() == 0 {
+		p.privateNameSet.InitShort(p.opts.Poll, len(p.opts.PrivateNames))
 		for _, n := range p.opts.PrivateNames {
 			p.step()
-			p.privateNameSet.add(p.opts.Poll, &p.pacer, n)
+			p.privateNameSet.Add(p.opts.Poll, &p.pacer, n)
 		}
 	}
-	return p.privateNameSet.has(p.opts.Poll, &p.pacer, name)
+	return p.privateNameSet.Has(p.opts.Poll, &p.pacer, name)
 }
 
 // privateRef records a use of the private name at pos.
@@ -1383,14 +1383,14 @@ func (p *parser) privateDecl(name string, pos int32, flags uint8) {
 		flags: flags,
 	})
 	if c.indexed {
-		c.index.set(p.opts.Poll, &p.pacer, name, len(c.names)-1)
+		c.index.Set(p.opts.Poll, &p.pacer, name, len(c.names)-1)
 		return
 	}
 	if len(c.names) > 16 {
 		c.indexed = true
-		c.index.initShort(p.opts.Poll, 64)
+		c.index.InitShort(p.opts.Poll, 64)
 		for i := range c.names {
-			c.index.set(p.opts.Poll, &p.pacer, c.names[i].name, i)
+			c.index.Set(p.opts.Poll, &p.pacer, c.names[i].name, i)
 		}
 	}
 }

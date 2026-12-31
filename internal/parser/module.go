@@ -67,7 +67,7 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 	}
 	p.expect(tLBrace)
 	attrs := []ast.ImportAttribute{}
-	var seen polledStrSet[wtf8.String]
+	var seen poll.StringSet[wtf8.String]
 	seenIndexed := false
 	for p.t.kind != tRBrace {
 		p.step()
@@ -87,10 +87,10 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 			StartOff: startOff,
 		}
 		if seenIndexed {
-			if seen.has(p.opts.Poll, &p.pacer, a.Key) {
+			if seen.Has(p.opts.Poll, &p.pacer, a.Key) {
 				p.fail(int(startOff), "duplicate import attribute '"+formatErrorWTF8(a.Key)+"'")
 			}
-			seen.add(p.opts.Poll, &p.pacer, a.Key)
+			seen.Add(p.opts.Poll, &p.pacer, a.Key)
 		} else {
 			//ekuma:bounded-loop linear duplicate check and map promotion only run while seenIndexed is false with at most 16 attributes
 			for i := range attrs {
@@ -100,12 +100,12 @@ func (p *parser) parseImportAttributes() []ast.ImportAttribute {
 			}
 			if len(attrs) == 16 {
 				seenIndexed = true
-				seen.initShort(p.opts.Poll, 32)
+				seen.InitShort(p.opts.Poll, 32)
 				//ekuma:bounded-loop linear duplicate check and map promotion only run while seenIndexed is false with at most 16 attributes
 				for i := range attrs {
-					seen.add(p.opts.Poll, &p.pacer, attrs[i].Key)
+					seen.Add(p.opts.Poll, &p.pacer, attrs[i].Key)
 				}
-				seen.add(p.opts.Poll, &p.pacer, a.Key)
+				seen.Add(p.opts.Poll, &p.pacer, a.Key)
 			}
 		}
 		p.expect(tColon)
@@ -238,7 +238,7 @@ func (p *parser) parseImport() ast.Stmt {
 }
 
 func (p *parser) addExport(name string, pos int32) {
-	if !p.exported.add(p.opts.Poll, &p.pacer, name) {
+	if !p.exported.Add(p.opts.Poll, &p.pacer, name) {
 		p.fail(int(pos), "duplicate export '"+formatErrorToken(name)+"'")
 	}
 }

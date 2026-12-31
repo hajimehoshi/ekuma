@@ -2135,9 +2135,10 @@ func (c *compiler) analyze(root *node) {
 	if insts := c.prog.insts; c.prog.prefix != "" && len(insts) == 3 && c.prog.ncaps == 2 {
 		switch i := insts[1]; i.op {
 		case iStr:
-			c.prog.whole = c.prog.strs[i.n] == c.prog.prefix
+			c.prog.whole = poll.EqualString(c.poller, c.prog.strs[i.n], c.prog.prefix)
 		case iChar:
 			//ekuma:bounded-wtf8 single code point from wtf8.AppendRune
+			//ekuma:bounded-stdlib single rune is at most 4 bytes
 			c.prog.whole = wtf8.String(wtf8.AppendRune(nil, rune(i.n))) == c.prog.prefix
 		}
 	}

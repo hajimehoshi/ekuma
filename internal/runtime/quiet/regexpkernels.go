@@ -304,6 +304,7 @@ func findLiteral(q Context, subject heap.Value, s, literal wtf8.String, literalU
 
 func literalByteIndex(s, literal wtf8.String, sticky bool) int {
 	if sticky {
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
 		if strings.HasPrefix(string(s), string(literal)) {
 			return 0
 		}

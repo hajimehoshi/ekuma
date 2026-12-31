@@ -94,6 +94,7 @@ func FromFloat(f float64) Decimal {
 	s := strconv.FormatFloat(math.Abs(f), 'e', -1, 64)
 	mant, e, _ := strings.Cut(s, "e")
 	exp, _ := strconv.Atoi(e)
+	//ekuma:bounded-stdlib mant is from strconv.FormatFloat (<= 24 bytes)
 	whole, frac, _ := strings.Cut(mant, ".")
 	//ekuma:bounded-alloc float64 decimal significand (<= 17 digits)
 	return newDecimal(poll.Bounded, f < 0, wtf8.NewBackedString(poll.Bounded, whole+frac, len(s)), exp-len(frac))

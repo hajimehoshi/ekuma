@@ -744,12 +744,15 @@ func mergeStarTable[M comparable](poller poll.Poller, t *nameMap[Resolution[M]],
 	for name, r := range d.short {
 		pacer.Steps(poller, pollStep)
 		chargeShortName(poller, pacer, name)
+		//ekuma:bounded-chunk keys in d.short are bounded to <= maxDirectMapKeyBytes
 		cur, ok := t.short[name]
 		switch {
 		case !ok:
+			//ekuma:bounded-chunk keys in d.short are bounded to <= maxDirectMapKeyBytes
 			t.short[name] = r
 		case cur.Kind == Ambiguous:
 		case r.Kind == Ambiguous || r.Module != cur.Module || r.Binding != cur.Binding:
+			//ekuma:bounded-chunk keys in d.short are bounded to <= maxDirectMapKeyBytes
 			t.short[name] = Resolution[M]{Kind: Ambiguous}
 		}
 	}

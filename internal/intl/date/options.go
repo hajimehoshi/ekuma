@@ -78,6 +78,7 @@ func hourCycleOf(items pattern) string {
 // replaceHourCycle replaces the hour letters of the pattern p with that of the hour cycle hc,
 // putting a space between a day and an hour that follows it immediately.
 func replaceHourCycle(p pattern, hc string) pattern {
+	//ekuma:bounded-stdlib hc is a 3-byte BCP 47 hourCycle ("h11", "h12", "h23", "h24")
 	c, ok := hourLetters[hc]
 	if !ok {
 		return p
@@ -152,6 +153,7 @@ func skeletonFor(c Components, hc string) string {
 	case "short":
 		b.AppendByte(poll.Bounded, 'B')
 	}
+	//ekuma:bounded-stdlib hc is a 3-byte BCP 47 hourCycle
 	if h := hourLetters[hc]; h != 0 {
 		switch c.Hour {
 		case "2-digit":
@@ -393,10 +395,12 @@ func NewStyleFormat(l, cal, hc, nu, dateStyle, timeStyle string) *Format {
 func (g *generator) timeStylePattern(style, hc string) pattern {
 	raw, _ := g.data.calendar("T" + styleLetter(style))
 	p := parsePattern(raw)
+	//ekuma:bounded-stdlib hc is a 3-byte BCP 47 hourCycle
 	if hourCycleOf(p) == hc {
 		return p
 	}
 	s := newSkeletonItems(p).String()
+	//ekuma:bounded-stdlib hc is a 3-byte BCP 47 hourCycle
 	c := hourLetters[hc]
 	var b poll.StringBuilder
 	//ekuma:bounded-loop rewrites hour letters in a fixed CLDR time-style skeleton

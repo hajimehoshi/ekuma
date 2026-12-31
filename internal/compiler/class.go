@@ -220,7 +220,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 		elem           int32
 	}
 	var staticPrivates []staticPrivate
-	var staticPrivateAccessors polledStrMap[string, int]
+	var staticPrivateAccessors poll.StringMap[string, int]
 
 	// The static fields and blocks run after everything else is defined.
 	type static struct {
@@ -270,7 +270,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 			fname := f.prefixName(m.Key, pfx, identWTF8(pname))
 			if m.Static {
 				if m.Kind == ast.MemberGetter || m.Kind == ast.MemberSetter {
-					if idx, ok := staticPrivateAccessors.get(f.c.poll, &f.c.pacer, pname); ok {
+					if idx, ok := staticPrivateAccessors.Get(f.c.poll, &f.c.pacer, pname); ok {
 						v := f.newReg()
 						if f.closure(m.Value, v, fname).NeedsHome {
 							f.emit(bytecode.OpSetHome, v, obj, 0)
@@ -294,7 +294,7 @@ func (f *fn) class(n *ast.Class, dst int32, name wtf8.String, hasName bool, name
 					} else {
 						s = v
 					}
-					staticPrivateAccessors.set(f.c.poll, &f.c.pacer, pname, len(staticPrivates))
+					staticPrivateAccessors.Set(f.c.poll, &f.c.pacer, pname, len(staticPrivates))
 					staticPrivates = poll.Append(f.c.poll, staticPrivates, staticPrivate{
 						key:    k,
 						getter: g,

@@ -110,6 +110,7 @@ func (fm *Formatter) localTime(t int64) localTime {
 		lt.numericMonth = d.Month
 	}
 	//ekuma:bounded-alloc fixed CLDR calendar ID and era name
+	//ekuma:bounded-stdlib calendar ID and era are canonical short identifiers
 	if e, ok := cldrEras[fm.cal.ID()+"/"+d.Era]; ok {
 		lt.era = e
 	} else if id := fm.cal.ID(); id == "chinese" || id == "dangi" {
@@ -559,6 +560,7 @@ func (fm *Formatter) leapMonth(lt localTime, ctx, width, v string) string {
 	if !ok {
 		return v
 	}
+	//ekuma:bounded-stdlib p is a CLDR leap-month pattern
 	return strings.Replace(p, "{0}", v, 1)
 }
 
@@ -612,6 +614,7 @@ func dayPeriodRulesOf(t locale.Tag) []dayPeriodRule {
 			var rules []dayPeriodRule
 			//ekuma:bounded-loop walks resolved available CLDR locale subtags and parses fixed CLDR day period rules
 			for r := range strings.SplitSeq(v, ";") {
+				//ekuma:bounded-stdlib r is a CLDR day-period rule string
 				f := strings.Fields(r)
 				rule := dayPeriodRule{
 					name: f[0],

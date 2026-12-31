@@ -131,6 +131,7 @@ func createCollator(cx *engine.ExecutionContext, locales, opts value.Value, shar
 				d, _ := collate.Defaults(locale.DataLocale(l), resolvedTyp)
 				vs := []string{d}
 				for _, v := range []string{"false", "lower", "upper"} {
+					//ekuma:bounded-stdlib v is one of "false", "lower", "upper"
 					if v != d {
 						vs = append(vs, v)
 					}

@@ -86,6 +86,7 @@ func equalLargeStringMode[P poll.Mode](p P, a, b wtf8.String) bool {
 		return false
 	}
 	if !poll.Enabled[P]() {
+		//ekuma:bounded-stdlib unpolled poll.Noop mode only
 		return a == b
 	}
 	return poll.EqualString(p, a, b)

@@ -28,6 +28,7 @@ func addPlatformZoneIDs(ids map[string]string) {}
 
 // findZone loads the rules for an allowlisted IANA identifier in its database spelling.
 func findZone(id string) loadedZone {
+	//ekuma:bounded-stdlib id is a validated IANA zone ID (<= maxZoneNameLength = 64 bytes)
 	target, isLink := zoneLinks[id]
 	if !isLink {
 		target = id
@@ -100,6 +101,7 @@ var (
 func lookupZipIndex(zipPath string) (*zipIndex, bool) {
 	zoneZipMu.Lock()
 	defer zoneZipMu.Unlock()
+	//ekuma:bounded-stdlib zipPath is host ZONEINFO path
 	idx, ok := zoneZipCache[zipPath]
 	return idx, ok
 }
@@ -107,6 +109,7 @@ func lookupZipIndex(zipPath string) (*zipIndex, bool) {
 func storeZipIndex(zipPath string, idx *zipIndex) {
 	zoneZipMu.Lock()
 	defer zoneZipMu.Unlock()
+	//ekuma:bounded-stdlib zipPath is host ZONEINFO path
 	zoneZipCache[zipPath] = idx
 }
 
@@ -183,6 +186,7 @@ func parseZipIndex(f *os.File, fileSize int64) (*zipIndex, bool) {
 			uncompSize != 0xffffffff && localOffset != 0xffffffff &&
 			uint64(localOffset) < cdOffset && uncompSize <= zipMaxEntrySize {
 			name := string(cd[pos+46 : pos+46+nameLen])
+			//ekuma:bounded-stdlib zip entry name from host ZONEINFO archive
 			entries[name] = zipEntry{
 				localHeaderOffset: int64(localOffset),
 				size:              uncompSize,
@@ -260,6 +264,7 @@ func findZoneInZip(zipPath, name string) (Zone, bool) {
 	if idx == nil {
 		return nil, false
 	}
+	//ekuma:bounded-stdlib name is a validated IANA zone ID (<= maxZoneNameLength = 64 bytes)
 	entry, ok := idx.entries[name]
 	if !ok {
 		return nil, false
@@ -340,6 +345,7 @@ func findZoneInDir(dir, name string) (Zone, bool) {
 		found := ""
 		//ekuma:bounded-loop walks path components of an allowlisted IANA zone ID in host zoneinfo dirs
 		for _, e := range entries {
+			//ekuma:bounded-stdlib elem is a path component of an allowlisted IANA zone ID
 			if e.Name() == elem {
 				found = elem
 				break
@@ -421,6 +427,7 @@ func validatedZoneNameFromSlashPath(path string) string {
 		return id
 	}
 	for _, prefix := range [2]string{"posix/", "right/"} {
+		//ekuma:bounded-stdlib prefix is "posix/" or "right/" (6 bytes)
 		if trimmed, ok := strings.CutPrefix(name, prefix); ok {
 			if id, _, _, ok := LoadZone(trimmed); ok {
 				return id

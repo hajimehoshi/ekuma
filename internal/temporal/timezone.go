@@ -153,10 +153,12 @@ func (z TimeZone) primaryID() string {
 
 // TimeZoneEquals implements TimeZoneEquals.
 func TimeZoneEquals(a, b TimeZone) bool {
+	//ekuma:bounded-stdlib canonical IANA zone or offset IDs (<= 64 bytes)
 	if a.ID() == b.ID() {
 		return true
 	}
 	if !a.isOffset && !b.isOffset {
+		//ekuma:bounded-stdlib canonical IANA zone primary IDs (<= 64 bytes)
 		return a.primaryID() == b.primaryID()
 	}
 	return false
@@ -237,6 +239,7 @@ func (z TimeZone) namedEpochNanoseconds(dt ISODateTime) []Int128 {
 	}
 	//ekuma:bounded-stdlib bounded to <= 2 IANA transition candidates
 	slices.SortFunc(result, Int128.Cmp)
+	//ekuma:bounded-stdlib bounded to <= 2 IANA transition candidates
 	return slices.CompactFunc(result, func(a, b Int128) bool { return a.Cmp(b) == 0 })
 }
 

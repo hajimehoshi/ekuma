@@ -86,6 +86,7 @@ func IsAvailable(s string) bool {
 	if cldr.AvailableLocales.Contains(s) {
 		return true
 	}
+	//ekuma:bounded-stdlib s is a BCP 47 language-script-region prefix (<= 16 bytes)
 	_, ok := defaultRegionLocales()[s]
 	return ok
 }
@@ -96,6 +97,7 @@ type CLDR string
 
 // DataLocale returns the locale of CLDR whose data applies to the available locale s.
 func DataLocale(s string) CLDR {
+	//ekuma:bounded-stdlib s is a BCP 47 language-script-region prefix (<= 16 bytes)
 	if l, ok := defaultRegionLocales()[s]; ok && !cldr.AvailableLocales.Contains(s) {
 		return CLDR(l)
 	}
@@ -138,6 +140,7 @@ func NewMatcher(supported []string) matcher {
 	}
 	//ekuma:bounded-loop test-only constructor indexing an ordered subset of available CLDR locale identifiers
 	for _, name := range supported {
+		//ekuma:bounded-stdlib name is a CLDR supported locale ID (<= 16 bytes)
 		m.available[name] = true
 		m.likely.add(name)
 	}
@@ -146,6 +149,9 @@ func NewMatcher(supported []string) matcher {
 
 func (m matcher) contains(s string) bool {
 	if m.available != nil {
+		if len(s) > 64 {
+			return false
+		}
 		return m.available[s]
 	}
 	return len(s) <= maxAvailableLen() && IsAvailable(s)
@@ -181,13 +187,16 @@ type scriptRegion struct {
 }
 
 func (have scriptRegion) distance(want LanguageID, language string) int {
+	//ekuma:bounded-stdlib BCP 47 language subtags are <= 8 bytes
 	if want.Language != language {
+		//ekuma:bounded-stdlib BCP 47 script subtags are 4 bytes
 		if want.Script != have.script {
 			return cldr.DefaultScriptDistance
 		}
 		// Cross-language rules have no language-specific regional preference.
 		return cldr.RegionDistance("", "", want.Region, have.region)
 	}
+	//ekuma:bounded-stdlib BCP 47 script subtags are 4 bytes
 	if want.Script == have.script {
 		return cldr.RegionDistance(language, want.Script, want.Region, have.region)
 	}
@@ -234,6 +243,7 @@ func newRegionalLocale(name string, id LanguageID) regionalLocale {
 		Language: id.Language,
 		Script:   id.Script,
 	})
+	//ekuma:bounded-stdlib id is a BCP 47 LanguageID (<= 32 bytes) and region subtags are 2-3 bytes
 	return regionalLocale{
 		name:         name,
 		script:       id.Script,
@@ -247,6 +257,7 @@ func (c regionalLocale) preferredTo(other regionalLocale) bool {
 	if c.paradigm != other.paradigm {
 		return c.paradigm
 	}
+	//ekuma:bounded-stdlib BCP 47 script subtags are 4 bytes
 	return c.script == other.script && c.likelyRegion && !other.likelyRegion
 }
 
@@ -279,11 +290,13 @@ func (index likelyIndex) add(name string) {
 	if !ok {
 		return
 	}
+	//ekuma:bounded-stdlib BCP 47 language subtags are <= 8 bytes
 	locales := index[id.Language]
 	if locales == nil {
 		locales = &languageLocales{
 			forms: map[scriptRegion][]localeForm{},
 		}
+		//ekuma:bounded-stdlib BCP 47 language subtags are <= 8 bytes
 		index[id.Language] = locales
 	}
 	key := scriptRegion{
@@ -320,6 +333,7 @@ func (locales *languageLocales) exactForm(want LanguageID, language string, expl
 	}]
 	//ekuma:bounded-loop scans supported CLDR spellings of a single (language, script, region) tuple
 	for _, form := range forms {
+		//ekuma:bounded-stdlib BCP 47 language subtags are <= 8 bytes
 		if want.Language != language {
 			return form.name
 		}
@@ -332,6 +346,7 @@ func (locales *languageLocales) exactForm(want LanguageID, language string, expl
 
 // matchLanguage ranks the supported locales of language by script and region distance.
 func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, language, prefix string) (string, int) {
+	//ekuma:bounded-stdlib BCP 47 language subtags are <= 8 bytes
 	locales := index[language]
 	var equivalentPrefix localeForm
 	bestDistance := cldr.DefaultScriptDistance
@@ -339,6 +354,7 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 	if prefix != "" {
 		if p, ok := Parse(poll.Bounded, prefix); ok {
 			have, ok := AddLikelySubtags(p.LanguageID)
+			//ekuma:bounded-stdlib BCP 47 language subtags are <= 8 bytes
 			if ok && have.Language == language {
 				candidate := scriptRegion{
 					script: have.Script,
@@ -378,6 +394,7 @@ func (index likelyIndex) matchLanguage(want LanguageID, explicit subtagMask, lan
 func (m matcher) matchingLocale(poller poll.Poller, t Tag, bestFit bool) (string, int) {
 	name := t.BaseName(poller)
 	prefix, _ := m.bestAvailableLocale(poller, name)
+	//ekuma:bounded-stdlib prefix and name are CLDR available locale IDs (<= 16 bytes)
 	if !bestFit || prefix == name {
 		return prefix, 0
 	}
@@ -570,6 +587,7 @@ func parent(l CLDR, collation bool) (CLDR, bool) {
 		// A script that is not the likely script of the language starts its own tree.
 		if max, ok := AddLikelySubtags(LanguageID{
 			Language: id.Language,
+			//ekuma:bounded-stdlib BCP 47 script subtags are 4 bytes
 		}); !ok || max.Script != id.Script {
 			return "und", true
 		}

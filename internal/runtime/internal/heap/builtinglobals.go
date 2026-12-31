@@ -157,6 +157,7 @@ func (r *RealmPart) pendingBuiltinGlobalName(name wtf8.String) (builtinGlobalSpe
 	if r.pendingGlobals[0]|r.pendingGlobals[1] == 0 || len(name) > maxBuiltinGlobalNameLen {
 		return builtinGlobalSpec{}, 0, false
 	}
+	//ekuma:bounded-stdlib guarded by len(name) <= maxBuiltinGlobalNameLen
 	id, ok := builtinGlobalByName[name]
 	if !ok || r.pendingGlobals[id>>6]&(1<<(id&63)) == 0 {
 		return builtinGlobalSpec{}, 0, false
@@ -173,6 +174,7 @@ func RealmIsCanonicalBuiltinGlobal(r *RealmPart, key *Object) bool {
 	if len(name) > maxBuiltinGlobalNameLen {
 		return false
 	}
+	//ekuma:bounded-stdlib guarded by len(name) <= maxBuiltinGlobalNameLen
 	id, ok := builtinGlobalByName[name]
 	return ok && r.canonicalGlobals[id>>6]&(1<<(id&63)) != 0
 }
@@ -198,6 +200,7 @@ func RealmClearCanonicalGlobal(r *RealmPart, key *Object) {
 	if len(name) > maxBuiltinGlobalNameLen {
 		return
 	}
+	//ekuma:bounded-stdlib guarded by len(name) <= maxBuiltinGlobalNameLen
 	if id, ok := builtinGlobalByName[name]; ok {
 		r.canonicalGlobals[id>>6] &^= 1 << (id & 63)
 	}

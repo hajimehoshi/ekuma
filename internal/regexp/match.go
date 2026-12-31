@@ -10,6 +10,7 @@ import (
 	"math/bits"
 	"slices"
 	"strings"
+	"unsafe"
 
 	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/unicode/unicodeversion"
@@ -245,6 +246,12 @@ func (m *Matcher) recordLastSubject(s wtf8.String) {
 	}
 }
 
+// sameStringIdentity reports whether a and b reference the same underlying string bytes
+// without scanning string contents.
+func sameStringIdentity(a, b wtf8.String) bool {
+	return len(a) == len(b) && (len(a) == 0 || unsafe.StringData(string(a)) == unsafe.StringData(string(b)))
+}
+
 func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, maxStart int, sticky bool) ([]int, error) {
 	prog := re.prog
 	m.s = s
@@ -254,7 +261,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 	m.poller = poller
 	if len(s) == 0 {
 		m.asciiS, m.ascii = s, true
-	} else if s != m.asciiS {
+	} else if !sameStringIdentity(s, m.asciiS) {
 		m.asciiS, m.ascii = s, m.isASCII(s)
 	}
 	if m.ascii && prog.noASCII {
@@ -867,7 +874,7 @@ func (m *Matcher) bytePos(u int) int {
 		return u
 	}
 	from := wtf8.Pos{}
-	if m.lastS == m.s {
+	if sameStringIdentity(m.lastS, m.s) {
 		from = m.last
 	}
 	p := m.seekPos(m.s, from, u)
@@ -921,7 +928,7 @@ func (m *Matcher) unitIndex(pos int) int {
 	}
 	s := m.s
 	p := wtf8.Pos{}
-	if m.lastS == s {
+	if sameStringIdentity(m.lastS, s) {
 		p = m.last
 		if p.Low {
 			p.Low = false
@@ -2739,6 +2746,7 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 			if m.steps -= n; m.steps <= 0 {
 				m.poll()
 			}
+			//ekuma:bounded-chunk n <= scanChunk (256 KiB) with m.steps charged above
 			if s[pos:pos+n] == s[start:end] {
 				return pos + n, true
 			}
@@ -2749,6 +2757,7 @@ func (m *Matcher) backref(prog *program, in *inst, pos int, uni bool) (int, bool
 			if m.steps -= chunk; m.steps <= 0 {
 				m.poll()
 			}
+			//ekuma:bounded-chunk chunk <= scanChunk (256 KiB) with m.steps charged above
 			if s[pos+off:pos+off+chunk] != s[start+off:start+off+chunk] {
 				return 0, false
 			}

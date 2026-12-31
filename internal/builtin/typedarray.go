@@ -1144,6 +1144,7 @@ func searchBits(b []byte, typ element.Type, bits uint64, from, to int, backward 
 			if from < to {
 				return -1
 			}
+			//ekuma:bounded-chunk chunked by PollChunk in typed array search
 			if i := bytes.LastIndexByte(b[to:from+1], byte(bits)); i >= 0 {
 				return to + i
 			}

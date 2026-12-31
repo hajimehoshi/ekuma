@@ -191,6 +191,7 @@ func (f *Format) Adjust(hc string, allowed ...string) *Format {
 		allow := false
 		//ekuma:bounded-loop iterates over 11 fixed ECMA-402 component names and allowed subset
 		for _, a := range allowed {
+			//ekuma:bounded-stdlib allowed hour cycle string is a 1-2 byte CLDR token
 			if a == n {
 				allow = true
 			}

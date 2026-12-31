@@ -245,6 +245,7 @@ func enumString(cx *engine.ExecutionContext, text value.Value, name string, valu
 	var pace poll.Pacer
 	for _, v := range values {
 		pace.Step(cx)
+		//ekuma:bounded-stdlib v is a short static Intl enum option
 		if string(raw) == v {
 			pace.Flush(cx)
 			return v

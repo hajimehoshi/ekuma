@@ -192,7 +192,7 @@ func (f *Func) MarkFusions(poller poll.Poller) {
 		if pc+2 < len(f.Code) && fusionTriple(f.Code[pc:pc+3], pc) {
 			first.Flags |= FlagFuseCompound
 		}
-		if first.Op == OpGetPropAdd && canSamePropGetPropAdd(f.Code, f.Keys, pc) {
+		if first.Op == OpGetPropAdd && canSamePropGetPropAdd(poller, f.Code, f.Keys, pc) {
 			first.Flags |= FlagSameProp
 		}
 		if first.Flags&FlagAccumulate != 0 && !canAccumulate(*first) {
@@ -408,12 +408,12 @@ func CanPromoteGetPropAdd(code []Instr, pc int) bool {
 
 // canSamePropGetPropAdd reports whether code[pc] is an [OpGetPropAdd] whose read key matches the
 // write key of its paired [OpSetProp].
-func canSamePropGetPropAdd(code []Instr, keys []wtf8.String, pc int) bool {
+func canSamePropGetPropAdd(poller poll.Poller, code []Instr, keys []wtf8.String, pc int) bool {
 	if !CanPromoteGetPropAdd(code, pc) || code[pc].Op != OpGetPropAdd {
 		return false
 	}
 	readKey, writeKey := int(code[pc].C), int(code[pc+2].B)
-	return readKey >= 0 && readKey < len(keys) && writeKey >= 0 && writeKey < len(keys) && keys[readKey] == keys[writeKey]
+	return readKey >= 0 && readKey < len(keys) && writeKey >= 0 && writeKey < len(keys) && poll.EqualString(poller, keys[readKey], keys[writeKey])
 }
 
 // WritesAUnconditionally reports whether code[pc] always writes register A on normal completion.

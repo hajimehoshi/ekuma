@@ -43,7 +43,7 @@ func (f *fn) leaveScope() {
 // declareLexical creates the let, const, class and function bindings of the scope s
 // in the current scope and instantiates the functions.
 func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
-	var funcs polledStrMap[string, *ast.Function]
+	var funcs poll.StringMap[string, *ast.Function]
 	var order []string
 	for _, d := range s.Decls {
 		f.c.step()
@@ -62,18 +62,18 @@ func (f *fn) declareLexical(s *ast.Scope, alwaysCheck bool) {
 			b.alwaysCheck = alwaysCheck
 			f.emit(bytecode.OpLoadTDZ, b.reg, 0, 0)
 		case ast.DeclFunction:
-			if _, ok := funcs.get(f.c.poll, &f.c.pacer, d.Name); !ok {
+			if _, ok := funcs.Get(f.c.poll, &f.c.pacer, d.Name); !ok {
 				order = poll.Append(f.c.poll, order, d.Name)
 				b := f.declare(d.Name, bindLet)
 				b.id = f.c.resolved.bindingOf(s, d.Name, false)
 			}
-			funcs.set(f.c.poll, &f.c.pacer, d.Name, d.Func)
+			funcs.Set(f.c.poll, &f.c.pacer, d.Name, d.Func)
 		}
 	}
 	for _, name := range order {
 		f.c.step()
 		b, _ := f.lookupLocal(name)
-		fnNode, _ := funcs.get(f.c.poll, &f.c.pacer, name)
+		fnNode, _ := funcs.Get(f.c.poll, &f.c.pacer, name)
 		f.closure(fnNode, b.reg, identWTF8(name))
 	}
 }
@@ -711,7 +711,7 @@ func (f *fn) annexBHoist(s *ast.FuncDecl) {
 		return
 	}
 	if f.eval != nil && !f.f.Strict {
-		if !f.eval.hoisted.has(f.c.poll, &f.c.pacer, name) {
+		if !f.eval.hoisted.Has(f.c.poll, &f.c.pacer, name) {
 			return
 		}
 		if f.eval.scope.VarDepth == 0 {
@@ -736,7 +736,7 @@ func (f *fn) annexBHoist(s *ast.FuncDecl) {
 // unless the top-level code found that the variable could not be declared.
 func (f *fn) setAnnexBGlobal(name string, src int32) {
 	j := -1
-	if r, ok := f.annexBRegs.get(f.c.poll, &f.c.pacer, name); ok {
+	if r, ok := f.annexBRegs.Get(f.c.poll, &f.c.pacer, name); ok {
 		j = f.emit(bytecode.OpJumpIfNot, 0, r, 0)
 	}
 	f.emit(bytecode.OpSetGlobal, src, f.key(identWTF8(name)), f.globalCache())
@@ -878,7 +878,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		if f.dynDepth(name) > 0 {
 			continue
 		}
-		if _, ok := f.hoistedUpvals.get(f.c.poll, &f.c.pacer, name); ok {
+		if _, ok := f.hoistedUpvals.Get(f.c.poll, &f.c.pacer, name); ok {
 			continue
 		}
 		// Check without side effects whether name resolves to a loop-invariant upvalue of f
@@ -907,7 +907,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 		} else {
 			f.emit(bytecode.OpGetUpval, reg, r.index, 0)
 		}
-		f.hoistedUpvals.set(f.c.poll, &f.c.pacer, name, reg)
+		f.hoistedUpvals.Set(f.c.poll, &f.c.pacer, name, reg)
 		hoisted = poll.Append(f.c.poll, hoisted, name)
 	}
 	return mark, hoisted
@@ -916,7 +916,7 @@ func (f *fn) hoistLoopUpvals(test ast.Expr, body ast.Stmt, update ast.Expr, test
 func (f *fn) unhoistLoopUpvals(mark int32, hoisted []string) {
 	for _, name := range hoisted {
 		f.c.step()
-		f.hoistedUpvals.delete(f.c.poll, &f.c.pacer, name)
+		f.hoistedUpvals.Delete(f.c.poll, &f.c.pacer, name)
 	}
 	f.free(mark)
 }
@@ -933,7 +933,7 @@ func (f *fn) evalsUnconditionally(e ast.Expr, name string) bool {
 			e = x.Left
 		case *ast.BinaryExpr:
 			if f.inert(x.Left) {
-				if id, ok := x.Left.(*ast.Identifier); ok && id.Name == name {
+				if id, ok := x.Left.(*ast.Identifier); ok && poll.EqualString(f.c.poll, id.Name, name) {
 					return true
 				}
 				e = x.Right

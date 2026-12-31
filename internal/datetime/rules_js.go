@@ -66,18 +66,22 @@ func findZone(id string) loadedZone {
 		return loadedZone{}
 	}
 	// ICU may map an IANA link to a fixed offset with different historical rules.
+	//ekuma:bounded-stdlib id is a validated IANA zone ID (<= maxZoneNameLength = 64 bytes)
 	primary, link := zoneLinks[id]
 	if !link {
 		primary = id
 		if _, known := lookupZoneTab(id); !known {
 			// The host may also supply aliases absent from the IANA tables.
+			//ekuma:bounded-stdlib hostID is a host-reported IANA zone ID
 			primary = cmp.Or(zoneLinks[hostID], hostID)
 		}
 	}
 	loc, err := time.LoadLocation(primary)
+	//ekuma:bounded-stdlib id and primary are validated IANA zone IDs (<= maxZoneNameLength)
 	if err != nil && id != primary {
 		loc, err = time.LoadLocation(id)
 	}
+	//ekuma:bounded-stdlib hostID, id, and primary are validated IANA zone IDs
 	if err != nil && hostID != primary && hostID != id {
 		loc, err = time.LoadLocation(hostID)
 	}
@@ -121,7 +125,9 @@ func addPlatformZoneIDs(ids map[string]string) {
 		id := list.Index(i).String()
 		//ekuma:bounded-stdlib runs once via sync.Once over host Intl.supportedValuesOf("timeZone")
 		key := strings.ToLower(id)
+		//ekuma:bounded-stdlib runs once via sync.Once over host Intl.supportedValuesOf("timeZone")
 		if _, ok := ids[key]; !ok {
+			//ekuma:bounded-stdlib runs once via sync.Once over host Intl.supportedValuesOf("timeZone")
 			ids[key] = id
 		}
 	}

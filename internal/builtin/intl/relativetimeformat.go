@@ -114,6 +114,7 @@ func (rtf *relativeTimeFormatData) partition(cx *engine.ExecutionContext, value 
 	var out []relativeTimePart
 	//ekuma:bounded-loop substitutes formatted float64 parts into fixed CLDR relative-time pattern
 	for pattern != "" {
+		//ekuma:bounded-stdlib fixed CLDR relative-time pattern
 		before, after, ok := strings.Cut(pattern, "{0}")
 		if before != "" {
 			out = append(out, relativeTimePart{typ: "literal", value: wtf8.OwnedBackedString(before)})
@@ -221,6 +222,7 @@ func (p relTimePatterns) pattern(past bool, category string) string {
 		tense = "p"
 	}
 	//ekuma:bounded-alloc CLDR relative-time key (<= 16 bytes)
+	//ekuma:bounded-stdlib category is a CLDR plural category name (<= 5 bytes)
 	if v, ok := locale.LookupField(cldr.RelativeTimeData, p.locale, p.prefix+tense+relTimePluralLetters[category]); ok {
 		return v
 	}

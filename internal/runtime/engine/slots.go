@@ -135,6 +135,7 @@ func (cx *ExecutionContext) ObjectTagString(tag wtf8.String) heap.Value {
 		}
 		// Slice the freshly concatenated string so the map key never retains a foreign
 		// realm's inline text object or an external parent string backing buffer.
+		//ekuma:bounded-stdlib guarded by len(tag) <= objectTagMaxLen
 		m[s[8:len(s)-1]] = v
 	}
 	return v

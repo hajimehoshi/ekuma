@@ -207,10 +207,10 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 
 	// The import and export entries, as ParseModule computes them.
 	var reqs moduleRequests
-	var imports polledStrMap[string, bytecode.ImportEntry]
-	var namespaces polledStrMap[string, int32]
-	var deferredNamespaces polledStrMap[string, int32]
-	var sources polledStrMap[string, int32]
+	var imports poll.StringMap[string, bytecode.ImportEntry]
+	var namespaces poll.StringMap[string, int32]
+	var deferredNamespaces poll.StringMap[string, int32]
+	var sources poll.StringMap[string, int32]
 	type exportEntry struct {
 		name  string
 		local string
@@ -237,11 +237,11 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 					m.Bindings[b.reg].Request = r
 					switch kind {
 					case bytecode.ModuleNamespace:
-						namespaces.set(c.poll, &c.pacer, sp.Local.Name, r)
+						namespaces.Set(c.poll, &c.pacer, sp.Local.Name, r)
 					case bytecode.ModuleDeferredNamespace:
-						deferredNamespaces.set(c.poll, &c.pacer, sp.Local.Name, r)
+						deferredNamespaces.Set(c.poll, &c.pacer, sp.Local.Name, r)
 					case bytecode.ModuleSource:
-						sources.set(c.poll, &c.pacer, sp.Local.Name, r)
+						sources.Set(c.poll, &c.pacer, sp.Local.Name, r)
 					}
 				default:
 					name := "default"
@@ -253,7 +253,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 						ImportName: name,
 						Binding:    b.reg,
 					}
-					imports.set(c.poll, &c.pacer, sp.Local.Name, e)
+					imports.Set(c.poll, &c.pacer, sp.Local.Name, e)
 					m.Imports = poll.Append(c.poll, m.Imports, e)
 				}
 			}
@@ -317,7 +317,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	}
 	for _, e := range locals {
 		c.step()
-		if ie, ok := imports.get(c.poll, &c.pacer, e.local); ok {
+		if ie, ok := imports.Get(c.poll, &c.pacer, e.local); ok {
 			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
 				Name:       e.name,
 				Request:    ie.Request,
@@ -325,7 +325,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			})
 			continue
 		}
-		if r, ok := namespaces.get(c.poll, &c.pacer, e.local); ok {
+		if r, ok := namespaces.Get(c.poll, &c.pacer, e.local); ok {
 			// Per ECMA-262 ParseModule (tc39/ecma262#3710), re-exporting an imported
 			// namespace object is an indirect export (unambiguous across export *), even
 			// though older engines such as Node/V8 or QuickJS may treat it as a local export.
@@ -336,7 +336,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			})
 			continue
 		}
-		if r, ok := deferredNamespaces.get(c.poll, &c.pacer, e.local); ok {
+		if r, ok := deferredNamespaces.Get(c.poll, &c.pacer, e.local); ok {
 			// Per ECMA-262 ParseModule and proposal-defer-import-eval, re-exporting a
 			// deferred namespace import is an indirect export (unambiguous across export *).
 			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{
@@ -346,7 +346,7 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 			})
 			continue
 		}
-		if r, ok := sources.get(c.poll, &c.pacer, e.local); ok {
+		if r, ok := sources.Get(c.poll, &c.pacer, e.local); ok {
 			// Per ECMA-262 Source Phase Imports and tc39/ecma262#3710, re-exporting an
 			// imported module source is an indirect export (unambiguous across export *).
 			m.IndirectExports = poll.Append(c.poll, m.IndirectExports, bytecode.IndirectExport{

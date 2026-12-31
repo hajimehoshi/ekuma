@@ -1151,6 +1151,7 @@ func (t *rejectionTracker) remove(poller poll.Poller, p *heap.Object) {
 		}
 		t.promises[i] = nil
 	} else {
+		//ekuma:bounded-stdlib t.index is nil only while len(t.promises) <= smallRejections
 		i := slices.Index(t.promises, p)
 		if i < 0 {
 			return

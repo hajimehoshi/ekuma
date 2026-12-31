@@ -44,17 +44,17 @@ func CompileEval(poller poll.Poller, prog *ast.Program, file string, scope *byte
 // evalOuter is what the eval code being compiled sees of its call site.
 type evalOuter struct {
 	scope *bytecode.EvalScope
-	vars  polledStrMap[string, *bytecode.EvalVar]
+	vars  poll.StringMap[string, *bytecode.EvalVar]
 
 	// binds holds the bindings that stand for the variables of the call site.
-	binds polledStrMap[string, *binding]
+	binds poll.StringMap[string, *binding]
 
 	// varBinds holds bindings for variable-environment slots that differ from binds because a
 	// catch parameter shadows them.
-	varBinds polledStrMap[string, *binding]
+	varBinds poll.StringMap[string, *binding]
 
 	// hoisted holds the names of the block-level functions that are also var-scoped.
-	hoisted polledStrSet[string]
+	hoisted poll.StringSet[string]
 
 	// callerEnvNode caches the EvalBindings chain representing this eval's call site for
 	// nested direct evals inside this eval code.
@@ -90,7 +90,7 @@ func isStaticEvalName(name string) bool {
 const maxEvalEnvDepth = 1 << 20
 
 // flattenEvalBindings populates vars by walking the parent-linked EvalBindings chain of es.
-func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars *polledStrMap[string, *bytecode.EvalVar]) {
+func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars *poll.StringMap[string, *bytecode.EvalVar]) {
 	var envDepth uint32
 	sameFunc := true
 	inner := true
@@ -137,7 +137,7 @@ func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars *polledStrMap
 				vEnvDepth = envDepth
 			}
 
-			if existing, ok := vars.get(c.poll, &c.pacer, v.Name); ok {
+			if existing, ok := vars.Get(c.poll, &c.pacer, v.Name); ok {
 				existing.BlocksVar = existing.BlocksVar || blocksVar
 				if inVarEnv {
 					existing.InVarEnv = true
@@ -180,7 +180,7 @@ func flattenEvalBindings(c *compiler, es *bytecode.EvalScope, vars *polledStrMap
 					evVar.VarCheck = v.Check
 				}
 			}
-			vars.set(c.poll, &c.pacer, v.Name, &evVar)
+			vars.Set(c.poll, &c.pacer, v.Name, &evVar)
 		}
 		if sameFunc && es.HasVarEnv && node.IsVarEnv {
 			inner = false
@@ -273,18 +273,18 @@ func (e *evalOuter) callerEnvBindings(c *compiler) *bytecode.EvalBindings {
 
 // resolve finds the variable name of the call site for the eval code f, as an upvalue of f.
 func (e *evalOuter) resolve(f *fn, name string) (ref, bool) {
-	v, ok := e.vars.get(f.c.poll, &f.c.pacer, name)
+	v, ok := e.vars.Get(f.c.poll, &f.c.pacer, name)
 	if !ok {
 		return ref{}, false
 	}
-	b, _ := e.binds.get(f.c.poll, &f.c.pacer, name)
+	b, _ := e.binds.Get(f.c.poll, &f.c.pacer, name)
 	if b == nil {
 		b = &binding{
 			name: name,
 			kind: evalBindKinds[v.Kind],
 			tdz:  v.Check,
 		}
-		e.binds.set(f.c.poll, &f.c.pacer, name, b)
+		e.binds.Set(f.c.poll, &f.c.pacer, name, b)
 	}
 	if i, ok := f.upvalIndex(b); ok {
 		return ref{
@@ -306,21 +306,21 @@ func (e *evalOuter) resolve(f *fn, name string) (ref, bool) {
 
 // resolveVarEnv finds the variable-environment binding for name at the call site as an upvalue of f.
 func (e *evalOuter) resolveVarEnv(f *fn, name string) (ref, bool) {
-	v, ok := e.vars.get(f.c.poll, &f.c.pacer, name)
+	v, ok := e.vars.Get(f.c.poll, &f.c.pacer, name)
 	if !ok || !v.InVarEnv {
 		return ref{}, false
 	}
 	if v.VarLocal == v.Local && v.VarIndex == v.Index && v.VarEnvDepth == v.EnvDepth {
 		return e.resolve(f, name)
 	}
-	b, _ := e.varBinds.get(f.c.poll, &f.c.pacer, name)
+	b, _ := e.varBinds.Get(f.c.poll, &f.c.pacer, name)
 	if b == nil {
 		b = &binding{
 			name: name,
 			kind: bindVar,
 			tdz:  v.VarCheck,
 		}
-		e.varBinds.set(f.c.poll, &f.c.pacer, name, b)
+		e.varBinds.Set(f.c.poll, &f.c.pacer, name, b)
 	}
 	if i, ok := f.upvalIndex(b); ok {
 		return ref{
@@ -715,7 +715,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	} else {
 		for i := range es.Vars {
 			c.step()
-			ev.vars.set(c.poll, &c.pacer, es.Vars[i].Name, &es.Vars[i])
+			ev.vars.Set(c.poll, &c.pacer, es.Vars[i].Name, &es.Vars[i])
 		}
 	}
 	f.eval = ev
@@ -728,7 +728,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	f.anyMutated = prog.Scope.ContainsDirectEval
 
 	// The eval code of an indirect eval sees no call site, and its this is the one it is called with.
-	if _, ok := ev.vars.get(c.poll, &c.pacer, "this"); !ok {
+	if _, ok := ev.vars.Get(c.poll, &c.pacer, "this"); !ok {
 		this := f.declare("this", bindPseudo)
 		f.emit(bytecode.OpLoadThis, this.reg, 0, 0)
 	}
@@ -741,29 +741,29 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 	// environment of the call site.
 	strict := prog.Strict
 	var varNames []string
-	var varSet polledStrSet[string]
+	var varSet poll.StringSet[string]
 	var lexicals []*binding
 	// annexBOnly holds the hoisted names of block-level functions that are not also var names.
-	var annexBOnly polledStrSet[string]
+	var annexBOnly poll.StringSet[string]
 	for _, d := range prog.Scope.Decls {
 		c.step()
 		switch d.Kind {
 		case ast.DeclVar:
 			varNames = poll.Append(c.poll, varNames, d.Name)
-			varSet.add(c.poll, &c.pacer, d.Name)
+			varSet.Add(c.poll, &c.pacer, d.Name)
 		case ast.DeclAnnexBVar:
 			if strict {
 				break
 			}
 			// A catch parameter does not stop the hoisting (Annex B.3.4).
-			if v, ok := ev.vars.get(c.poll, &c.pacer, d.Name); ok && v.BlocksVar {
+			if v, ok := ev.vars.Get(c.poll, &c.pacer, d.Name); ok && v.BlocksVar {
 				break
 			}
-			ev.hoisted.add(c.poll, &c.pacer, d.Name)
-			if !varSet.has(c.poll, &c.pacer, d.Name) {
-				annexBOnly.add(c.poll, &c.pacer, d.Name)
+			ev.hoisted.Add(c.poll, &c.pacer, d.Name)
+			if !varSet.Has(c.poll, &c.pacer, d.Name) {
+				annexBOnly.Add(c.poll, &c.pacer, d.Name)
 				varNames = poll.Append(c.poll, varNames, d.Name)
-				varSet.add(c.poll, &c.pacer, d.Name)
+				varSet.Add(c.poll, &c.pacer, d.Name)
 			}
 		case ast.DeclFunction:
 		case ast.DeclLet, ast.DeclConst, ast.DeclClass:
@@ -787,7 +787,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 			if d.Kind != ast.DeclVar && d.Kind != ast.DeclFunction {
 				continue
 			}
-			if v, ok := ev.vars.get(c.poll, &c.pacer, d.Name); ok && v.BlocksVar {
+			if v, ok := ev.vars.Get(c.poll, &c.pacer, d.Name); ok && v.BlocksVar {
 				c.failAt(d.Pos, "identifier '%s' has already been declared", d.Name)
 			}
 		}
@@ -813,7 +813,7 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		for _, name := range funcOrder {
 			c.step()
 			fb, _ := f.lookupLocal(name)
-			fnNode, _ := funcs.get(c.poll, &c.pacer, name)
+			fnNode, _ := funcs.Get(c.poll, &c.pacer, name)
 			f.closure(fnNode, fb.reg, identWTF8(name))
 		}
 	case es.VarDepth == 0:
@@ -826,20 +826,20 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		for _, name := range funcOrder {
 			c.step()
 			t := f.newReg()
-			fnNode, _ := funcs.get(c.poll, &c.pacer, name)
+			fnNode, _ := funcs.Get(c.poll, &c.pacer, name)
 			f.closure(fnNode, t, identWTF8(name))
 			f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(name)), bytecode.GlobalVarFunc|bytecode.GlobalVarDeletable, t)
 			f.free(t)
 		}
 		for _, name := range varNames {
 			c.step()
-			if _, ok := funcs.get(c.poll, &c.pacer, name); !ok && !annexBOnly.has(c.poll, &c.pacer, name) {
+			if _, ok := funcs.Get(c.poll, &c.pacer, name); !ok && !annexBOnly.Has(c.poll, &c.pacer, name) {
 				f.emit(bytecode.OpDeclareGlobalVar, f.key(identWTF8(name)), bytecode.GlobalVarDeletable, -1)
 			}
 		}
 		for _, name := range varNames {
 			c.step()
-			if _, ok := funcs.get(c.poll, &c.pacer, name); !ok && annexBOnly.has(c.poll, &c.pacer, name) {
+			if _, ok := funcs.Get(c.poll, &c.pacer, name); !ok && annexBOnly.Has(c.poll, &c.pacer, name) {
 				f.declareAnnexBGlobal(name, bytecode.GlobalVarDeletable)
 			}
 		}
@@ -852,17 +852,17 @@ func (c *compiler) compileEval(es *bytecode.EvalScope) *bytecode.Func {
 		for _, name := range funcOrder {
 			c.step()
 			t := f.newReg()
-			fnNode, _ := funcs.get(c.poll, &c.pacer, name)
+			fnNode, _ := funcs.Get(c.poll, &c.pacer, name)
 			f.closure(fnNode, t, identWTF8(name))
 			f.storeEvalVar(name, t)
 			f.free(t)
 		}
 		for _, name := range varNames {
 			c.step()
-			if _, ok := funcs.get(c.poll, &c.pacer, name); ok {
+			if _, ok := funcs.Get(c.poll, &c.pacer, name); ok {
 				continue
 			}
-			if v, ok := ev.vars.get(c.poll, &c.pacer, name); ok && v.InVarEnv {
+			if v, ok := ev.vars.Get(c.poll, &c.pacer, name); ok && v.InVarEnv {
 				continue
 			}
 			f.emit(bytecode.OpDeclareEvalVar, f.key(identWTF8(name)), es.VarDepth, -1)

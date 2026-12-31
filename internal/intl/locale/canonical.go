@@ -20,6 +20,7 @@ const maxAliasSteps = 16
 
 // parseReplacement parses the replacement of an alias rule, ignoring a private use part.
 func parseReplacement(s string) LanguageID {
+	//ekuma:bounded-stdlib s is a CLDR alias replacement tag
 	s, _, _ = strings.Cut(s, "-x-")
 	t, ok := Parse(poll.Bounded, s)
 	if !ok {
@@ -113,6 +114,7 @@ func replaceCompoundAlias(poller poll.Poller, id *LanguageID) bool {
 	var variants []string
 	for _, v := range id.Variants {
 		pacer.Step(poller)
+		//ekuma:bounded-stdlib v is a BCP 47 variant subtag (4-8 bytes)
 		if _, ok := aliased[v]; ok {
 			//ekuma:bounded-alloc BCP 47 language (<= 8 bytes) and variant (<= 8 bytes) subtags
 			if id.Language != "und" && replaceLanguageAlias(poller, id, id.Language+"-"+v) {
@@ -150,6 +152,7 @@ func replaceAliases(poller poll.Poller, id *LanguageID) {
 		}
 		if id.Region != "" {
 			if r, ok := cldr.TerritoryAliases.Lookup(id.Region); ok {
+				//ekuma:bounded-stdlib r is a CLDR territory alias replacement list
 				id.Region = replacementRegion(*id, strings.Fields(r))
 				continue
 			}
@@ -222,6 +225,7 @@ func canonicalValue(key, v string) string {
 	switch key {
 	case "rg", "sd":
 		if r, ok := cldr.SubdivisionAliases.Lookup(v); ok {
+			//ekuma:bounded-stdlib r is a CLDR alias replacement value
 			v, _, _ = strings.Cut(r, " ")
 			if len(v) == 2 || len(v) == 3 {
 				//ekuma:bounded-alloc 2-3 byte subdivision region code plus "zzzz"
@@ -332,6 +336,7 @@ func cloneStrings(poller poll.Poller, s []string) []string {
 // compactStrings is slices.Compact with periodic polling for long slices.
 func compactStrings(poller poll.Poller, s []string) []string {
 	if poller == nil || len(s) < poll.WorkThreshold {
+		//ekuma:bounded-chunk slice length below poll.WorkThreshold or unpolled
 		return slices.Compact(s)
 	}
 	if len(s) <= sortChunk {
@@ -342,7 +347,7 @@ func compactStrings(poller poll.Poller, s []string) []string {
 	var pacer poll.Pacer
 	for i := 1; i < len(s); i++ {
 		pacer.Step(poller)
-		if s[i] != s[i-1] {
+		if !poll.EqualString(poller, s[i], s[i-1]) {
 			s[k] = s[i]
 			k++
 		}

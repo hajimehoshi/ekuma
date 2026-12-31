@@ -81,6 +81,7 @@ func (v *UnicodeVersion) UnmarshalText(text []byte) error {
 	if !ok {
 		return fmt.Errorf("ekuma: invalid Unicode version %q", string(text))
 	}
+	//ekuma:bounded-stdlib len(text) <= len("255.255.255") (11 bytes)
 	b, c, ok := bytes.Cut(rest, []byte{'.'})
 	//ekuma:bounded-stdlib len(text) <= len("255.255.255") (11 bytes)
 	if !ok || bytes.IndexByte(c, '.') >= 0 {

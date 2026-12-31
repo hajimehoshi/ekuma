@@ -250,6 +250,7 @@ func BoundariesASCII(poller poll.Poller, ver unicodeversion.Version, g Granulari
 
 func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, g Granularity, rs []rune, locale string) []Boundary {
 	table, meta := propertiesTable(ver)
+	//ekuma:bounded-stdlib locale is a canonical CLDR data locale ID (<= 16 bytes)
 	language, _, _ := strings.Cut(locale, "-")
 	greekSentence := g == Sentence && language == "el"
 	var dictionaryWords bool
@@ -290,6 +291,7 @@ func appendBoundaries(poller poll.Poller, ver unicodeversion.Version, bs []Bound
 
 func appendBoundariesASCII(poller poll.Poller, ver unicodeversion.Version, bs []Boundary, g Granularity, s string, locale string) []Boundary {
 	table, meta := propertiesTable(ver)
+	//ekuma:bounded-stdlib locale is a canonical CLDR data locale ID (<= 16 bytes)
 	language, _, _ := strings.Cut(locale, "-")
 	greekSentence := g == Sentence && language == "el"
 	var dp poll.Pacer

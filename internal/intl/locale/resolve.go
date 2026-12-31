@@ -64,6 +64,7 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 		if v, ok := request.Keyword(k.Key); ok {
 			switch {
 			case v != "":
+				//ekuma:bounded-stdlib values is a bounded list of CLDR extension values
 				if idx := slices.Index(values, v); idx >= 0 {
 					canon := values[idx]
 					value = canon
@@ -88,6 +89,7 @@ func ResolveLocale(poller poll.Poller, requested []string, defaultLocale string,
 					o = "true"
 				}
 			}
+			//ekuma:bounded-stdlib values is a bounded list of CLDR extension values
 			if idx := slices.Index(values, o); o != value && idx >= 0 {
 				value = values[idx]
 				keyword = nil

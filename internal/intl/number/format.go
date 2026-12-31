@@ -517,6 +517,7 @@ func (f *Formatter) setMiddle(r *formatted, approximately bool, compactPattern s
 	p := f.standard
 	useCompact := compactPattern != "" && !isOnlyZeros(compactPattern)
 	if useCompact {
+		//ekuma:bounded-stdlib compactPattern is a CLDR compact number pattern
 		if cached, ok := f.compactPatterns[compactPattern]; ok {
 			p = cached
 		} else {
@@ -530,6 +531,7 @@ func (f *Formatter) setMiddle(r *formatted, approximately bool, compactPattern s
 			if f.compactPatterns == nil {
 				f.compactPatterns = map[string]*pattern{}
 			}
+			//ekuma:bounded-stdlib compactPattern is a CLDR compact number pattern
 			f.compactPatterns[compactPattern] = p
 		}
 	}
@@ -626,8 +628,10 @@ func (f *Formatter) isBidiControl(r rune) bool {
 // appendAffixParts appends s as a part of type typ with its leading and trailing
 // literal characters in separate parts.
 func appendAffixParts(parts []Part, typ, s string, isLiteral func(rune) bool) []Part {
+	//ekuma:bounded-stdlib s is a CLDR number affix string
 	trimmed := strings.TrimLeftFunc(s, isLiteral)
 	lead := s[:len(s)-len(trimmed)]
+	//ekuma:bounded-stdlib trimmed is a CLDR number affix string
 	core := strings.TrimRightFunc(trimmed, isLiteral)
 	trail := trimmed[len(core):]
 	for _, p := range []Part{{
@@ -664,6 +668,7 @@ func (f *Formatter) setOuter(poller poll.Poller, r *formatted, category string) 
 	r.hasOuter = true
 	if f.o.Style == "unit" {
 		p := f.unitPattern(category)
+		//ekuma:bounded-stdlib p is a CLDR number pattern
 		before, after, ok := strings.Cut(p, "{0}")
 		r.omitsNumber = !ok
 		isUnitLiteral := func(r rune) bool {
@@ -688,6 +693,7 @@ func (f *Formatter) setOuter(poller poll.Poller, r *formatted, category string) 
 			name = f.o.Currency
 		}
 	}
+	//ekuma:bounded-stdlib p is a CLDR number pattern
 	before, after, ok := strings.Cut(p, "{0}")
 	r.omitsNumber = !ok
 	r.outerPrefix = currencyNameParts(before, name)
@@ -698,6 +704,7 @@ func (f *Formatter) setOuter(poller poll.Poller, r *formatted, category string) 
 // stands for the currency name.
 func currencyNameParts(s, name string) []Part {
 	var parts []Part
+	//ekuma:bounded-stdlib s is a CLDR currency name pattern
 	before, after, ok := strings.Cut(s, "{1}")
 	if before != "" {
 		parts = append(parts, Part{
@@ -735,6 +742,7 @@ func (f *Formatter) unitPattern(category string) string {
 	if p, ok := f.d.plural(cldr.UnitData, w+u+".", category); ok {
 		return p
 	}
+	//ekuma:bounded-stdlib u is a sanctioned ECMA-402 unit identifier (<= 64 bytes)
 	num, den, ok := strings.Cut(u, "-per-")
 	if !ok {
 		//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
@@ -748,6 +756,7 @@ func (f *Formatter) unitPattern(category string) string {
 	}
 	//ekuma:bounded-alloc fixed ECMA-402 sanctioned unit identifier
 	if per, ok := f.d.lookup(cldr.UnitData, w+den+".p"); ok {
+		//ekuma:bounded-stdlib per and p are CLDR unit patterns
 		return strings.Replace(per, "{0}", p, 1)
 	}
 	compound, ok := f.d.lookup(cldr.UnitData, w+"/")
@@ -761,6 +770,7 @@ func (f *Formatter) unitPattern(category string) string {
 	}
 	//ekuma:bounded-stdlib trims short CLDR unit pattern
 	name = strings.TrimSpace(strings.Replace(name, "{0}", "", 1))
+	//ekuma:bounded-stdlib compound, p, and name are CLDR unit patterns
 	return strings.Replace(strings.Replace(compound, "{0}", p, 1), "{1}", name, 1)
 }
 
@@ -823,7 +833,14 @@ func (f *Formatter) writeTransliterated(poller poll.Poller, b *poll.StringBuilde
 // makes the integer digits and their group separators one part. maxBytes and maxParts bound the
 // output size and part count. poller, which may be nil, is called now and then during a long number.
 func (f *Formatter) digitParts(poller poll.Poller, text wtf8.BackedString, joined bool, maxBytes, maxParts int) ([]Part, bool) {
-	intDigits, frac, hasFrac := strings.Cut(text.Str, ".")
+	var intDigits, frac string
+	var hasFrac bool
+	//ekuma:bounded-wtf8 formatted decimal string contains only ASCII digits and '.'
+	if dot := wtf8.IndexByte(poller, wtf8.String(text.Str), '.'); dot >= 0 {
+		intDigits, frac, hasFrac = text.Str[:dot], text.Str[dot+1:], true
+	} else {
+		intDigits = text.Str
+	}
 	var parts []Part
 	// Both single values and range endpoints expose these slices independently.
 	appendDigits := func(typ, digits string) {
@@ -1090,6 +1107,7 @@ func (f *Formatter) FormatLimited(poller poll.Poller, x Decimal, maxBytes, maxPa
 // symbols, digits, and standard decimal pattern when o shares f's Locale and
 // NumberingSystem with standard notation and "decimal" or "unit" style.
 func (f *Formatter) FormatWithOptions(poller poll.Poller, o *Options, x Decimal) []Part {
+	//ekuma:bounded-stdlib Locale and NumberingSystem are canonical CLDR identifiers
 	if o.Locale != f.o.Locale || o.NumberingSystem != f.o.NumberingSystem ||
 		o.Notation != "standard" || f.o.Notation != "standard" ||
 		(o.Style != "decimal" && o.Style != "unit") ||

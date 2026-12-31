@@ -4,7 +4,6 @@
 package intl
 
 import (
-	"slices"
 	"strings"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
@@ -284,16 +283,27 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 	// MakeLocaleRecord.
 	if len(kws) > 0 {
 		t.HasUnicode = true
-		//ekuma:bounded-stdlib bounded subtag options (<= 4 chars) and small keyword slice
-		t.Keywords = slices.Clone(t.Keywords)
+		dst := poll.MakeSliceCap[locale.Keyword](cx, len(t.Keywords), len(t.Keywords)+len(kws))
+		poll.Copy(cx, dst, t.Keywords)
+		t.Keywords = dst
+		var pacer poll.Pacer
 		//ekuma:bounded-loop merges at most 7 Intl.Locale option keywords into tag
 		for _, k := range kws {
-			if i := slices.IndexFunc(t.Keywords, func(e locale.Keyword) bool { return e.Key == k.Key }); i >= 0 {
-				t.Keywords[i] = k
-			} else {
-				t.Keywords = append(t.Keywords, k)
+			found := false
+			for i := range t.Keywords {
+				pacer.Step(cx)
+				//ekuma:bounded-stdlib BCP 47 Unicode extension keys are 2 ASCII bytes
+				if t.Keywords[i].Key == k.Key {
+					t.Keywords[i] = k
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Keywords = poll.Append(cx, t.Keywords, k)
 			}
 		}
+		pacer.Flush(cx)
 	}
 	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx))))
 }

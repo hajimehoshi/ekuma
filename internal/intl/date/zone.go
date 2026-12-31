@@ -51,14 +51,17 @@ func countryOf(id string) (country string, primary bool) {
 			countryZones[c]++
 		}
 	})
+	//ekuma:bounded-stdlib id is a validated IANA zone ID (<= 64 bytes)
 	country = zoneCountries[id]
 	if country == "" {
 		return "", false
 	}
+	//ekuma:bounded-stdlib country is a 2-byte ISO 3166 region code
 	if countryZones[country] == 1 {
 		return country, true
 	}
 	p, _ := cldr.PrimaryZones.Lookup(country)
+	//ekuma:bounded-stdlib p and id are IANA zone IDs (<= 64 bytes)
 	return country, p == id
 }
 
@@ -76,13 +79,16 @@ func metazoneOf(id string, sec int64) metazone {
 	}
 	//ekuma:bounded-loop scans fixed CLDR metazone usage intervals for a single time zone
 	for u := range strings.SplitSeq(v, ";") {
+		//ekuma:bounded-stdlib u is a CLDR metazone usage entry
 		name, rest, _ := strings.Cut(u, " ")
+		//ekuma:bounded-stdlib rest is a CLDR metazone usage entry
 		fromStr, rest, _ := strings.Cut(rest, " ")
 		if fromStr != "" {
 			if from, _ := strconv.ParseInt(fromStr, 10, 64); sec < from {
 				continue
 			}
 		}
+		//ekuma:bounded-stdlib rest is a CLDR metazone usage entry
 		toStr, rest, hasOffsets := strings.Cut(rest, " ")
 		if toStr != "" {
 			if to, _ := strconv.ParseInt(toStr, 10, 64); sec >= to {
@@ -93,6 +99,7 @@ func metazoneOf(id string, sec int64) metazone {
 			name: name,
 		}
 		if hasOffsets {
+			//ekuma:bounded-stdlib rest is a CLDR metazone usage entry
 			stdStr, dstStr, hasDst := strings.Cut(rest, " ")
 			if hasDst {
 				mz.standard, _ = strconv.ParseInt(stdStr, 10, 64)
@@ -204,6 +211,7 @@ func (z *zoneFormatter) initGMT() {
 	if hf == "" {
 		hf = "+HH:mm;-HH:mm"
 	}
+	//ekuma:bounded-stdlib hf is a CLDR GMT hour format pattern
 	pos, neg, _ := strings.Cut(hf, ";")
 	z.gmtPos = parsePattern(pos)
 	z.gmtNeg = parsePattern(neg)
@@ -246,6 +254,7 @@ func (z *zoneFormatter) gmt(offset int64, short bool) string {
 			seenH = false
 			if short && m == 0 && s == 0 {
 				// The short format leaves out zero minutes with their separator.
+				//ekuma:bounded-stdlib formatted GMT offset is <= 16 bytes
 				return z.wrapGMT(strings.TrimSuffix(b.String(), sep.String()))
 			}
 			b.WriteString(poll.Bounded, padUint(uint64(m), 2))
@@ -449,6 +458,7 @@ func goldenZone(mz, region string) string {
 func (z *zoneFormatter) partialLocation(id, mz, mzName string) string {
 	var loc string
 	if country, _ := countryOf(id); country != "" {
+		//ekuma:bounded-stdlib goldenZone and id are IANA zone IDs (<= 64 bytes)
 		if goldenZone(mz, country) == id {
 			loc = z.territoryName(country)
 		} else {
@@ -496,6 +506,7 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 			//ekuma:bounded-alloc bounded CLDR metazone name and 2-byte key
 			s = z.name("m" + mz.name + "|" + std)
 		}
+		//ekuma:bounded-stdlib s and mzGeneric are short CLDR zone display names
 		if s != "" && !strings.EqualFold(s, mzGeneric) {
 			return s
 		}
@@ -504,6 +515,7 @@ func (z *zoneFormatter) genericNonLocation(id string, za zoneAt, long bool) stri
 		return ""
 	}
 	golden := goldenZone(mz.name, z.region)
+	//ekuma:bounded-stdlib golden and id are IANA zone IDs (<= 64 bytes)
 	if golden == "" || golden == id {
 		return mzGeneric
 	}

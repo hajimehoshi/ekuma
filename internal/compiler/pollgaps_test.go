@@ -280,3 +280,21 @@ func TestCompilerAllocAndLongIdentPolling(t *testing.T) {
 		t.Errorf("expected allocation budget cancellation during compilation")
 	}
 }
+
+func TestSealLoopLongIdentPolling(t *testing.T) {
+	longA := strings.Repeat("a", poll.Interval+17)
+	longB := strings.Repeat("b", poll.Interval+17)
+	src := fmt.Sprintf("function f(n) { let %s = 'x'; let %s = 'y'; for (let i = 0; i < n; i++) { %s = %s + 'z'; %s += 'w'; } return %s + %s; }",
+		longA, longB, longA, longA, longB, longA, longB)
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript failed: %v", err)
+	}
+	bp := &budgetPoller{}
+	if _, err := compiler.CompileScript(bp, prog, "sealloop.js"); err != nil {
+		t.Fatalf("CompileScript failed: %v", err)
+	}
+	if bp.polls == 0 {
+		t.Error("expected polls during sealLoop with long variable names")
+	}
+}

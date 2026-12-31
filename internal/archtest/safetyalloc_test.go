@@ -376,9 +376,71 @@ func TestBoundedBulkStdlibCalls(t *testing.T) {
 		}
 		chunkAcc := newChunkAccountingChecker(t, prog)
 		checkBoundedBulkStdlibCalls(t, prog, dirs, chunkAcc, true)
+		checkBoundedStringKeyMapOps(t, prog, dirs, chunkAcc, false)
+		checkBoundedStringComparisons(t, prog, dirs, chunkAcc, false)
 		checkBoundedFmtStringArgs(t, prog, dirs, false)
 		dirs.reportErrors(t, dirBoundedStdlib)
 	})
+}
+
+// TestBoundedStringKeyMapOps checks that JS-input-facing packages do not perform unpolled
+// map[string] / map[wtf8.String] lookups, writes, or deletes on unbounded string keys.
+func TestBoundedStringKeyMapOps(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var dirs *directiveIndex
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !isBulkStdlibTargetPkg(p.path) {
+				continue
+			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
+			for _, file := range p.files {
+				dirs.addFile(file)
+			}
+		}
+		if dirs == nil {
+			return
+		}
+		chunkAcc := newChunkAccountingChecker(t, prog)
+		checkBoundedStringKeyMapOps(t, prog, dirs, chunkAcc, true)
+	})
+}
+
+// TestBoundedStringComparisons checks that JS-input-facing packages do not perform unpolled
+// dynamic string equality comparisons (a == b / a != b) on unbounded strings.
+func TestBoundedStringComparisons(t *testing.T) {
+	t.Parallel()
+	checkAllPrograms(t, func(t *testing.T, prog *program) {
+		var dirs *directiveIndex
+		for i := range prog.pkgs {
+			p := &prog.pkgs[i]
+			if !isBulkStdlibTargetPkg(p.path) {
+				continue
+			}
+			if dirs == nil {
+				dirs = newDirectiveIndex(p.fset)
+			}
+			for _, file := range p.files {
+				dirs.addFile(file)
+			}
+		}
+		if dirs == nil {
+			return
+		}
+		chunkAcc := newChunkAccountingChecker(t, prog)
+		checkBoundedStringComparisons(t, prog, dirs, chunkAcc, true)
+	})
+}
+
+func underlyingMap(t types.Type) (*types.Map, bool) {
+	if t == nil {
+		return nil, false
+	}
+	mt, ok := t.Underlying().(*types.Map)
+	return mt, ok
 }
 
 func isStringUnderlying(t types.Type) bool {
@@ -406,6 +468,14 @@ func isStringUnderlying(t types.Type) bool {
 	return false
 }
 
+type bulkCheckKind uint8
+
+const (
+	bulkCheckStdlib bulkCheckKind = 1 << iota
+	bulkCheckStringMap
+	bulkCheckStringCmp
+)
+
 func checkBoundedBulkStdlibCalls(t *testing.T, prog *program, dirs *directiveIndex, chunkAcc *chunkAccountingChecker, report bool) {
 	t.Helper()
 	for i := range prog.pkgs {
@@ -422,27 +492,83 @@ func checkBoundedBulkStdlibCalls(t *testing.T, prog *program, dirs *directiveInd
 	}
 }
 
+func checkBoundedStringKeyMapOps(t *testing.T, prog *program, dirs *directiveIndex, chunkAcc *chunkAccountingChecker, report bool) {
+	t.Helper()
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isBulkStdlibTargetPkg(p.path) {
+			continue
+		}
+		errs := checkBoundedOpsPkg(p, dirs, chunkAcc, bulkCheckStringMap)
+		if report {
+			for _, msg := range errs {
+				t.Error(msg)
+			}
+		}
+	}
+}
+
+func checkBoundedStringComparisons(t *testing.T, prog *program, dirs *directiveIndex, chunkAcc *chunkAccountingChecker, report bool) {
+	t.Helper()
+	for i := range prog.pkgs {
+		p := &prog.pkgs[i]
+		if !isBulkStdlibTargetPkg(p.path) {
+			continue
+		}
+		errs := checkBoundedOpsPkg(p, dirs, chunkAcc, bulkCheckStringCmp)
+		if report {
+			for _, msg := range errs {
+				t.Error(msg)
+			}
+		}
+	}
+}
+
 func checkBoundedBulkStdlibCallsPkg(p *checkedPackage, dirs *directiveIndex, chunkAcc *chunkAccountingChecker) []string {
+	return checkBoundedOpsPkg(p, dirs, chunkAcc, bulkCheckStdlib)
+}
+
+func checkBoundedOpsPkg(p *checkedPackage, dirs *directiveIndex, chunkAcc *chunkAccountingChecker, kind bulkCheckKind) []string {
 	var errs []string
 	flaggedFuncs := map[string]map[string]bool{
 		"strings": {
 			"Compare":   true,
-			"IndexByte": true, "Index": true, "IndexAny": true, "LastIndex": true, "LastIndexByte": true,
+			"IndexByte": true, "Index": true, "IndexAny": true, "IndexFunc": true, "IndexRune": true,
+			"LastIndex": true, "LastIndexByte": true, "LastIndexAny": true, "LastIndexFunc": true,
 			"Contains": true, "ContainsAny": true, "ContainsRune": true, "Count": true,
+			"Cut": true, "CutPrefix": true, "CutSuffix": true,
+			"HasPrefix": true, "HasSuffix": true, "EqualFold": true,
 			"ToLower": true, "ToUpper": true, "ToValidUTF8": true,
-			"Repeat": true, "ReplaceAll": true, "Split": true, "Join": true, "Clone": true, "Map": true,
+			"Repeat": true, "Replace": true, "ReplaceAll": true,
+			"Split": true, "SplitN": true, "SplitAfter": true, "SplitAfterN": true,
+			"Fields": true, "FieldsFunc": true, "Join": true, "Clone": true, "Map": true,
 			"Trim": true, "TrimSpace": true, "TrimLeft": true, "TrimRight": true,
+			"TrimFunc": true, "TrimLeftFunc": true, "TrimRightFunc": true,
+			"TrimPrefix": true, "TrimSuffix": true,
 		},
 		"bytes": {
-			"IndexByte": true, "Index": true, "Count": true, "Repeat": true,
+			"IndexByte": true, "Index": true, "IndexAny": true, "IndexFunc": true, "IndexRune": true,
+			"LastIndex": true, "LastIndexByte": true, "LastIndexAny": true, "LastIndexFunc": true,
+			"Contains": true, "ContainsAny": true, "ContainsRune": true, "Count": true,
+			"Cut": true, "CutPrefix": true, "CutSuffix": true,
+			"HasPrefix": true, "HasSuffix": true, "EqualFold": true,
+			"Repeat": true, "Replace": true, "ReplaceAll": true,
+			"Split": true, "SplitN": true, "Join": true, "Fields": true, "FieldsFunc": true,
 			"ToLower": true, "ToUpper": true, "Equal": true, "Compare": true, "Clone": true,
+			"Trim": true, "TrimSpace": true, "TrimLeft": true, "TrimRight": true,
+			"TrimFunc": true, "TrimLeftFunc": true, "TrimRightFunc": true,
+			"TrimPrefix": true, "TrimSuffix": true,
 		},
 		"unicode/utf8": {
 			"RuneCount": true, "RuneCountInString": true, "Valid": true, "ValidString": true,
 		},
 		"slices": {
 			"Clone": true, "Grow": true, "Reverse": true, "Sort": true, "SortFunc": true, "SortStableFunc": true,
-			"Equal": true, "Compare": true, "Contains": true,
+			"Equal": true, "EqualFunc": true, "Compare": true, "CompareFunc": true,
+			"Contains": true, "ContainsFunc": true, "Index": true, "IndexFunc": true,
+			"Delete": true, "DeleteFunc": true, "Compact": true, "CompactFunc": true,
+			"Concat": true, "Insert": true, "Replace": true, "Repeat": true,
+			"IsSorted": true, "IsSortedFunc": true, "Min": true, "Max": true, "Sorted": true, "Collect": true,
 		},
 		"maps": {
 			"Copy": true, "Clone": true,
@@ -463,6 +589,7 @@ func checkBoundedBulkStdlibCallsPkg(p *checkedPackage, dirs *directiveIndex, chu
 
 	roTables := collectReadOnlyPkgTables(p)
 	onceOnly := collectOnceOnlyFuncs(p)
+	constParams := collectConstStringParams(p)
 
 	constInt := func(expr ast.Expr) (int64, bool) {
 		if expr == nil {
@@ -497,8 +624,21 @@ func checkBoundedBulkStdlibCallsPkg(p *checkedPackage, dirs *directiveIndex, chu
 		}
 		if id, ok := expr.(*ast.Ident); ok {
 			if v, ok := p.info.Uses[id].(*types.Var); ok {
+				if constParams[v] {
+					return true
+				}
 				if n, ok := roTables[v]; ok && n <= limit {
 					return true
+				}
+			}
+		}
+		if call, ok := expr.(*ast.CallExpr); ok {
+			if sel, ok := ast.Unparen(call.Fun).(*ast.SelectorExpr); ok {
+				if fobj, ok := used(p.info.Uses[sel.Sel]).(*types.Func); ok && fobj.Pkg() != nil && fobj.Pkg().Path() == "strconv" {
+					switch fobj.Name() {
+					case "Itoa", "FormatInt", "FormatUint", "FormatFloat", "FormatBool", "QuoteRune":
+						return true
+					}
 				}
 			}
 		}
@@ -660,12 +800,78 @@ func checkBoundedBulkStdlibCallsPkg(p *checkedPackage, dirs *directiveIndex, chu
 					return
 				}
 				ast.Inspect(root, func(n ast.Node) bool {
+					if call, ok := n.(*ast.CallExpr); ok {
+						if isSyncOnceCall(p, call) {
+							return false
+						}
+					}
+					if kind&bulkCheckStringMap != 0 {
+						switch node := n.(type) {
+						case *ast.IndexExpr:
+							if mt, ok := underlyingMap(p.info.TypeOf(node.X)); ok && isStringUnderlying(mt.Key()) {
+								if isChunkArg(node.Index, int64(poll.Interval), blockVars, rangePairs, chunkVars) {
+									return true
+								}
+								if dirs.consumeEnclosingStmt(file, dirBoundedStdlib, fn.Body, node) {
+									return true
+								}
+								if dirs.consumeEnclosingStmt(file, dirBoundedChunk, fn.Body, node) {
+									if chunkAcc != nil && !chunkAcc.isAccounted(fnObj) {
+										errs = append(errs, fmt.Sprintf("%v: %s uses //ekuma:bounded-chunk on string-keyed map access without polling or cumulative work charging", p.fset.Position(node.Pos()), owner))
+									}
+									return true
+								}
+								errs = append(errs, fmt.Sprintf("%v: %s accesses string-keyed map %s with unbounded key; use poll.StringMap or guard len(key) <= poll.Interval", p.fset.Position(node.Pos()), owner, mt))
+							}
+						case *ast.CallExpr:
+							if len(node.Args) == 2 {
+								if id, ok := ast.Unparen(node.Fun).(*ast.Ident); ok {
+									if bi, ok := p.info.Uses[id].(*types.Builtin); ok && bi.Name() == "delete" {
+										if mt, ok := underlyingMap(p.info.TypeOf(node.Args[0])); ok && isStringUnderlying(mt.Key()) {
+											if isChunkArg(node.Args[1], int64(poll.Interval), blockVars, rangePairs, chunkVars) {
+												return true
+											}
+											if dirs.consumeEnclosingStmt(file, dirBoundedStdlib, fn.Body, node) {
+												return true
+											}
+											if dirs.consumeEnclosingStmt(file, dirBoundedChunk, fn.Body, node) {
+												if chunkAcc != nil && !chunkAcc.isAccounted(fnObj) {
+													errs = append(errs, fmt.Sprintf("%v: %s uses //ekuma:bounded-chunk on string-keyed map delete without polling or cumulative work charging", p.fset.Position(node.Pos()), owner))
+												}
+												return true
+											}
+											errs = append(errs, fmt.Sprintf("%v: %s deletes from string-keyed map %s with unbounded key; use poll.StringMap or guard len(key) <= poll.Interval", p.fset.Position(node.Pos()), owner, mt))
+										}
+									}
+								}
+							}
+						}
+					}
+					if kind&bulkCheckStringCmp != 0 {
+						if bin, ok := n.(*ast.BinaryExpr); ok && (bin.Op == token.EQL || bin.Op == token.NEQ) {
+							if isStringUnderlying(p.info.TypeOf(bin.X)) && isStringUnderlying(p.info.TypeOf(bin.Y)) {
+								if !isChunkArg(bin.X, int64(poll.Chunk), blockVars, rangePairs, chunkVars) &&
+									!isChunkArg(bin.Y, int64(poll.Chunk), blockVars, rangePairs, chunkVars) {
+									if dirs.consumeEnclosingStmt(file, dirBoundedStdlib, fn.Body, bin) {
+										return true
+									}
+									if dirs.consumeEnclosingStmt(file, dirBoundedChunk, fn.Body, bin) {
+										if chunkAcc != nil && !chunkAcc.isAccounted(fnObj) {
+											errs = append(errs, fmt.Sprintf("%v: %s uses //ekuma:bounded-chunk on string comparison without polling or cumulative work charging", p.fset.Position(bin.Pos()), owner))
+										}
+										return true
+									}
+									errs = append(errs, fmt.Sprintf("%v: %s compares unbounded strings with %s; use poll.EqualString or guard length", p.fset.Position(bin.Pos()), owner, bin.Op))
+								}
+							}
+						}
+					}
+					if kind&bulkCheckStdlib == 0 {
+						return true
+					}
 					call, ok := n.(*ast.CallExpr)
 					if !ok {
 						return true
-					}
-					if isSyncOnceCall(p, call) {
-						return false
 					}
 					var id *ast.Ident
 					switch fun := ast.Unparen(call.Fun).(type) {
@@ -725,24 +931,41 @@ func checkBoundedBulkStdlibCallsPkg(p *checkedPackage, dirs *directiveIndex, chu
 						if len(call.Args) == 1 && isBoundedIntArg(call.Args[0], maxGrow, blockVars, 0) {
 							return true
 						}
-					case "slices.Contains", "slices.Clone", "slices.Reverse", "slices.Sort", "slices.SortFunc", "slices.SortStableFunc":
+					case "slices.Contains", "slices.ContainsFunc", "slices.Index", "slices.IndexFunc",
+						"slices.Clone", "slices.Reverse", "slices.Sort", "slices.SortFunc", "slices.SortStableFunc",
+						"slices.Delete", "slices.DeleteFunc", "slices.Compact", "slices.CompactFunc",
+						"slices.IsSorted", "slices.IsSortedFunc", "slices.Min", "slices.Max", "slices.Sorted":
 						if len(call.Args) >= 1 && isChunkArg(call.Args[0], maxGrow, blockVars, rangePairs, chunkVars) {
 							return true
 						}
-					case "slices.Equal", "slices.Compare":
+					case "slices.Equal", "slices.EqualFunc", "slices.Compare", "slices.CompareFunc":
 						if len(call.Args) >= 2 && (isChunkArg(call.Args[0], maxGrow, blockVars, rangePairs, chunkVars) || isChunkArg(call.Args[1], maxGrow, blockVars, rangePairs, chunkVars)) {
 							return true
 						}
-					case "strings.IndexByte", "strings.Index", "strings.IndexAny", "strings.LastIndex", "strings.LastIndexByte",
+					case "strings.IndexByte", "strings.Index", "strings.IndexAny", "strings.IndexFunc", "strings.IndexRune",
+						"strings.LastIndex", "strings.LastIndexByte", "strings.LastIndexAny", "strings.LastIndexFunc",
 						"strings.Contains", "strings.ContainsAny", "strings.ContainsRune", "strings.Count",
+						"strings.Cut", "strings.Replace", "strings.Fields", "strings.FieldsFunc",
+						"strings.SplitN", "strings.SplitAfter", "strings.SplitAfterN",
 						"strings.ToLower", "strings.ToUpper", "strings.ToValidUTF8", "strings.Clone",
 						"strings.Trim", "strings.TrimSpace", "strings.TrimLeft", "strings.TrimRight",
-						"bytes.IndexByte", "bytes.Index", "bytes.Count", "bytes.ToLower", "bytes.ToUpper", "bytes.Clone",
+						"strings.TrimFunc", "strings.TrimLeftFunc", "strings.TrimRightFunc",
+						"bytes.IndexByte", "bytes.Index", "bytes.IndexAny", "bytes.IndexFunc", "bytes.IndexRune",
+						"bytes.LastIndex", "bytes.LastIndexByte", "bytes.LastIndexAny", "bytes.LastIndexFunc",
+						"bytes.Contains", "bytes.ContainsAny", "bytes.ContainsRune", "bytes.Count",
+						"bytes.Cut", "bytes.Replace", "bytes.Fields", "bytes.FieldsFunc", "bytes.SplitN",
+						"bytes.ToLower", "bytes.ToUpper", "bytes.Clone",
+						"bytes.Trim", "bytes.TrimSpace", "bytes.TrimLeft", "bytes.TrimRight",
+						"bytes.TrimFunc", "bytes.TrimLeftFunc", "bytes.TrimRightFunc",
 						"unicode/utf8.RuneCount", "unicode/utf8.RuneCountInString", "unicode/utf8.Valid", "unicode/utf8.ValidString":
 						if len(call.Args) >= 1 && isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) {
 							return true
 						}
-					case "bytes.Equal", "bytes.Compare", "strings.Compare", "cmp.Compare":
+					case "bytes.Equal", "bytes.Compare", "bytes.EqualFold",
+						"bytes.HasPrefix", "bytes.HasSuffix", "bytes.CutPrefix", "bytes.CutSuffix", "bytes.TrimPrefix", "bytes.TrimSuffix",
+						"strings.Compare", "strings.EqualFold",
+						"strings.HasPrefix", "strings.HasSuffix", "strings.CutPrefix", "strings.CutSuffix", "strings.TrimPrefix", "strings.TrimSuffix",
+						"cmp.Compare":
 						if len(call.Args) >= 2 && (isChunkArg(call.Args[0], maxChunk, blockVars, rangePairs, chunkVars) || isChunkArg(call.Args[1], maxChunk, blockVars, rangePairs, chunkVars)) {
 							return true
 						}
@@ -777,6 +1000,9 @@ func checkBoundedBulkStdlibCallsPkg(p *checkedPackage, dirs *directiveIndex, chu
 				for _, stmt := range stmts {
 					switch s := stmt.(type) {
 					case *ast.AssignStmt:
+						for _, lhs := range s.Lhs {
+							checkExpr(lhs, blockVars, rangePairs, chunkVars)
+						}
 						for _, rhs := range s.Rhs {
 							checkExpr(rhs, blockVars, rangePairs, chunkVars)
 						}
@@ -4252,6 +4478,88 @@ func f(s string, w wtf8.String, ch wtf8.Chunk, n int, r rune) string {
 		}
 		if unused != 1 {
 			t.Errorf("expected 1 stale bounded-alloc directive, got %d", unused)
+		}
+	})
+}
+
+func TestBoundedStringKeyMapOpsUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unbounded_string_map_ops_fail", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import "github.com/hajimehoshi/ekuma/internal/wtf8"
+func f(m map[string]int, wm map[wtf8.String]int, k string, wk wtf8.String) int {
+	m[k] = 1
+	delete(m, k)
+	_ = wm[wk]
+	return m[k]
+}
+`)
+		errs := checkBoundedOpsPkg(&cp, dirs, nil, bulkCheckStringMap)
+		if len(errs) != 4 {
+			t.Errorf("expected 4 errors for unbounded string-keyed map ops, got %d: %v", len(errs), errs)
+		}
+	})
+
+	t.Run("const_guarded_and_annotated_pass", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+func f(m map[string]int, im map[int]int, k string) int {
+	_ = im[42]
+	_ = m["const"]
+	delete(m, "const")
+	if len(k) <= 64 {
+		m[k] = 1
+		delete(m, k)
+		_ = m[k]
+	}
+	//ekuma:bounded-stdlib bounded short key
+	return m[k]
+}
+`)
+		errs := checkBoundedOpsPkg(&cp, dirs, nil, bulkCheckStringMap)
+		if len(errs) != 0 {
+			t.Errorf("expected 0 errors, got %v", errs)
+		}
+	})
+}
+
+func TestBoundedStringComparisonsUnit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unbounded_string_comparisons_fail", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import "github.com/hajimehoshi/ekuma/internal/wtf8"
+func f(a, b string, x, y wtf8.String) bool {
+	if a == b {
+		return true
+	}
+	return x != y
+}
+`)
+		errs := checkBoundedOpsPkg(&cp, dirs, nil, bulkCheckStringCmp)
+		if len(errs) != 2 {
+			t.Errorf("expected 2 errors for unbounded string comparisons, got %d: %v", len(errs), errs)
+		}
+	})
+
+	t.Run("const_guarded_and_annotated_pass", func(t *testing.T) {
+		cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+func f(a, b string, n, m int) bool {
+	if n == m || a == "const" || b != "" {
+		return true
+	}
+	if len(a) <= 64 {
+		if a == b {
+			return true
+		}
+	}
+	//ekuma:bounded-stdlib bounded short identifiers
+	return a == b
+}
+`)
+		errs := checkBoundedOpsPkg(&cp, dirs, nil, bulkCheckStringCmp)
+		if len(errs) != 0 {
+			t.Errorf("expected 0 errors, got %v", errs)
 		}
 	})
 }

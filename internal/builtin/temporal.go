@@ -229,6 +229,7 @@ func temporalRequiredOption(cx *engine.ExecutionContext, opts *value.Object, nam
 
 func matchTemporalOption(cx *engine.ExecutionContext, name string, values []string, v value.Value) int {
 	raw := cx.ToString(v)
+	//ekuma:bounded-stdlib values is a small fixed Temporal enum slice
 	if i := slices.Index(values, string(raw)); i >= 0 {
 		return i
 	}

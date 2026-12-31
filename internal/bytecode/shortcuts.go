@@ -225,7 +225,7 @@ func detectSimpleCtor(poller poll.Poller, f *Func, thisReg int32) []CtorFieldSpe
 		}
 		for _, prev := range fields {
 			pacer.Step(poller)
-			if f.Keys[prev.Key] == keyStr {
+			if poll.EqualString(poller, f.Keys[prev.Key], keyStr) {
 				return false
 			}
 		}
@@ -561,7 +561,7 @@ func detectLeaf(poller poll.Poller, f *Func, thisReg int32) *LeafDesc {
 				(ne.Op == OpNe || ne.Op == OpStrictNe) &&
 				((ne.B == bit.A && ne.C == zero.A) || (ne.B == zero.A && ne.C == bit.A)) && ne.A != thisReg &&
 				jif.Op == OpJumpIf && jif.A == 10 && jif.B == ne.A &&
-				get2.Op == OpGetProp && get2.B == thisReg && f.Keys[get2.C] == f.Keys[get1.C] &&
+				get2.Op == OpGetProp && get2.B == thisReg && poll.EqualString(poller, f.Keys[get2.C], f.Keys[get1.C]) &&
 				g2.Op == OpGetGlobal && g2.A != get2.A &&
 				(eq.Op == OpEq || eq.Op == OpStrictEq) && eq.A == ne.A &&
 				((eq.B == get2.A && eq.C == g2.A) || (eq.B == g2.A && eq.C == get2.A)) &&

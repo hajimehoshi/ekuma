@@ -93,6 +93,7 @@ func RemoveLikelySubtags(id LanguageID) (LanguageID, bool) {
 		},
 	} {
 		m, ok := AddLikelySubtags(trial)
+		//ekuma:bounded-stdlib BCP 47 language/script/region subtags are <= 8 bytes each
 		if ok && m.Language == max.Language && m.Script == max.Script && m.Region == max.Region {
 			trial.Variants = id.Variants
 			return trial, true

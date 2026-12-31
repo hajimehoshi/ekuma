@@ -74,7 +74,9 @@ func parsePattern(p string) *pattern {
 		pat.negative, _ = parseSubpattern(parts[1])
 		pat.hasNegative = true
 	}
+	//ekuma:bounded-stdlib number is a CLDR number pattern
 	intPart, _, _ := strings.Cut(number, ".")
+	//ekuma:bounded-stdlib intPart is a CLDR number pattern
 	intPart, _, _ = strings.Cut(intPart, "E")
 	//ekuma:bounded-stdlib scans short CLDR number pattern
 	if i := strings.LastIndexByte(intPart, ','); i >= 0 {

@@ -511,18 +511,21 @@ func (dtf *dateTimeFormatData) handleDateTimeValue(cx *engine.ExecutionContext, 
 	var f *date.Format
 	switch tv.kind {
 	case temporalPlainDate:
+		//ekuma:bounded-stdlib canonical calendar IDs (<= 32 bytes)
 		if tv.calendar != dtf.calendar && tv.calendar != temporal.ISO8601 {
 			cx.ThrowRangeError("the calendar of the Temporal.PlainDate differs from that of the DateTimeFormat")
 		}
 		tv.dateTime.Time = temporal.Time{Hour: 12}
 		f = dtf.temporalFormat(temporalPlainDate)
 	case temporalPlainYearMonth:
+		//ekuma:bounded-stdlib canonical calendar IDs (<= 32 bytes)
 		if tv.calendar != dtf.calendar {
 			cx.ThrowRangeError("the calendar of the Temporal.PlainYearMonth differs from that of the DateTimeFormat")
 		}
 		tv.dateTime.Time = temporal.Time{Hour: 12}
 		f = dtf.temporalFormat(temporalPlainYearMonth)
 	case temporalPlainMonthDay:
+		//ekuma:bounded-stdlib canonical calendar IDs (<= 32 bytes)
 		if tv.calendar != dtf.calendar {
 			cx.ThrowRangeError("the calendar of the Temporal.PlainMonthDay differs from that of the DateTimeFormat")
 		}
@@ -531,6 +534,7 @@ func (dtf *dateTimeFormatData) handleDateTimeValue(cx *engine.ExecutionContext, 
 	case temporalPlainTime:
 		f = dtf.temporalFormat(temporalPlainTime)
 	case temporalPlainDateTime:
+		//ekuma:bounded-stdlib canonical calendar IDs (<= 32 bytes)
 		if tv.calendar != dtf.calendar && tv.calendar != temporal.ISO8601 {
 			cx.ThrowRangeError("the calendar of the Temporal.PlainDateTime differs from that of the DateTimeFormat")
 		}
@@ -795,6 +799,7 @@ func formatTemporalLocaleString(cx *engine.ExecutionContext, tv temporalValue, l
 	case temporalZonedDateTime:
 		tz := tv.timeZone
 		dtf := createDateTimeFormat(cx, locales, options, date.Any, date.All, &tz)
+		//ekuma:bounded-stdlib canonical calendar IDs (<= 32 bytes)
 		if tv.calendar != temporal.ISO8601 && tv.calendar != dtf.calendar {
 			cx.ThrowRangeError("the calendar of the Temporal.ZonedDateTime differs from that of the DateTimeFormat")
 		}
@@ -850,6 +855,7 @@ func dateToLocaleStringNative(name string, cacheSlot int, required, defaults str
 			}
 			cache := getRealmLocaleCache(cx)
 			e := &cache.date[cacheSlot]
+			//ekuma:bounded-stdlib cached locale/tz keys are bounded to maxCachedLocaleLen / maxZoneNameLength
 			if e.dtf != nil && e.defaultLocale == defLoc && e.tzGen == tzGen && e.tz == tz && e.hasLocale == hasLoc && e.locale == loc {
 				return e.dtf.formatDateTime(cx, formattable{
 					t: t,

@@ -885,6 +885,7 @@ func (v Value) SubstringEquals(poller poll.Poller, start, end int, other Value) 
 			for i, next := range poll.Ranges(poller, end-start, units) {
 				a, _ := v.o.substring(poller, start+i, start+next)
 				b, _ := other.o.substring(poller, i, next)
+				//ekuma:bounded-chunk chunked by poll.Ranges to <= poll.Interval/3 code units
 				if a != b {
 					return false
 				}
@@ -898,6 +899,7 @@ func (v Value) SubstringEquals(poller poll.Poller, start, end int, other Value) 
 		if len(part) >= poll.WorkThreshold {
 			poll.Work(poller, len(part))
 		}
+		//ekuma:bounded-chunk end-start <= poll.Interval/3 code units with poll.Work charged above
 		return part == other.o.String()
 	}
 	data, n := shortstrings.Slice(math.Float64bits(v.n), start, end)

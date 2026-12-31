@@ -96,12 +96,18 @@ var dateTimeFields = map[string]string{
 
 // IsDateTimeField reports whether code is a code of a date-time field of ECMA-402.
 func IsDateTimeField(code string) bool {
+	if len(code) > 16 {
+		return false
+	}
 	_, ok := dateTimeFields[code]
 	return ok
 }
 
 // DateTimeField returns the name of the date-time field code in the style.
 func (n Names) DateTimeField(code, style string) (string, bool) {
+	if len(code) > 16 {
+		return "", false
+	}
 	f := dateTimeFields[code]
 	if style != "long" {
 		//ekuma:bounded-alloc fixed ECMA-402 dateTimeField key and style ("short"/"narrow")

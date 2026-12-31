@@ -194,8 +194,14 @@ func isWellFormedCurrencyCode(s string) bool {
 	return true
 }
 
+// maxUnitIdentifierLen bounds ECMA-402 unit identifiers so long invalid strings never scan.
+const maxUnitIdentifierLen = 64
+
 // isWellFormedUnitIdentifier implements IsWellFormedUnitIdentifier.
 func isWellFormedUnitIdentifier(s string) bool {
+	if len(s) > maxUnitIdentifierLen {
+		return false
+	}
 	if _, ok := slices.BinarySearch(sanctionedUnits, s); ok {
 		return true
 	}
@@ -630,6 +636,7 @@ func localeNumberFormat(cx *engine.ExecutionContext, args []rtvalue.Value) *numb
 		}
 		cache := getRealmLocaleCache(cx)
 		e := &cache.num
+		//ekuma:bounded-stdlib cached locale keys are bounded to maxCachedLocaleLen
 		if e.nf != nil && e.defaultLocale == defLoc && e.hasLocale == hasLoc && e.locale == loc {
 			return e.nf
 		}

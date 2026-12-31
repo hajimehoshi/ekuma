@@ -169,7 +169,9 @@ func (f *Formatter) formatRangeParts(poller poll.Poller, x, y Decimal, joined bo
 	if !strings.Contains(rangePattern, "{0}") {
 		rangePattern = "{0}–{1}"
 	}
+	//ekuma:bounded-stdlib rangePattern is a CLDR number range pattern
 	_, rest, _ := strings.Cut(rangePattern, "{0}")
+	//ekuma:bounded-stdlib rest is a CLDR number range pattern
 	sep, _, _ := strings.Cut(rest, "{1}")
 	repeat := len(xf.exponent) > 0 ||
 		!collapseMiddle && codePoints(f.ver, xf.middlePrefix, xf.middleSuffix) > 0 ||
@@ -310,6 +312,7 @@ func mergeRangeLiterals(poller poll.Poller, parts []rangePart) []rangePart {
 		if p.Value.Str == "" {
 			continue
 		}
+		//ekuma:bounded-stdlib Source is a short static range part source ("startRange", "endRange", "shared")
 		if n := len(out); n > 0 && p.Type == "literal" && out[n-1].Type == "literal" && out[n-1].Source == p.Source {
 			//ekuma:bounded-alloc merges adjacent short CLDR pattern literals
 			out[n-1].Value = wtf8.OwnedBackedString(out[n-1].Value.Str + p.Value.Str)

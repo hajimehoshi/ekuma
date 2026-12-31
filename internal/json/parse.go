@@ -397,6 +397,7 @@ func (p *Parser) close(f *frame, withRecords bool) (value.Value, *record) {
 				ukeys := poll.MakeSliceCap[value.PropKey](cx, 0, len(keys))
 				uentries := poll.MakeSliceCap[*record](cx, 0, len(keys))
 				for i, k := range keys {
+					//ekuma:bounded-stdlib len(keys) <= 16 in small-object branch
 					if pos := slices.Index(ukeys, k); pos >= 0 {
 						uentries[pos] = rawRecs[i]
 					} else {

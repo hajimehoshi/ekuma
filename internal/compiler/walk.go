@@ -7,6 +7,7 @@ import (
 	"slices"
 
 	"github.com/hajimehoshi/ekuma/internal/ast"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 )
 
 // walk calls visit for n and, while visit returns true, for the nodes below it.
@@ -443,7 +444,7 @@ func (c *compiler) assignsTo(n ast.Node, name string) bool {
 	var found bool
 	var steps int
 	match := func(id *ast.Identifier) {
-		if id.Name == name {
+		if poll.EqualString(c.poll, id.Name, name) {
 			found = true
 		}
 	}
@@ -475,7 +476,7 @@ func (c *compiler) assignsTo(n ast.Node, name string) bool {
 func (c *compiler) patternAssigns(p ast.Pattern, name string) bool {
 	found := false
 	c.patternNames(p, func(id *ast.Identifier) {
-		if id.Name == name {
+		if poll.EqualString(c.poll, id.Name, name) {
 			found = true
 		}
 	})

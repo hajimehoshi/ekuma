@@ -74,7 +74,7 @@ type tree struct {
 	groupNames        []wtf8.String
 	groupNameIDs      []int
 	names             []wtf8.String
-	namedGroupIDs     nameMap[int]
+	namedGroupIDs     poll.StringMap[wtf8.String, int]
 	namedGroupIndices [][]int
 	hasDuplicateNames bool
 }
@@ -327,7 +327,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 		p.fail("unexpected character")
 	}
 	// Resolve the named backreferences.
-	var byName nameMap[int]
+	var byName poll.StringMap[wtf8.String, int]
 	var names []wtf8.String
 	var byID [][]int
 	var groupNameIDs []int
@@ -344,12 +344,12 @@ func (p *parser) parsePattern() (t *tree, err error) {
 			if n == "" {
 				continue
 			}
-			id, ok := byName.get(p.poller, &p.pacer, n)
+			id, ok := byName.Get(p.poller, &p.pacer, n)
 			if !ok {
 				id = len(names)
 				names = appendCharged(p.poller, names, n)
 				byID = appendCharged(p.poller, byID, nil)
-				byName.set(p.poller, &p.pacer, n, id)
+				byName.Set(p.poller, &p.pacer, n, id)
 			}
 			byID[id] = appendCharged(p.poller, byID[id], i)
 			if groupNameIDs != nil {
@@ -359,7 +359,7 @@ func (p *parser) parsePattern() (t *tree, err error) {
 	}
 	for _, r := range p.namedRefs {
 		p.step(1)
-		id, ok := byName.get(p.poller, &p.pacer, r.name)
+		id, ok := byName.Get(p.poller, &p.pacer, r.name)
 		if !ok {
 			p.fail("invalid named capture referenced")
 		}
@@ -1814,6 +1814,7 @@ func (p *parser) cloneStrSet(src strSet) strSet {
 			if i >= precharged {
 				poll.BeforeAllocFor[strMapEntry](p.poller, 1)
 			}
+			//ekuma:bounded-chunk keys in src.short are <= 3*maxDirectStrKeyRunes < poll.Interval
 			dst.short[k] = s
 			i++
 		}
@@ -1844,10 +1845,12 @@ func (p *parser) mergeStrSet(dst *strSet, src strSet) {
 		}
 		for k, s := range src.short {
 			p.step(max(1, len(k)))
+			//ekuma:bounded-chunk keys in src.short are <= 3*maxDirectStrKeyRunes < poll.Interval
 			if _, ok := dst.short[k]; !ok {
 				poll.BeforeAllocFor[strMapEntry](p.poller, 1)
 				dst.n++
 			}
+			//ekuma:bounded-chunk keys in src.short are <= 3*maxDirectStrKeyRunes < poll.Interval
 			dst.short[k] = s
 		}
 	}
@@ -1988,11 +1991,13 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 		}
 		for k, s := range small {
 			p.step(max(1, len(k)))
+			//ekuma:bounded-chunk keys in small are <= 3*maxDirectStrKeyRunes < poll.Interval
 			if _, ok := large[k]; ok {
 				if out.strs.short == nil {
 					out.strs.short = poll.MakeMap[string, []rune](p.poller, 1)
 				}
 				poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+				//ekuma:bounded-chunk keys in small are <= 3*maxDirectStrKeyRunes < poll.Interval
 				out.strs.short[k] = s
 				out.strs.n++
 			}
@@ -2043,11 +2048,13 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 		} else {
 			for k, s := range a.strs.short {
 				p.step(max(1, len(k)))
+				//ekuma:bounded-chunk keys in a.strs.short are <= 3*maxDirectStrKeyRunes < poll.Interval
 				if _, ok := b.strs.short[k]; !ok {
 					if out.strs.short == nil {
 						out.strs.short = poll.MakeMap[string, []rune](p.poller, 1)
 					}
 					poll.BeforeAllocFor[strMapEntry](p.poller, 1)
+					//ekuma:bounded-chunk keys in a.strs.short are <= 3*maxDirectStrKeyRunes < poll.Interval
 					out.strs.short[k] = s
 					out.strs.n++
 				}

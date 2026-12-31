@@ -807,6 +807,7 @@ func compareNFC(p poll.Poller, ver unicodeversion.Version, a, b wtf8.String) int
 			pace.Flush(p)
 			return cmp.Compare(len(x.text), len(y.text))
 		}
+		//ekuma:bounded-chunk n is bounded by nfcChunk (4096 bytes) and loop calls pace.Step
 		if x.text[:n] != y.text[:n] {
 			// A lone high surrogate at a chunk end may match the first unit
 			// of a supplementary character. Include the next unit in the tie.
@@ -1513,6 +1514,7 @@ func stringCaseNative(name string, toUpper bool, mappings *[unicodeversion.Count
 		m := mappings[cx.UnicodeVersion()]
 		if len(orig) <= limit {
 			mapped := mapLimited(cx, orig, m)
+			//ekuma:bounded-chunk len(orig) <= mapChunk (64 KiB)
 			if len(orig) <= mapChunk && mapped.Str == string(orig) {
 				return s
 			}

@@ -38,13 +38,8 @@ func (f *fn) assertRootTop() {
 	if f.completion >= 0 {
 		want = max(want, f.completion+1)
 	}
-	for _, r := range f.annexBRegs.short {
+	for _, r := range f.annexBRegs.All() {
 		want = max(want, r+1)
-	}
-	for _, bucket := range f.annexBRegs.large {
-		for _, e := range bucket {
-			want = max(want, e.val+1)
-		}
 	}
 	if f.top != want {
 		panic(fmt.Sprintf("compiler: root register watermark mismatch in %q: got %d, want %d", f.f.Name, f.top, want))

@@ -356,7 +356,11 @@ func (sc *scanner) parseDateTime(tz TimeZone) (float64, bool) {
 				return 0, false
 			}
 			w := sc.legacyWord()
-			zoneHours, isZone := legacyZoneHours[w]
+			var zoneHours float64
+			var isZone bool
+			if len(w) <= 3 {
+				zoneHours, isZone = legacyZoneHours[w]
+			}
 			if !isZone {
 				return 0, false
 			}
@@ -561,6 +565,7 @@ var legacyZoneHours = map[string]float64{
 // abbreviated to its first three letters, or -1.
 func matchMonth(word string) int {
 	for i, n := range fullMonthNames {
+		//ekuma:bounded-stdlib n is a static month name (<= 9 bytes)
 		if word == n || len(word) == 3 && word == n[:3] {
 			return i
 		}
@@ -713,7 +718,11 @@ func (sc *scanner) parseLegacy(tz TimeZone) float64 {
 				continue
 			}
 			hasNumber := hasTime || hasSlashDate || numCount > 0
-			zoneHours, isZone := legacyZoneHours[w]
+			var zoneHours float64
+			var isZone bool
+			if len(w) <= 3 {
+				zoneHours, isZone = legacyZoneHours[w]
+			}
 			switch {
 			case hasTime && (w == "am" || w == "pm"):
 				if ampm != 0 {

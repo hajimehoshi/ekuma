@@ -14,6 +14,7 @@ func localeFromConfig(config string) string {
 		if strings.HasPrefix(line, "#") {
 			continue
 		}
+		//ekuma:bounded-stdlib reads host locale config once via sync.Once
 		key, value, ok := strings.Cut(line, "=")
 		if !ok {
 			continue
@@ -23,9 +24,11 @@ func localeFromConfig(config string) string {
 		if len(value) >= 2 && (value[0] == '\'' || value[0] == '"') && value[len(value)-1] == value[0] {
 			value = value[1 : len(value)-1]
 		}
+		//ekuma:bounded-stdlib reads host locale config once via sync.Once
 		values[strings.TrimSpace(key)] = value
 	}
 	for _, key := range []string{"LC_ALL", "LC_MESSAGES", "LANG"} {
+		//ekuma:bounded-stdlib key is a static POSIX locale env var name (LANG/LC_ALL/LC_MESSAGES)
 		if value := values[key]; value != "" {
 			return value
 		}

@@ -707,6 +707,7 @@ func (t *Table) findSlow(poller poll.Poller, k heap.Value) int {
 			return i
 		}
 		t.budget.Charge(poller, n)
+		//ekuma:bounded-stdlib guarded by !hashed(k) so len <= mapKeyBytes
 		if i, ok := t.strs[k.String()]; ok {
 			return int(i)
 		}
@@ -752,6 +753,7 @@ func (t *Table) mapIndex(k heap.Value, i int) {
 		if t.strs == nil {
 			t.strs = map[wtf8.String]int32{}
 		}
+		//ekuma:bounded-stdlib mapIndex is called only for !hashed(k) so len <= mapKeyBytes
 		t.strs[k.String()] = int32(i)
 		return
 	}
@@ -1348,6 +1350,7 @@ func (t *Table) setSlow(poller poll.Poller, k, v heap.Value) bool {
 			t.longKeys = true
 		}
 		str := k.String()
+		//ekuma:bounded-stdlib guarded by !hashed(k) so len <= mapKeyBytes
 		if i, ok := t.strs[str]; ok {
 			e := t.at(int(i))
 			if e.value.IsNumber() && v.IsNumber() {
@@ -1466,6 +1469,7 @@ func (t *Table) addSlow(poller poll.Poller, k heap.Value) bool {
 			t.longKeys = true
 		}
 		str := k.String()
+		//ekuma:bounded-stdlib guarded by !hashed(k) so len <= mapKeyBytes
 		if _, ok := t.strs[str]; ok {
 			return true
 		}
@@ -1599,6 +1603,7 @@ func (t *Table) appendStringEntry(poller poll.Poller, k heap.Value, str wtf8.Str
 	if t.strs == nil {
 		t.strs = map[wtf8.String]int32{}
 	}
+	//ekuma:bounded-stdlib appendStringEntry is called only for !hashed(k) so len <= mapKeyBytes
 	t.strs[str] = int32(idx)
 	return true
 }
@@ -1842,10 +1847,12 @@ func (t *Table) deleteSlow(poller poll.Poller, k heap.Value) bool {
 		}
 		t.budget.Charge(poller, n)
 		str := k.String()
+		//ekuma:bounded-stdlib guarded by !hashed(k) so len <= mapKeyBytes
 		i, ok := t.strs[str]
 		if !ok {
 			return false
 		}
+		//ekuma:bounded-stdlib guarded by !hashed(k) so len <= mapKeyBytes
 		delete(t.strs, str)
 		t.deleteAt(poller, int(i))
 		return true

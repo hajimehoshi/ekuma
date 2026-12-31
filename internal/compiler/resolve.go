@@ -78,7 +78,7 @@ type scopeTable struct {
 	funcs    map[*ast.Function]funcInfo
 
 	// Transient resolution state, cleared at the end of resolveProgram.
-	active   polledStrMap[string, BindingID]
+	active   poll.StringMap[string, BindingID]
 	links    []resLink
 	scopes   []resScope
 	refsPeak int
@@ -272,9 +272,9 @@ func (r *scopeResolver) popScope() {
 		r.c.step()
 		lnk := r.t.links[i]
 		if lnk.prev == NoBinding {
-			r.t.active.delete(r.c.poll, &r.c.pacer, lnk.name)
+			r.t.active.Delete(r.c.poll, &r.c.pacer, lnk.name)
 		} else {
-			r.t.active.set(r.c.poll, &r.c.pacer, lnk.name, lnk.prev)
+			r.t.active.Set(r.c.poll, &r.c.pacer, lnk.name, lnk.prev)
 		}
 	}
 	poll.Clear(r.c.poll, r.t.links[sc.first:])
@@ -293,7 +293,7 @@ func (r *scopeResolver) declare(astScope *ast.Scope, name string, kind bindKind,
 			return existing
 		}
 	}
-	prev, _ := r.t.active.get(r.c.poll, &r.c.pacer, name)
+	prev, _ := r.t.active.Get(r.c.poll, &r.c.pacer, name)
 	id := BindingID(len(r.t.bindings))
 	r.t.bindings = poll.Append(r.c.poll, r.t.bindings, resolvedBinding{
 		name:    name,
@@ -302,7 +302,7 @@ func (r *scopeResolver) declare(astScope *ast.Scope, name string, kind bindKind,
 		flags:   flags,
 		prev:    prev,
 	})
-	r.t.active.set(r.c.poll, &r.c.pacer, name, id)
+	r.t.active.Set(r.c.poll, &r.c.pacer, name, id)
 	r.t.links = poll.Append(r.c.poll, r.t.links, resLink{
 		name: name,
 		prev: prev,
@@ -327,7 +327,7 @@ func (r *scopeResolver) declareLexicalScope(sc *ast.Scope) bool {
 		switch d.Kind {
 		case ast.DeclFunction:
 			// Sloppy-mode Annex B.3.3 assigns a block function to the enclosing var binding.
-			prev, _ := r.t.active.get(r.c.poll, &r.c.pacer, d.Name)
+			prev, _ := r.t.active.Get(r.c.poll, &r.c.pacer, d.Name)
 			for ; prev != NoBinding && r.t.bindings[prev].fnDepth == r.fnDepth; prev = r.t.bindings[prev].prev {
 				r.c.step()
 				if r.t.bindings[prev].kind == bindVar {
@@ -365,7 +365,7 @@ func (r *scopeResolver) markAllOpenDynamic() {
 }
 
 func (r *scopeResolver) markAssigned(id *ast.Identifier) {
-	bid, _ := r.t.active.get(r.c.poll, &r.c.pacer, id.Name)
+	bid, _ := r.t.active.Get(r.c.poll, &r.c.pacer, id.Name)
 	if bid == NoBinding {
 		return
 	}
@@ -391,7 +391,7 @@ func (r *scopeResolver) markPatternAssigned(p ast.Pattern) {
 }
 
 func (r *scopeResolver) recordRef(id *ast.Identifier) {
-	bid, _ := r.t.active.get(r.c.poll, &r.c.pacer, id.Name)
+	bid, _ := r.t.active.Get(r.c.poll, &r.c.pacer, id.Name)
 	if bid == NoBinding {
 		return
 	}
@@ -641,17 +641,17 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 	if !n.SimpleParams {
 		paramFlags |= bfParamPending
 	}
-	var paramNames polledStrSet[string]
+	var paramNames poll.StringSet[string]
 	if sc != nil {
 		for _, d := range sc.Decls {
 			r.c.step()
 			if d.Kind == ast.DeclParam {
 				r.declare(sc, d.Name, bindVar, true, r.fnDepth, paramFlags)
-				paramNames.add(r.c.poll, &r.c.pacer, d.Name)
+				paramNames.Add(r.c.poll, &r.c.pacer, d.Name)
 			}
 		}
 	}
-	if !n.Arrow && needsArgs && (n.UsesArguments || n.HasDirectEval && !n.FieldInit && !n.StaticBlock) && !paramNames.has(r.c.poll, &r.c.pacer, "arguments") {
+	if !n.Arrow && needsArgs && (n.UsesArguments || n.HasDirectEval && !n.FieldInit && !n.StaticBlock) && !paramNames.Has(r.c.poll, &r.c.pacer, "arguments") {
 		fi.argsBinding = r.declare(nil, "arguments", bindVar, true, r.fnDepth, 0)
 	}
 	if sc != nil && sc.ContainsDirectEval {
@@ -683,7 +683,7 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 			case ast.DeclParam:
 				continue
 			case ast.DeclAnnexBVar:
-				if paramNames.has(r.c.poll, &r.c.pacer, d.Name) {
+				if paramNames.Has(r.c.poll, &r.c.pacer, d.Name) {
 					continue
 				}
 				if !n.Arrow && needsArgs && d.Name == "arguments" {
@@ -702,7 +702,7 @@ func (r *scopeResolver) visitFunction(n *ast.Function) {
 				}
 				r.declare(sc, d.Name, bindVar, false, r.fnDepth, 0)
 			case ast.DeclVar, ast.DeclFunction:
-				if paramNames.has(r.c.poll, &r.c.pacer, d.Name) {
+				if paramNames.Has(r.c.poll, &r.c.pacer, d.Name) {
 					if pid := r.t.bindingOf(sc, d.Name, true); pid != NoBinding {
 						r.t.bindings[pid].flags |= bfRedeclared
 					}

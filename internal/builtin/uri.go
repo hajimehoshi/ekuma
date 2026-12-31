@@ -242,7 +242,6 @@ func uriDecodeRun(cx *engine.ExecutionContext, b *wtf8.LimitedBuilder, s wtf8.St
 			throwURIError(cx, "URI malformed")
 		}
 		if o < 0x80 {
-			//ekuma:bounded-stdlib chunked to uriRun (64 KiB) by uriDecode
 			if strings.IndexByte(preserveEscapeSet, o) >= 0 {
 				if !b.TryWriteString(cx, s[i:i+3]) {
 					cx.ThrowRangeError("invalid string length")

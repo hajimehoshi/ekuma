@@ -176,6 +176,7 @@ func equalStrings(poller poll.Poller, a, b wtf8.String) bool {
 		if len(a) >= workChargeThreshold {
 			poll.Work(poller, len(a))
 		}
+		//ekuma:bounded-chunk len(a) <= poll.Interval (or unpolled when poller == nil) with poll.Work charged above
 		return a == b
 	}
 	for i, end := range poll.Ranges(poller, len(a), poll.Interval) {

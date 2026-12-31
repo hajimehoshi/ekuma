@@ -91,6 +91,9 @@ var aliases = map[string]string{
 
 // Lookup returns the calendar with the canonical identifier id, or nil if there is none.
 func Lookup(id string) *Calendar {
+	if len(id) > maxCalendarIDLen {
+		return nil
+	}
 	for _, c := range calendars {
 		if c.id == id {
 			return c
@@ -99,9 +102,15 @@ func Lookup(id string) *Calendar {
 	return nil
 }
 
+// maxCalendarIDLen bounds calendar identifier lookups so long invalid inputs never scan or hash.
+const maxCalendarIDLen = 32
+
 // canonicalize returns the canonical identifier of the calendar identifier id, which is in
 // lower case, and whether there is such a calendar.
 func canonicalize(id string) (string, bool) {
+	if len(id) > maxCalendarIDLen {
+		return "", false
+	}
 	if a, ok := aliases[id]; ok {
 		return a, true
 	}
@@ -372,10 +381,16 @@ var eraAliases = map[string]string{
 	"bc": "bce",
 }
 
+// maxEraLen bounds calendar era identifier lookups so long invalid inputs never scan or hash.
+const maxEraLen = 16
+
 // yearOfEra returns the arithmetic year of the year eraYear of era, which may be an alias,
 // and whether c has the era, as CanonicalizeEraInCalendar and
 // CalendarDateArithmeticYearForEraYear do.
 func (c *Calendar) yearOfEra(era string, eraYear int) (int, bool) {
+	if len(era) > maxEraLen {
+		return 0, false
+	}
 	if c.eras == twoEras || c.eras == japanese {
 		if a, ok := eraAliases[era]; ok && c.names[0] == "ce" {
 			era = a

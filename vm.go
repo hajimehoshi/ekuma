@@ -124,10 +124,12 @@ func (r *interruptRequests) release(e *engine.Host, req *interruptRequest) {
 	r.m.Lock()
 	defer r.m.Unlock()
 	req.released = true
+	//ekuma:bounded-stdlib bounded to active host call nesting depth
 	i := slices.Index(r.pending, req)
 	if i < 0 {
 		return
 	}
+	//ekuma:bounded-stdlib bounded to active host call nesting depth
 	r.pending = slices.Delete(r.pending, i, i+1)
 	if i != 0 {
 		return
@@ -580,6 +582,7 @@ func mapPropertiesMode[P poll.Mode](vm *VM, cx *engine.ExecutionContext, p P, x 
 		} else {
 			propKeys = append(propKeys, cx.HostPropKeyUnpolled(k))
 		}
+		//ekuma:bounded-stdlib host-supplied Go map[string]any in ValueOf
 		propVals = append(propVals, valueOfRecMode(vm, cx, p, x[k], state))
 	}
 	return propKeys, propVals

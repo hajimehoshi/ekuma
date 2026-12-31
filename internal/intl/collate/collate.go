@@ -457,6 +457,7 @@ func tailoringOf(l locale.CLDR, typ string) *tailoring {
 func defaultType(l locale.CLDR) string {
 	//ekuma:bounded-loop walks resolved CLDR collation parent chain (at most ~4 steps)
 	for {
+		//ekuma:bounded-stdlib l is a CLDR data locale ID (<= 16 bytes)
 		if d, ok := collation.DefaultTypes[string(l)]; ok {
 			return d
 		}

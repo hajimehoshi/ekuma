@@ -103,6 +103,7 @@ func enterSyncValueMap(vm *VM, r *Realm, useRealm bool, exports map[string]Value
 	vals := make([]Value, len(names))
 	//ekuma:bounded-loop context-free public Go API for host module setup
 	for i, exportName := range names {
+		//ekuma:bounded-stdlib host-supplied synthetic module export map
 		vals[i] = exports[exportName]
 		realm.vm.acceptValue(realm.cx, vals[i])
 	}

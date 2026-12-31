@@ -174,6 +174,9 @@ var (
 )
 
 func getCachedProperty(ver unicodeversion.Version, key string) (charSet, bool) {
+	if len(key) > 2*maxPropertyWordLen+1 {
+		return nil, false
+	}
 	propCacheMu.RLock()
 	defer propCacheMu.RUnlock()
 	s, ok := propCache[ver][key]
@@ -181,6 +184,9 @@ func getCachedProperty(ver unicodeversion.Version, key string) (charSet, bool) {
 }
 
 func putCachedProperty(ver unicodeversion.Version, key string, s charSet) charSet {
+	if len(key) > 2*maxPropertyWordLen+1 {
+		return s
+	}
 	propCacheMu.Lock()
 	defer propCacheMu.Unlock()
 	if propCache[ver] == nil {
@@ -189,6 +195,7 @@ func putCachedProperty(ver unicodeversion.Version, key string, s charSet) charSe
 	if existing, ok := propCache[ver][key]; ok {
 		return existing
 	}
+	//ekuma:bounded-stdlib key length bounded to 2*maxPropertyWordLen+1
 	propCache[ver][strings.Clone(key)] = s
 	return s
 }
@@ -222,6 +229,9 @@ func computeProperty(ver unicodeversion.Version, name, value string) (charSet, b
 	if s, ok := generalCategory(ver, name); ok {
 		return s, true
 	}
+	if len(name) > maxPropertyWordLen {
+		return nil, false
+	}
 	long, ok := binaryAliases[name]
 	if !ok {
 		return nil, false
@@ -235,6 +245,7 @@ func computeProperty(ver unicodeversion.Version, name, value string) (charSet, b
 	case "Assigned":
 		return d.categories["Cn"].complement(maxRune, poll.Bounded), true
 	}
+	//ekuma:bounded-stdlib long is a canonical Unicode property name from binaryAliases
 	if s, ok := d.binaryProperties[long]; ok {
 		return s, true
 	}
@@ -242,19 +253,25 @@ func computeProperty(ver unicodeversion.Version, name, value string) (charSet, b
 }
 
 func generalCategory(ver unicodeversion.Version, value string) (charSet, bool) {
+	if len(value) > maxPropertyWordLen {
+		return nil, false
+	}
 	d := getVersionTables(ver)
 	short, ok := d.gcAliases[value]
 	if !ok {
 		return nil, false
 	}
+	//ekuma:bounded-stdlib short is a 1-2 byte General_Category code from d.gcAliases
 	if members, ok := majorCategories[short]; ok {
 		var s charSet
 		//ekuma:bounded-loop unions at most 7 leaf general categories for a major category
 		for _, c := range members {
+			//ekuma:bounded-stdlib c is a 2-byte General_Category code from majorCategories
 			s = s.union(d.categories[c])
 		}
 		return s, true
 	}
+	//ekuma:bounded-stdlib short is a 1-2 byte General_Category code from d.gcAliases
 	s, ok := d.categories[short]
 	if !ok {
 		return nil, false
@@ -263,6 +280,9 @@ func generalCategory(ver unicodeversion.Version, value string) (charSet, bool) {
 }
 
 func script(ver unicodeversion.Version, value string, extensions bool) (charSet, bool) {
+	if len(value) > maxPropertyWordLen {
+		return nil, false
+	}
 	d := getVersionTables(ver)
 	long, ok := d.scriptAliases[value]
 	if !ok {
@@ -280,12 +300,14 @@ func script(ver unicodeversion.Version, value string, extensions bool) (charSet,
 	case "Katakana_Or_Hiragana":
 	default:
 		var found bool
+		//ekuma:bounded-stdlib long is a canonical Unicode script name from d.scriptAliases
 		s, found = d.scripts[long]
 		if !found {
 			return nil, false
 		}
 	}
 	if extensions {
+		//ekuma:bounded-stdlib long is a canonical Unicode script name from d.scriptAliases
 		s = s.subtract(d.scriptExtensionsListed, poll.Bounded).union(d.scriptExtensions[long])
 	}
 	return s, true
@@ -299,6 +321,9 @@ func getCachedStringPropertyData(ver unicodeversion.Version, key stringPropKey) 
 }
 
 func getCachedRawStringProperty(ver unicodeversion.Version, name string) ([][]rune, bool) {
+	if len(name) > maxPropertyWordLen {
+		return nil, false
+	}
 	stringPropCacheMu.RLock()
 	defer stringPropCacheMu.RUnlock()
 	raw, ok := stringPropCache[ver][name]
@@ -306,6 +331,9 @@ func getCachedRawStringProperty(ver unicodeversion.Version, name string) ([][]ru
 }
 
 func putCachedRawStringProperty(ver unicodeversion.Version, name string, raw [][]rune) [][]rune {
+	if len(name) > maxPropertyWordLen {
+		return raw
+	}
 	stringPropCacheMu.Lock()
 	defer stringPropCacheMu.Unlock()
 	if stringPropCache[ver] == nil {
@@ -314,6 +342,7 @@ func putCachedRawStringProperty(ver unicodeversion.Version, name string, raw [][
 	if existing, ok := stringPropCache[ver][name]; ok {
 		return existing
 	}
+	//ekuma:bounded-stdlib name length bounded to maxPropertyWordLen
 	stringPropCache[ver][strings.Clone(name)] = raw
 	return raw
 }
@@ -336,6 +365,9 @@ func putCachedStringPropertyData(ver unicodeversion.Version, key stringPropKey, 
 // lookupStringPropertyData returns the precomputed characters and sorted multi-rune strings of
 // the property of strings name. The caller must not modify the returned data.
 func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bool) (*stringPropData, bool) {
+	if len(name) > maxPropertyWordLen {
+		return nil, false
+	}
 	if !stringPropertyNames[name] {
 		return nil, false
 	}
@@ -418,16 +450,21 @@ func lookupStringPropertyData(ver unicodeversion.Version, name string, folded bo
 }
 
 func computeStringProperty(ver unicodeversion.Version, name string) [][]rune {
+	if len(name) > maxPropertyWordLen {
+		return nil
+	}
 	d := getVersionTables(ver)
 	if name == "RGI_Emoji" {
 		total := 0
 		for _, n := range rgiEmojiComponents {
+			//ekuma:bounded-stdlib n is a static RGI_Emoji component property name
 			total += len(d.stringProperties[n])
 		}
 		//ekuma:bounded-alloc builds cached static Unicode string property data
 		out := make([][]rune, 0, total)
 		for _, n := range rgiEmojiComponents {
 			//ekuma:bounded-loop cached over the fixed set of 7 Unicode properties of strings
+			//ekuma:bounded-stdlib n is a static RGI_Emoji component property name
 			for _, s := range d.stringProperties[n] {
 				out = append(out, []rune(s))
 			}
@@ -462,6 +499,9 @@ func IsIDContinue(ver unicodeversion.Version, r rune) bool {
 
 // HasProperty reports whether r has the Unicode binary property name in ver.
 func HasProperty(ver unicodeversion.Version, name string, r rune) bool {
+	if len(name) > maxPropertyWordLen {
+		return false
+	}
 	d := getVersionTables(ver)
 	if s, ok := d.binaryProperties[name]; ok {
 		return s.has(r)
@@ -474,6 +514,9 @@ func HasProperty(ver unicodeversion.Version, name string, r rune) bool {
 
 // HasCategory reports whether r belongs to the Unicode General_Category value name in ver.
 func HasCategory(ver unicodeversion.Version, name string, r rune) bool {
+	if len(name) > maxPropertyWordLen {
+		return false
+	}
 	d := getVersionTables(ver)
 	if s, ok := d.categories[name]; ok {
 		return s.has(r)
@@ -481,6 +524,7 @@ func HasCategory(ver unicodeversion.Version, name string, r rune) bool {
 	if members, ok := majorCategories[name]; ok {
 		//ekuma:bounded-loop checks at most 7 leaf general categories for a major category
 		for _, m := range members {
+			//ekuma:bounded-stdlib m is a 2-byte General_Category code from majorCategories
 			if d.categories[m].has(r) {
 				return true
 			}
@@ -495,6 +539,9 @@ func HasCategory(ver unicodeversion.Version, name string, r rune) bool {
 
 // HasScript reports whether r belongs to the Unicode Script value name in ver.
 func HasScript(ver unicodeversion.Version, name string, r rune) bool {
+	if len(name) > maxPropertyWordLen {
+		return false
+	}
 	d := getVersionTables(ver)
 	if s, ok := d.scripts[name]; ok {
 		return s.has(r)
@@ -521,5 +568,8 @@ func SimpleToUpper(ver unicodeversion.Version, r rune) rune {
 
 // isStringProperty reports whether name is a property of strings.
 func isStringProperty(name string) bool {
+	if len(name) > maxPropertyWordLen {
+		return false
+	}
 	return stringPropertyNames[name]
 }

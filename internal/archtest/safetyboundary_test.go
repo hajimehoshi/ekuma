@@ -1573,6 +1573,7 @@ func TestUnsafeBoundary(t *testing.T) {
 		allowedFiles := map[string]string{
 			"vm.go":                            "tracks host Value slice element addresses for cycle detection",
 			"internal/runtime/engine/frame.go": "compile-time frame struct size assertion",
+			"internal/regexp/match.go":         "pointer-identity check via unsafe.StringData for subject ASCII and position caches",
 		}
 		if prog.goos == "windows" {
 			allowedFiles["internal/intl/locale/system_windows.go"] = "Windows GetUserDefaultLocaleName UTF-16 buffer pointer"

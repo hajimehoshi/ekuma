@@ -800,6 +800,7 @@ func Equal[S ~string](poller poll.Poller, a, b S) bool {
 		}
 		a, b = a[pollChunk:], b[pollChunk:]
 	}
+	//ekuma:bounded-chunk tail after pollChunk loop is at most pollChunk bytes (or unpolled when poller == nil)
 	return a == b
 }
 

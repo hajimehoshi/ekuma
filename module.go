@@ -136,6 +136,7 @@ func (vm *VM) SetModuleLoader(f func(ctx context.Context, req ModuleRequest) (*M
 			r.Referrer = referrer.HostDefined().(*Module)
 		}
 		for _, a := range req.Attributes {
+			//ekuma:bounded-stdlib Go host ModuleRequest.Attributes map; key/value cloned with polling
 			r.Attributes[wtf8.ToClonedValidUTF8(cx, a.Key)] = wtf8.ToClonedValidUTF8(cx, a.Value)
 		}
 		var m *Module

@@ -32,6 +32,7 @@ func systemZoneName() string {
 // parseEtcTimezone parses the contents of /etc/timezone and returns its canonical IANA
 // identifier when recognized, or an empty string.
 func parseEtcTimezone(data []byte) string {
+	//ekuma:bounded-stdlib reads host /etc/timezone once via sync.Once
 	name := string(bytes.Trim(data, " \t\r\n"))
 	if id, _, _, ok := LoadZone(name); ok {
 		return id

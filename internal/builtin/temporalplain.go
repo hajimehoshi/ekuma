@@ -353,6 +353,7 @@ func timeField(t temporal.Time, name string) int {
 
 // calendarEquals implements CalendarEquals.
 func calendarEquals(a, b string) bool {
+	//ekuma:bounded-stdlib canonical Temporal calendar identifiers (<= 32 bytes)
 	return a == b
 }
 

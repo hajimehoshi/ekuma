@@ -104,7 +104,7 @@ type Regexp struct {
 	names []wtf8.String
 
 	// namedGroupIDs maps each distinct group name to its index in names and namedGroupIndices.
-	namedGroupIDs nameMap[int]
+	namedGroupIDs poll.StringMap[wtf8.String, int]
 
 	// namedGroupIndices maps each name ID to its 1-based capturing group indices.
 	namedGroupIndices [][]int
@@ -234,7 +234,7 @@ func (re *Regexp) GroupIndices(poller poll.Poller, name wtf8.String) []int {
 		return nil
 	}
 	var pacer poll.Pacer
-	id, ok := re.namedGroupIDs.get(poller, &pacer, name)
+	id, ok := re.namedGroupIDs.Get(poller, &pacer, name)
 	pacer.Flush(poller)
 	if !ok {
 		return nil

@@ -34,6 +34,7 @@ type localeCompareState struct {
 
 // defaultCollator returns the collator for calls without locales and options.
 func (st *localeCompareState) defaultCollator(cx *engine.ExecutionContext) *collatorData {
+	//ekuma:bounded-stdlib cached default locale tag
 	if l := defaultLocale(cx); st.collator == nil || st.locale != l {
 		st.collator = createCollator(cx, value.Undefined, value.Undefined, true)
 		st.locale = l
@@ -45,6 +46,7 @@ func (st *localeCompareState) defaultCollator(cx *engine.ExecutionContext) *coll
 func (st *localeCompareState) stringLocaleCollator(cx *engine.ExecutionContext, locales value.Value) *collatorData {
 	loc := locales.String()
 	defLoc := defaultLocale(cx)
+	//ekuma:bounded-stdlib cached locale keys are bounded to maxCachedLocaleLen
 	if st.lastCollator != nil && st.lastDefaultLocale == defLoc && st.lastLocale == loc {
 		return st.lastCollator
 	}
@@ -137,6 +139,7 @@ func stringLocaleCaseNative(name string, upper bool) engine.NativeFunc {
 				loc = locArg.String()
 			}
 			defLoc := defaultLocale(cx)
+			//ekuma:bounded-stdlib cached locale keys are bounded to maxCachedLocaleLen
 			if st.valid && st.defaultLocale == defLoc && st.hasLocale == hasLoc && st.locale == loc {
 				lang = st.lang
 			} else {

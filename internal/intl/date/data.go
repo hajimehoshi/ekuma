@@ -202,9 +202,11 @@ func (d *localeData) calendarFields(prefix string) map[string]string {
 			//ekuma:bounded-loop reads fixed CLDR calendar fields across <= 2 tables and <= ~4 parent locales
 			for k, fv := range cldr.RecordFields(r) {
 				k, ok := strings.CutPrefix(k, prefix)
+				//ekuma:bounded-stdlib k is a CLDR calendar field key
 				if !ok || blocked[k] {
 					continue
 				}
+				//ekuma:bounded-stdlib k is a CLDR calendar field key
 				if _, ok := out[k]; ok {
 					continue
 				}
@@ -212,8 +214,10 @@ func (d *localeData) calendarFields(prefix string) map[string]string {
 					if blocked == nil {
 						blocked = map[string]bool{}
 					}
+					//ekuma:bounded-stdlib k is a CLDR calendar field key
 					blocked[k] = true
 				} else {
+					//ekuma:bounded-stdlib k is a CLDR calendar field key
 					out[k] = fv.Value
 				}
 			}
@@ -270,5 +274,6 @@ func allowedHours(t locale.Tag) (allowed []string, preferred byte) {
 	if p == "" {
 		p = "H"
 	}
+	//ekuma:bounded-stdlib a is a CLDR timeData allowed hours string
 	return strings.Fields(a), p[0]
 }

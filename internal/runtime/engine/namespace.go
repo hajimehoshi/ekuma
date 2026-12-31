@@ -64,6 +64,7 @@ func (m *Module) newNamespace(deferred bool) *heap.Object {
 	var pacer poll.Pacer
 	exports := m.node.Exports(cx)
 	if deferred {
+		//ekuma:bounded-chunk callback polls via pacer.Step and removes at most one "then" entry
 		exports = slices.DeleteFunc(exports, func(e modulegraph.Export[*Module]) bool {
 			pacer.Step(cx)
 			return e.Name == "then"

@@ -214,6 +214,7 @@ func LoadZone(name string) (id, primary string, z Zone, ok bool) {
 		l := v.(loadedZone)
 		return l.id, l.primary, l.zone, l.ok
 	}
+	//ekuma:bounded-stdlib guarded by isZoneName (<= maxZoneNameLength = 64 bytes)
 	canonicalID, ok := zoneIDs()[key]
 	if !ok {
 		return "", "", nil, false
@@ -294,6 +295,7 @@ func primaryZoneID(name string) string {
 	}
 	//ekuma:bounded-stdlib guarded by isZoneName (<= maxZoneNameLength = 64 bytes)
 	id := zoneIDs()[strings.ToLower(name)]
+	//ekuma:bounded-stdlib id is a canonical IANA zone ID (<= maxZoneNameLength = 64 bytes)
 	if target, ok := zoneLinks[id]; ok {
 		id = target
 	}
@@ -342,6 +344,7 @@ func PrimaryZones() []string {
 func ZonesOfCountry(country string) []string {
 	var zones []string
 	for _, e := range zoneTab {
+		//ekuma:bounded-stdlib e.country is a 2-byte ISO 3166 code
 		if e.country == country {
 			zones = append(zones, e.zone)
 		}

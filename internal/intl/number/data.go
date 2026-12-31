@@ -112,6 +112,7 @@ var pluralLetters = map[string]string{
 // back to "other".
 func (d *localeData) plural(m cldr.Map, prefix, category string) (string, bool) {
 	//ekuma:bounded-alloc short CLDR plural lookup key
+	//ekuma:bounded-stdlib category is a CLDR plural category name (<= 5 bytes)
 	if v, ok := d.lookup(m, prefix+pluralLetters[category]); ok {
 		return v, true
 	}
@@ -342,6 +343,7 @@ func CurrencyDigits(c string) int {
 	if !ok {
 		v, _ = cldr.CurrencyFractions.Lookup("DEFAULT")
 	}
+	//ekuma:bounded-stdlib v is a CLDR currency digits entry
 	d, _, _ := strings.Cut(v, " ")
 	n, err := strconv.Atoi(d)
 	if err != nil {

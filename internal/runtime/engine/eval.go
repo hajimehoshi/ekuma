@@ -230,7 +230,7 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 			int64(len(f.EvalEnvs))*32 +
 			int64(len(f.Positions))*8 +
 			int64(len(f.ShadowedParams))
-		if f.File != script.file {
+		if !poll.EqualString(poller, f.File, script.file) {
 			total += int64(len(f.File))
 		}
 		if f.Lines != nil {
@@ -355,7 +355,7 @@ func codeCacheEntrySize(poller poll.Poller, k codeCacheKey, bc *bytecode.Func, s
 // bc for k, which must not be cached yet and whose strings must be detached.
 func (cx *ExecutionContext) linkDynamicCode(k codeCacheKey, bc *bytecode.Func, script *scriptOrModule, cacheable bool) *heap.FuncProto {
 	// Every evaluation of a tagged template in new dynamic code has template objects of its own.
-	if !cacheable || bytecodeFuncHasTemplates(bc) {
+	if !cacheable || bytecodeFuncHasTemplates(cx, bc) {
 		return cx.link(cx, bc, script)
 	}
 	size := codeCacheEntrySize(cx, k, bc, script)
@@ -405,8 +405,31 @@ func (ag *agent) sweepCodeCache(poller poll.Poller, epoch uint32) {
 	c.pruneEpoch = epoch
 }
 
-func bytecodeFuncHasTemplates(bc *bytecode.Func) bool {
-	return len(bc.Templates) > 0 || slices.ContainsFunc(bc.Protos, bytecodeFuncHasTemplates)
+func bytecodeFuncHasTemplates(poller poll.Poller, bc *bytecode.Func) bool {
+	if len(bc.Templates) > 0 {
+		return true
+	}
+	if len(bc.Protos) == 0 {
+		return false
+	}
+	var pacer poll.Pacer
+	stack := poll.MakeSliceCap[*bytecode.Func](poller, 0, len(bc.Protos))
+	stack = poll.AppendSlice(poller, stack, bc.Protos...)
+	for len(stack) > 0 {
+		pacer.Step(poller)
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if len(cur.Templates) > 0 {
+			pacer.Flush(poller)
+			return true
+		}
+		for _, child := range cur.Protos {
+			pacer.Step(poller)
+			stack = poll.Append(poller, stack, child)
+		}
+	}
+	pacer.Flush(poller)
+	return false
 }
 
 func (cx *ExecutionContext) canCacheScript(script *scriptOrModule) bool {
@@ -647,20 +670,14 @@ func (cx *ExecutionContext) compileEval(fp *heap.FuncProto, site int, src wtf8.S
 		HasUnicodeVersion:  true,
 	}
 	if es.Bindings != nil {
-		var seenPriv map[string]struct{}
+		var seenPriv poll.StringSet[string]
 		var pacer poll.Pacer
 		for node := es.Bindings; node != nil; node = node.Parent {
 			pacer.Step(cx)
 			for _, v := range node.Vars {
 				pacer.Step(cx)
 				if name, ok := strings.CutPrefix(v.Name, "#"); ok {
-					if seenPriv == nil {
-						seenPriv = map[string]struct{}{}
-					}
-					pacer.Steps(cx, len(name))
-					if _, dup := seenPriv[name]; !dup {
-						pacer.Steps(cx, len(name))
-						seenPriv[name] = struct{}{}
+					if seenPriv.Add(cx, &pacer, name) {
 						opts.PrivateNames = poll.Append(cx, opts.PrivateNames, name)
 					}
 				}

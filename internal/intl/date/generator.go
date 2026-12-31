@@ -141,6 +141,7 @@ func newGenerator(t locale.Tag, cal string) *generator {
 	formats := d.calendarFields("S")
 	//ekuma:bounded-loop loads fixed CLDR available formats for a locale/calendar (cached)
 	for _, k := range sortedKeys(formats) {
+		//ekuma:bounded-stdlib k is a CLDR date skeleton key
 		g.add(formats[k], k, true)
 	}
 	// The patterns are searched by the first letter of their base, upper case first, and
@@ -211,6 +212,7 @@ func (g *generator) add(p, skel string, override bool) {
 	if !override {
 		//ekuma:bounded-loop deduplicates against fixed CLDR pattern list for one locale (cached)
 		for _, e := range g.patterns {
+			//ekuma:bounded-stdlib base is a CLDR date skeleton (<= 16 bytes)
 			if e.base == base && (e.specified == nil || skel != "") {
 				return
 			}
@@ -218,6 +220,7 @@ func (g *generator) add(p, skel string, override bool) {
 	}
 	//ekuma:bounded-loop deduplicates against fixed CLDR pattern list for one locale (cached)
 	for _, e := range g.patterns {
+		//ekuma:bounded-stdlib base is a CLDR date skeleton (<= 16 bytes)
 		if e.base == base && e.skel.types == s.types {
 			if !override || (skel != "" && e.specified != nil) {
 				return

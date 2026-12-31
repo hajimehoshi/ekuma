@@ -61,6 +61,7 @@ func NewFormatter(ver unicodeversion.Version, l locale.CLDR, typ, style string) 
 		v, _ := locale.LookupField(cldr.ListPatterns, l, prefix+k)
 		return v
 	}
+	//ekuma:bounded-stdlib l is a CLDR data locale ID (<= 16 bytes)
 	lang, _, _ := strings.Cut(string(l), "-")
 	start := get("s")
 	middle := get("m")
@@ -929,11 +930,13 @@ func (f *Formatter) formatNested(poller poll.Poller, list []wtf8.String, endPat 
 // makeSplitPattern splits the pattern p into the text before {0}, between {0} and {1}, and after
 // {1}. It sets ok on the result when p has {0} followed by {1} and no other "{".
 func makeSplitPattern(p string) splitPat {
+	//ekuma:bounded-stdlib p is a CLDR list pattern
 	pre, rest, ok := strings.Cut(p, "{0}")
 	//ekuma:bounded-stdlib operates on short CLDR list pattern
 	if !ok || strings.Contains(pre, "{") {
 		return splitPat{}
 	}
+	//ekuma:bounded-stdlib rest is a CLDR list pattern suffix
 	mid, post, ok := strings.Cut(rest, "{1}")
 	//ekuma:bounded-stdlib operates on short CLDR list pattern
 	if !ok || strings.Contains(mid, "{") || strings.Contains(post, "{") {

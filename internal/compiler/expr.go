@@ -286,7 +286,7 @@ func (f *fn) cond(n *ast.CondExpr, dst int32, fresh bool) {
 			if t, ok := n.Test.(*ast.Identifier); ok {
 				// Reading a local variable twice is reading it once, so x ? x : y is x || y.
 				// y cannot read dst, which x is written to first.
-				if c, ok := n.Consequent.(*ast.Identifier); ok && c.Name == t.Name && f.localReg(t.Name) >= 0 {
+				if c, ok := n.Consequent.(*ast.Identifier); ok && poll.EqualString(f.c.poll, c.Name, t.Name) && f.localReg(t.Name) >= 0 {
 					f.expr(n.Test, dst)
 					ends = append(ends, f.emit(bytecode.OpJumpIf, 0, dst, 0))
 					next, ok := n.Alternate.(*ast.CondExpr)
@@ -1785,7 +1785,7 @@ func (f *fn) holdsForwardedArgs(name string) bool {
 // f.argsAlias.
 func (f *fn) isArgsAlias(name string) bool {
 	a := f.argsAlias
-	if a == nil || name != a.name {
+	if a == nil || !poll.EqualString(f.c.poll, name, a.name) {
 		return false
 	}
 	b, _ := f.lookupLocal(name)
@@ -2736,7 +2736,7 @@ func namedProperties(c *compiler, n *ast.ObjectLit) int {
 	const small = 16
 	var seenBuf [small]wtf8.String
 	seen := seenBuf[:0]
-	var seenMap polledStrSet[wtf8.String]
+	var seenMap poll.StringSet[wtf8.String]
 	seenMapped := false
 	for i := range n.Properties {
 		c.step()
@@ -2749,7 +2749,7 @@ func namedProperties(c *compiler, n *ast.ObjectLit) int {
 			continue
 		}
 		if seenMapped {
-			seenMap.add(c.poll, &c.pacer, name)
+			seenMap.Add(c.poll, &c.pacer, name)
 			continue
 		}
 		dup := false
@@ -2766,15 +2766,15 @@ func namedProperties(c *compiler, n *ast.ObjectLit) int {
 			seen = append(seen, name)
 			continue
 		}
-		seenMap.initShort(c.poll, small+1)
+		seenMap.InitShort(c.poll, small+1)
 		for _, k := range seenBuf {
-			seenMap.add(c.poll, &c.pacer, k)
+			seenMap.Add(c.poll, &c.pacer, k)
 		}
-		seenMap.add(c.poll, &c.pacer, name)
+		seenMap.Add(c.poll, &c.pacer, name)
 		seenMapped = true
 	}
 	if seenMapped {
-		return seenMap.len()
+		return seenMap.Len()
 	}
 	return len(seen)
 }
@@ -2861,7 +2861,7 @@ func (f *fn) presizeNewObjects() {
 				name := f.f.Keys[store.B]
 				//ekuma:bounded-loop inner loop scans seen[:count] where seen is a fixed MaxInlineObjectValues (16) array; outer loops call f.c.step()
 				for _, site := range seen[:count] {
-					if f.f.Keys[site] == name {
+					if poll.EqualString(f.c.poll, f.f.Keys[site], name) {
 						continue scan
 					}
 				}
@@ -2991,7 +2991,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 		case n.Op == ast.OpNone:
 			if local >= 0 {
 				if v, ok := n.Value.(*ast.BinaryExpr); ok && v.Op == ast.OpAdd {
-					if id, ok := v.Left.(*ast.Identifier); ok && id.Name == name && !f.clobbers(name, v.Right) {
+					if id, ok := v.Left.(*ast.Identifier); ok && poll.EqualString(f.c.poll, id.Name, name) && !f.clobbers(name, v.Right) {
 						if f.appends(lb, v.Right) {
 							f.emitStringGrowth(local, v.Right, dst, bytecode.OpAppend)
 							return
@@ -3001,7 +3001,7 @@ func (f *fn) assign(n *ast.AssignExpr, dst int32) {
 							return
 						}
 					}
-					if id, ok := v.Right.(*ast.Identifier); ok && id.Name == name &&
+					if id, ok := v.Right.(*ast.Identifier); ok && poll.EqualString(f.c.poll, id.Name, name) &&
 						!f.clobbers(name, v.Left) && f.appends(lb, v.Left) {
 						f.emitStringGrowth(local, v.Left, dst, bytecode.OpPrepend)
 						return
@@ -3244,21 +3244,21 @@ func (f *fn) isParam(name string) bool {
 	}
 	if !f.paramNamesReady {
 		f.paramNamesReady = true
-		f.paramNames.initShort(f.c.poll, len(f.node.Params))
+		f.paramNames.InitShort(f.c.poll, len(f.node.Params))
 		for _, p := range f.node.Params {
 			f.c.patternNames(p, func(id *ast.Identifier) {
-				f.paramNames.add(f.c.poll, &f.c.pacer, id.Name)
+				f.paramNames.Add(f.c.poll, &f.c.pacer, id.Name)
 			})
 		}
 	}
-	return f.paramNames.has(f.c.poll, &f.c.pacer, name)
+	return f.paramNames.Has(f.c.poll, &f.c.pacer, name)
 }
 
 // mentions reports whether the identifier name occurs in n.
 func (c *compiler) mentions(n ast.Node, name string) bool {
 	found := false
 	c.walk(n, func(m ast.Node) bool {
-		if id, ok := m.(*ast.Identifier); ok && id.Name == name {
+		if id, ok := m.(*ast.Identifier); ok && poll.EqualString(c.poll, id.Name, name) {
 			found = true
 		}
 		return !found

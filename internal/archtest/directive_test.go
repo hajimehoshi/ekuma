@@ -527,6 +527,8 @@ func TestBoundedDirectiveSyntax(t *testing.T) {
 		if dirs != nil {
 			checkRuntimeLoopPolling(t, prog, dirs, nil, false)
 			checkBoundedBulkStdlibCalls(t, prog, dirs, nil, false)
+			checkBoundedStringKeyMapOps(t, prog, dirs, nil, false)
+			checkBoundedStringComparisons(t, prog, dirs, nil, false)
 			dirs.reportErrors(t, dirBoundedChunk)
 		}
 	})

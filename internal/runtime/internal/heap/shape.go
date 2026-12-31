@@ -424,6 +424,7 @@ func (s *Shape) StringKeys() []PropKey {
 	for k, p := range t.table {
 		keys[p.slot] = NamedKey(k)
 	}
+	//ekuma:bounded-stdlib shared shapes are bounded to PrivateShapeThreshold or fixed built-ins
 	return slices.DeleteFunc(keys, PropKey.IsSymbol)
 }
 

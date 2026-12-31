@@ -48,10 +48,11 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 	if ls.nodes >= maxLoopScanNodes {
 		return mark
 	}
-	byName := poll.MakeMap[string, int](f.c.poll, len(candidates))
+	var byName poll.StringMap[string, int]
+	byName.InitShort(f.c.poll, len(candidates))
 	for i, b := range candidates {
 		f.c.step()
-		byName[b.name] = i
+		byName.Set(f.c.poll, &f.c.pacer, b.name, i)
 	}
 	mentioned := poll.MakeSlice[bool](f.c.poll, len(candidates))
 	appended := poll.MakeSlice[bool](f.c.poll, len(candidates))
@@ -62,7 +63,7 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 		}
 		switch n := n.(type) {
 		case *ast.Identifier:
-			if idx, ok := byName[n.Name]; ok {
+			if idx, ok := byName.Get(f.c.poll, &f.c.pacer, n.Name); ok {
 				mentioned[idx] = true
 			}
 		case *ast.AssignExpr:
@@ -70,7 +71,7 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 			if !ok {
 				break
 			}
-			idx, ok := byName[id.Name]
+			idx, ok := byName.Get(f.c.poll, &f.c.pacer, id.Name)
 			if !ok {
 				break
 			}
@@ -81,7 +82,7 @@ func (f *fn) sealLoop(s ast.Stmt) int {
 				if v, ok := n.Value.(*ast.BinaryExpr); ok && v.Op == ast.OpAdd {
 					l, lok := v.Left.(*ast.Identifier)
 					r, rok := v.Right.(*ast.Identifier)
-					if lok && l.Name == id.Name || rok && r.Name == id.Name {
+					if lok && poll.EqualString(f.c.poll, l.Name, id.Name) || rok && poll.EqualString(f.c.poll, r.Name, id.Name) {
 						appended[idx] = true
 					}
 				}
@@ -119,6 +120,7 @@ const maxLoopScanNodes = 1 << 16
 
 // loopScan is the state of the walks of loopUse in a function.
 type loopScan struct {
+	poller    poll.Poller
 	name      string
 	mentioned bool
 	appended  bool
@@ -140,10 +142,12 @@ func (f *fn) loopUse(n ast.Node, name string) (mentioned, appended, ok bool) {
 	if ls.visit == nil {
 		ls.visit = ls.node
 	}
+	ls.poller = f.c.poll
 	ls.name = name
 	ls.mentioned = false
 	ls.appended = false
 	f.c.walk(n, ls.visit)
+	ls.poller = nil
 	return ls.mentioned, ls.appended, ls.nodes < maxLoopScanNodes
 }
 
@@ -154,10 +158,10 @@ func (ls *loopScan) node(n ast.Node) bool {
 	}
 	switch n := n.(type) {
 	case *ast.Identifier:
-		ls.mentioned = ls.mentioned || n.Name == ls.name
+		ls.mentioned = ls.mentioned || poll.EqualString(ls.poller, n.Name, ls.name)
 	case *ast.AssignExpr:
 		id, ok := n.Target.(*ast.Identifier)
-		if !ok || id.Name != ls.name {
+		if !ok || !poll.EqualString(ls.poller, id.Name, ls.name) {
 			break
 		}
 		switch n.Op {
@@ -167,7 +171,7 @@ func (ls *loopScan) node(n ast.Node) bool {
 			if v, ok := n.Value.(*ast.BinaryExpr); ok && v.Op == ast.OpAdd {
 				l, lok := v.Left.(*ast.Identifier)
 				r, rok := v.Right.(*ast.Identifier)
-				ls.appended = lok && l.Name == ls.name || rok && r.Name == ls.name
+				ls.appended = lok && poll.EqualString(ls.poller, l.Name, ls.name) || rok && poll.EqualString(ls.poller, r.Name, ls.name)
 			}
 		}
 	}
@@ -200,6 +204,7 @@ func (f *fn) appends(b *binding, value ast.Expr) bool {
 	if !f.inLoop() {
 		return false
 	}
+	//ekuma:bounded-stdlib f.appendRegs is bounded to at most 64 registers
 	regIdx := slices.Index(f.appendRegs, b.reg)
 	if regIdx < 0 && len(f.appendRegs) >= 64 {
 		return false
@@ -412,6 +417,7 @@ func (f *fn) settleAppends() sealPlan {
 			if allRefused {
 				return true
 			}
+			//ekuma:bounded-stdlib regs is bounded to at most 64 registers
 			k := slices.Index(regs, reg)
 			return k >= 0 && (k >= 64 || refused&(1<<k) != 0)
 		}
@@ -486,6 +492,7 @@ func (f *fn) settleAccums() sealPlan {
 		for pc := range f.f.Code {
 			f.c.step()
 			in := &f.f.Code[pc]
+			//ekuma:bounded-stdlib regs is bounded to at most 64 registers when !allRefused
 			if in.Accumulate() && (allRefused || refused&(1<<slices.Index(regs, in.A)) != 0) {
 				in.Flags &^= bytecode.FlagAccumulate
 			}
