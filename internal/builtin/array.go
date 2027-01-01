@@ -1729,9 +1729,16 @@ func arrayToSorted(cx *engine.ExecutionContext, this value.Value, args []value.V
 	sortValues(cx, vals, cmp)
 	// The remaining entries are undefined.
 	if int64(cap(vals)) < n {
-		grown := engine.MakeValues(cx, n)
-		engine.Copy(cx, grown, vals)
-		vals = grown
+		if n > value.MaxValueSliceLen() {
+			cx.ThrowRangeError("invalid array length")
+		}
+		for int64(len(vals)) < n {
+			cx.Poll()
+			vals = cx.AppendListValue(vals, value.Undefined)
+			if end := min(n, int64(cap(vals))); end > int64(len(vals)) {
+				vals = vals[:end]
+			}
+		}
 	} else {
 		vals = vals[:n]
 	}

@@ -546,3 +546,35 @@ func TestBase64EncodeAllocCharging(t *testing.T) {
 		t.Error("toBase64 polls = 0, want > 0")
 	}
 }
+
+func TestArrayToSortedSparseInterruptible(t *testing.T) {
+	cx, _ := engine.NewExecutionContext(nil)
+	builtin.Install(cx)
+
+	cause := errors.New("tosorted-stop")
+	stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+		cx.Interrupt(cause)
+		return value.Undefined
+	})
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
+		t.Fatal(err)
+	}
+
+	// Sparse array-like with length 2**32-1: the comparator triggers interruption after
+	// collecting the two present elements, so the incremental padding loop must interrupt
+	// cleanly instead of attempting a one-shot 64 GiB allocation.
+	script, err := cx.ParseScript(nil, "tosorted_sparse_interrupt.js", `
+		const o = { 0: 2, 1: 1, length: 0xffffffff };
+		Array.prototype.toSorted.call(o, (a, b) => {
+			stop();
+			return a - b;
+		});
+	`)
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	_, _, err = script.ScriptEvaluation()
+	if !errors.Is(err, cause) {
+		t.Errorf("Array.prototype.toSorted sparse error = %v, want %v", err, cause)
+	}
+}
