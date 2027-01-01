@@ -366,6 +366,9 @@ func toIntlMathematicalValueLimited(cx *engine.ExecutionContext, nf *numberForma
 	p := cx.ToPrimitive(v, engine.HintNumber)
 	if p.IsBigInt() {
 		if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(p), maxBytes, maxParts, joined) {
+			if maxParts < math.MaxInt {
+				cx.ThrowRangeError("formatted number exceeds length or part limit")
+			}
 			cx.ThrowRangeError("invalid string length")
 		}
 		return bigIntDecimal(cx, p)
@@ -468,12 +471,18 @@ func (nf *numberFormatData) parseRangeArgs(cx *engine.ExecutionContext, args []r
 	}
 	if pStart.IsBigInt() {
 		if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(pStart), maxBytes, maxParts, joined) {
+			if maxParts < math.MaxInt {
+				cx.ThrowRangeError("formatted number exceeds length or part limit")
+			}
 			cx.ThrowRangeError("invalid string length")
 		}
 		x = bigIntDecimal(cx, pStart)
 	}
 	if pEnd.IsBigInt() {
 		if nf.f.ExceedsLimitsForIntegerDigits(minBigIntDecimalDigits(pEnd), maxBytes, maxParts, joined) {
+			if maxParts < math.MaxInt {
+				cx.ThrowRangeError("formatted number exceeds length or part limit")
+			}
 			cx.ThrowRangeError("invalid string length")
 		}
 		y = bigIntDecimal(cx, pEnd)
@@ -544,7 +553,7 @@ func numberFormatFormatRangeToParts(cx *engine.ExecutionContext, this rtvalue.Va
 	x, y := nf.parseRangeArgs(cx, args, maxLen, maxNumberFormatParts, false)
 	parts, ok := nf.f.FormatRangeLimited(cx, x, y, maxLen, maxNumberFormatParts)
 	if !ok {
-		cx.ThrowRangeError("invalid string length")
+		cx.ThrowRangeError("formatted number exceeds length or part limit")
 	}
 	return partsArray(cx, len(parts), "source", func(i int) (string, wtf8.BackedString, string) {
 		return parts[i].Type, parts[i].Value, parts[i].Source
@@ -557,7 +566,7 @@ func numberFormatFormatToParts(cx *engine.ExecutionContext, this rtvalue.Value, 
 	x := toIntlMathematicalValueLimited(cx, nf, arg(args, 0), maxLen, maxNumberFormatParts, false)
 	parts, ok := nf.f.FormatLimited(cx, x, maxLen, maxNumberFormatParts)
 	if !ok {
-		cx.ThrowRangeError("invalid string length")
+		cx.ThrowRangeError("formatted number exceeds length or part limit")
 	}
 	return partsArray(cx, len(parts), "source", func(i int) (string, wtf8.BackedString, string) {
 		return parts[i].Type, parts[i].Value, ""

@@ -66,6 +66,11 @@
   Across DST fall-back transitions, `formatRangeToParts` keeps distinct time zone names or
   offsets when the formatted local date and time would otherwise collapse to a single
   `"shared"` value.
+- `Intl.ListFormat.prototype.format` and `formatToParts` accept at most 2^19 (524,288) elements
+  (closing the iterator and throwing a `RangeError` once exceeded) and materialize at most 2^20
+  (1,048,576) parts (throwing a `RangeError` once exceeded).
+- `Intl.NumberFormat.prototype.formatToParts` and `formatRangeToParts` materialize at most 2^20
+  (1,048,576) parts, throwing a `RangeError` once exceeded.
 - `Intl.NumberFormat.prototype.formatRange` emits `approximatelySign` for collapsed negative
   `accounting` currency ranges (such as `~($1.00)`), where ICU omits it, and keeps compact affixes
   and bidi-wrapped signs or single-character symbols on both endpoints where ICU collapses them.
@@ -109,6 +114,9 @@
   larger `*big.Int`, and a `Func` that returns one throws a RangeError.
 - During JavaScript execution, Ekuma runs multi-word BigInt division, remainder, and base
   conversion under Go's `crypto/subtle.WithDataIndependentTiming`.
+- `RegExp` compilation caps pattern AST nodes (`MaxRegExpNodes`, 500,000 on non-Wasm targets
+  and 250,000 on Wasm) and compiled instructions (`MaxRegExpInsts`, 500,000 on non-Wasm targets
+  and 450,000 on Wasm), throwing a `SyntaxError` if either limit is exceeded.
 - A `RegExp` match whose backtracking state grows past a fixed limit throws a RangeError; a
   pattern that repeats a group or an alternation over a subject of several hundred thousand
   characters can reach it.
