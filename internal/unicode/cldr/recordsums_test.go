@@ -32,7 +32,7 @@ var recordSums = []struct {
 	{
 		name: "GregorianData",
 		m:    cldr.GregorianData,
-		sum:  "d1270422336e3c7b890945aeabeb336c87d2e92dfbea19fd8e1c88fc22b1bc33",
+		sum:  "b15012dcd7a24e324325a663d8d1c919e8349d0465caf46a7fd06cc1b96808b4",
 	},
 	{
 		name: "GenericData",
@@ -47,7 +47,7 @@ var recordSums = []struct {
 	{
 		name: "ChineseData",
 		m:    cldr.ChineseData,
-		sum:  "27a6101b0ca757800fbfce7265d4860c78d4b13232bdc79f6fd4a5d49f9c5bfa",
+		sum:  "7a07bdd7e082856b78359034ef6a5720eb9d78624c8de72b7475be6adf0fc8a6",
 	},
 	{
 		name: "CopticData",

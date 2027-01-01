@@ -2206,7 +2206,7 @@ func calendarFields(cal map[string]any) map[string]string {
 					out["N"+s] = ""
 					if m, ok := p.(map[string]any); ok {
 						switch n := m["_numbers"]; n {
-						case "y=jpanyear", "d=hanidays":
+						case "y=jpanyear", "d=hanidays", "hanidec", "M=romanlow":
 							out["N"+s] = str(n)
 						}
 					}

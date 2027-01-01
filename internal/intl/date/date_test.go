@@ -1489,6 +1489,81 @@ func TestFormatRangeZoneOnlySkeleton(t *testing.T) {
 	}
 }
 
+func TestStyleNumbersOverrides(t *testing.T) {
+	join := func(parts []date.Part) string {
+		var b strings.Builder
+		for _, p := range parts {
+			b.WriteString(p.Value)
+		}
+		return b.String()
+	}
+	d := time.Date(2025, 2, 26, 12, 34, 0, 0, time.UTC).UnixMilli() // Chinese 2025-01-29
+
+	for _, tc := range []struct {
+		name      string
+		locale    string
+		cal       string
+		hc        string
+		nu        string
+		dateStyle string
+		timeStyle string
+		want      string
+	}{
+		{
+			name:      "ja chinese long hanidec",
+			locale:    "ja",
+			cal:       "chinese",
+			hc:        "h23",
+			nu:        "latn",
+			dateStyle: "long",
+			want:      "乙巳年正月二九日",
+		},
+		{
+			name:      "ja chinese long+short keeps time numbering system",
+			locale:    "ja",
+			cal:       "chinese",
+			hc:        "h23",
+			nu:        "arab",
+			dateStyle: "long",
+			timeStyle: "short",
+			want:      "乙巳年正月二九日 ١٢:٣٤",
+		},
+		{
+			name:      "zh-Hans-HK chinese long hanidec",
+			locale:    "zh-Hans-HK",
+			cal:       "chinese",
+			hc:        "h12",
+			nu:        "latn",
+			dateStyle: "long",
+			want:      "乙巳年正月二九日",
+		},
+		{
+			name:      "zh chinese long retains d=hanidays",
+			locale:    "zh",
+			cal:       "chinese",
+			hc:        "h23",
+			nu:        "latn",
+			dateStyle: "long",
+			want:      "2025乙巳年正月廿九",
+		},
+		{
+			name:      "haw short M=romanlow with arab nu",
+			locale:    "haw",
+			cal:       "gregory",
+			hc:        "h12",
+			nu:        "arab",
+			dateStyle: "short",
+			want:      "٢٦/ii/٢٥",
+		},
+	} {
+		f := date.NewStyleFormat(tc.locale, tc.cal, tc.hc, tc.nu, tc.dateStyle, tc.timeStyle)
+		fm := date.NewFormatter(f, tc.nu, temporal.UTC)
+		if got := join(fm.Format(d, false)); got != tc.want {
+			t.Errorf("%s: Format = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
 func BenchmarkDateFormatGMT(b *testing.B) {
 	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	ny := zone(b, "America/New_York")

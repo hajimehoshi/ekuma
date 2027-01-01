@@ -6,6 +6,7 @@ package date
 import (
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/hajimehoshi/ekuma/internal/intl/calendar"
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
@@ -334,10 +335,10 @@ func (fm *Formatter) minusSign() string {
 	return fm.minus
 }
 
-// signedNum returns mag in decimal with at least w digits in the numbering system, prefixed
-// with the locale's minus sign when neg is true.
-func (fm *Formatter) signedNum(neg bool, mag uint64, w int) string {
-	s := number.Transliterate(poll.Bounded, fm.digits, padUint(mag, w))
+// signedNumWith returns mag in decimal with at least w digits using digits, prefixed with
+// the locale's minus sign when neg is true.
+func (fm *Formatter) signedNumWith(digits []string, neg bool, mag uint64, w int) string {
+	s := number.Transliterate(poll.Bounded, digits, padUint(mag, w))
 	if neg {
 		//ekuma:bounded-alloc CLDR minus sign and uint64 date-time field digits
 		return fm.minusSign() + s
@@ -345,9 +346,30 @@ func (fm *Formatter) signedNum(neg bool, mag uint64, w int) string {
 	return s
 }
 
+// signedNum returns mag in decimal with at least w digits in the numbering system, prefixed
+// with the locale's minus sign when neg is true.
+func (fm *Formatter) signedNum(neg bool, mag uint64, w int) string {
+	return fm.signedNumWith(fm.digits, neg, mag, w)
+}
+
 // num returns n in decimal with at least w digits in the numbering system.
 func (fm *Formatter) num(n int64, w int) string {
 	return fm.signedNum(n < 0, absUint64(n), w)
+}
+
+func (fm *Formatter) dateDigits(numbers string) []string {
+	if numbers == "hanidec" {
+		return hanidecDigits()
+	}
+	return fm.digits
+}
+
+func (fm *Formatter) dateSignedNum(numbers string, neg bool, mag uint64, w int) string {
+	return fm.signedNumWith(fm.dateDigits(numbers), neg, mag, w)
+}
+
+func (fm *Formatter) dateNum(numbers string, n int64, w int) string {
+	return fm.dateSignedNum(numbers, n < 0, absUint64(n), w)
 }
 
 // name returns the calendar name with the key, falling back to the other context.
@@ -391,7 +413,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 	case 'G':
 		switch fm.f.calendar {
 		case "chinese", "dangi":
-			return "era", fm.num(lt.eraCycle, 1)
+			return "era", fm.dateNum(numbers, lt.eraCycle, 1)
 		}
 		w := "a"
 		switch n {
@@ -426,9 +448,9 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			return "year", fm.num(y, 1)
 		}
 		if n == 2 {
-			return "year", fm.signedNum(y < 0, absUint64(y)%100, 2)
+			return "year", fm.dateSignedNum(numbers, y < 0, absUint64(y)%100, 2)
 		}
-		return "year", fm.num(y, n)
+		return "year", fm.dateNum(numbers, y, n)
 	case 'u', 'r':
 		y := lt.year
 		typ := "year"
@@ -436,19 +458,22 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			y = lt.relatedYear
 			typ = "relatedYear"
 		}
-		return typ, fm.num(y, n)
+		return typ, fm.dateNum(numbers, y, n)
 	case 'U':
 		if v, ok := fm.data.calendar("U" + strconv.FormatInt(lt.eraYear, 10)); ok {
 			return "yearName", v
 		}
-		return "yearName", fm.num(lt.eraYear, 1)
+		return "yearName", fm.dateNum(numbers, lt.eraYear, 1)
 	case 'M', 'L':
 		ctx := "f"
 		if it.ch == 'L' {
 			ctx = "s"
 		}
 		if n <= 2 {
-			return "month", fm.leapMonth(lt, "n", "l", fm.num(int64(lt.numericMonth), n))
+			if numbers == "M=romanlow" && it.ch == 'M' && lt.numericMonth >= 1 && lt.numericMonth <= len(romanLowMonths) {
+				return "month", fm.leapMonth(lt, "n", "l", romanLowMonths[lt.numericMonth-1])
+			}
+			return "month", fm.leapMonth(lt, "n", "l", fm.dateNum(numbers, int64(lt.numericMonth), n))
 		}
 		key := strconv.Itoa(lt.month)
 		if lt.leapYear && lt.month == 7 {
@@ -461,7 +486,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 		if numbers == "d=hanidays" {
 			return "day", hanDays[lt.day-1]
 		}
-		return "day", fm.num(int64(lt.day), n)
+		return "day", fm.dateNum(numbers, int64(lt.day), n)
 	case 'E', 'c', 'e':
 		if it.ch != 'E' && n <= 2 {
 			d := (lt.weekday-locale.FirstDayOfWeek(fm.f.tag)+7)%7 + 1
@@ -469,7 +494,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 			if it.ch == 'c' {
 				w = 1
 			}
-			return "weekday", fm.num(int64(d), w)
+			return "weekday", fm.dateNum(numbers, int64(d), w)
 		}
 		ctx := "f"
 		if it.ch == 'c' {
@@ -479,7 +504,7 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 	case 'Q', 'q':
 		q := (lt.month-1)/3 + 1
 		if n <= 2 {
-			return "quarter", fm.num(int64(q), n)
+			return "quarter", fm.dateNum(numbers, int64(q), n)
 		}
 		ctx := "f"
 		if it.ch == 'q' {
@@ -536,6 +561,15 @@ func (fm *Formatter) field(it item, lt localTime, za zoneAt, hasMinute, hasSecon
 	}
 	//ekuma:bounded-stdlib pads fractional second to <= 9 digits
 	return "unknown", strings.Repeat(string(it.ch), n)
+}
+
+var hanidecDigits = sync.OnceValue(func() []string {
+	return number.DigitsOf("hanidec")
+})
+
+// romanLowMonths are the months 1..13 in CLDR's romanlow numbering system.
+var romanLowMonths = [...]string{
+	"i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi", "xii", "xiii",
 }
 
 // hanDays are the days of a lunar month in CLDR's hanidays numbering system.
