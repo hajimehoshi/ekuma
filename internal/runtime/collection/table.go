@@ -298,7 +298,7 @@ func (l *weakGenLink) value(ep uint32) (*generation, bool) {
 	if l.isZero() {
 		return nil, true
 	}
-	if ep-l.epoch < 2 {
+	if !heap.GCCyclesElapsedAt(l.epoch, ep) {
 		return nil, false
 	}
 	l.epoch = ep
@@ -328,8 +328,8 @@ type generation struct {
 	// next is the generation that followed this one, or nil for the current one.
 	next *generation
 
-	// strongPrev holds the preceding generation strongly when it has unreleased strong cursors,
-	// has a strongPrev of its own, or is a zero-cursor buffer node. Otherwise prev holds it weakly.
+	// strongPrev holds the preceding generation strongly when it has unreleased strong cursors
+	// or is a zero-cursor buffer node. Otherwise prev holds it weakly.
 	strongPrev *generation
 
 	// prev holds the preceding generation weakly when it is referenced only by weak cursors.
@@ -387,20 +387,42 @@ func (g *generation) hasPrev() bool {
 	return g.strongPrev != nil || !g.prev.isZero()
 }
 
+func (g *generation) isWeakOnly() bool {
+	return g.cursors <= 0 && g.weakCursors.Active() > 0
+}
+
+func (g *generation) isZeroCursor() bool {
+	return g.cursors <= 0 && g.weakCursors.Active() == 0
+}
+
+func (g *generation) wantsCollapse() bool {
+	return g.next != nil && !g.cleared && !g.detached && g.chain != nil && g.isZeroCursor() && (g.strongPrev != nil || !g.hasPrev())
+}
+
+func (g *generation) syncCollapse() {
+	if g.wantsCollapse() {
+		g.enqueueCollapse()
+	} else {
+		g.dequeueCollapse()
+	}
+}
+
 func (g *generation) setStrongPrev(prev *generation) {
 	g.strongPrev = prev
 	g.prev = weakGenLink{}
 	g.prevLive = prev.live
+	g.syncCollapse()
 }
 
 func (g *generation) setWeakPrev(prev *generation, ep uint32) {
 	g.strongPrev = nil
 	g.prev = makeWeakGenLink(prev, ep)
 	g.prevLive = prev.live
+	g.syncCollapse()
 }
 
 func (g *generation) setPrev(prev *generation, ep uint32) {
-	if prev.cursors == 0 && prev.strongPrev == nil && prev.weakCursors.Active() > 0 {
+	if prev.isWeakOnly() {
 		g.setWeakPrev(prev, ep)
 		return
 	}
@@ -411,6 +433,14 @@ func (g *generation) clearPrev() {
 	g.strongPrev = nil
 	g.prev = weakGenLink{}
 	g.prevLive = 0
+	g.syncCollapse()
+}
+
+func (g *generation) detach() {
+	g.detached = true
+	g.clearPrev()
+	g.dequeueCollapse()
+	g.chain = nil
 }
 
 func (g *generation) prevGen(ep uint32) (*generation, bool) {
@@ -426,10 +456,6 @@ func (g *generation) prevGenForClear() *generation {
 		return g.strongPrev
 	}
 	return g.prev.ptr.Value()
-}
-
-func (g *generation) isZeroCursor() bool {
-	return g.cursors <= 0 && g.weakCursors.Active() == 0
 }
 
 func (g *generation) clearWeakCursors() {
@@ -490,48 +516,42 @@ func (g *generation) dequeueCollapse() {
 	g.inCollapse = false
 }
 
-func (g *generation) propagateStrongPrev() {
-	//ekuma:bounded-loop each iteration permanently promotes a weak predecessor link along next
-	for cur := g; cur != nil && cur.next != nil && !cur.cleared && !cur.detached; {
-		next := cur.next
-		if next.strongPrev == cur {
+// maxReleaseDetach is the maximum number of head-less zero-cursor retired generations detached
+// eagerly in onRetiredCursorRemoved; any further zero-cursor generations remain queued in
+// collapseHead and are drained with polling by collapsePending.
+const maxReleaseDetach = 8
+
+func (g *generation) onRetiredCursorRemoved(ep uint32) {
+	for range maxReleaseDetach {
+		if g == nil || g.cleared || g.detached {
 			return
 		}
-		next.setStrongPrev(cur)
-		cur = next
-	}
-}
-
-func (g *generation) onRetiredCursorRemoved() {
-	//ekuma:bounded-loop each iteration permanently unlinks or demotes a retired generation along next
-	for g != nil && g.next != nil && !g.cleared && !g.detached {
+		if g.next == nil {
+			if !g.hasPrev() {
+				g.chain = nil
+			}
+			return
+		}
 		next := g.next
 		if g.isZeroCursor() {
 			if !g.hasPrev() {
-				g.dequeueCollapse()
-				g.detached = true
-				g.chain = nil
+				g.detach()
 				next.clearPrev()
 				g = next
 				continue
 			}
-			if g.strongPrev != nil {
-				g.enqueueCollapse()
-			} else {
-				g.dequeueCollapse()
+			g.syncCollapse()
+			if next.strongPrev != g {
+				next.setStrongPrev(g)
 			}
-			g.propagateStrongPrev()
 			return
 		}
-		if g.cursors <= 0 && g.strongPrev == nil && g.weakCursors.Active() > 0 {
-			if next.strongPrev == g {
-				next.setWeakPrev(g, heap.CurrentGCEpoch())
-				if next.inCollapse {
-					next.dequeueCollapse()
-				}
-				g = next
-				continue
+		g.syncCollapse()
+		if g.isWeakOnly() && next.strongPrev == g {
+			if ep == 0 {
+				ep = heap.CurrentGCEpoch()
 			}
+			next.setWeakPrev(g, ep)
 		}
 		return
 	}
@@ -566,7 +586,7 @@ func (c *Cursor) release(poller poll.Poller) {
 	} else if g.cursors > 0 {
 		g.cursors--
 	}
-	g.onRetiredCursorRemoved()
+	g.onRetiredCursorRemoved(0)
 }
 
 // canonicalNumber returns the stored key and its uint64 comparison bits for the number k:
@@ -2043,14 +2063,14 @@ func clearAncestors(poller poll.Poller, start *generation) {
 	for g := start; g != nil; {
 		pacer.Step(poller)
 		prev := g.prevGenForClear()
-		g.dequeueCollapse()
 		g.cleared = true
 		g.removed = nil
 		g.extraRemoved = nil
 		g.live = 0
 		g.next = nil
-		g.chain = nil
 		g.clearPrev()
+		g.dequeueCollapse()
+		g.chain = nil
 		g.clearWeakCursors()
 		g = prev
 	}
@@ -2208,31 +2228,27 @@ func (t *Table) collapseGeneration(poller poll.Poller, g *generation, ep uint32)
 	prev, ok := g.prevGen(ep)
 	if !ok {
 		g.dequeueCollapse()
-		g.propagateStrongPrev()
+		if next.strongPrev != g {
+			next.setStrongPrev(g)
+		}
 		return nil
 	}
 	if prev == nil || prev.cleared || prev.detached || prev.next != g {
-		g.dequeueCollapse()
-		g.detached = true
-		g.clearPrev()
-		g.chain = nil
+		g.detach()
 		next.clearPrev()
 		t.popRetiredTail(g)
-		next.onRetiredCursorRemoved()
+		next.onRetiredCursorRemoved(ep)
 		if t.gen != nil && !t.gen.hasPrev() {
 			t.gen.chain = nil
 		}
 		return nil
 	}
 	mergeGenRemoved(poller, prev, g)
-	g.dequeueCollapse()
-	g.detached = true
-	g.clearPrev()
-	g.chain = nil
+	g.detach()
 	t.popRetiredTail(g)
 	if prev.cleared {
 		next.clearPrev()
-		next.onRetiredCursorRemoved()
+		next.onRetiredCursorRemoved(ep)
 		if t.gen != nil && !t.gen.hasPrev() {
 			t.gen.chain = nil
 		}
@@ -2241,23 +2257,17 @@ func (t *Table) collapseGeneration(poller poll.Poller, g *generation, ep uint32)
 	prev.hasLiveCursors(poller)
 	prev.next = next
 	if prev.isZeroCursor() && !prev.hasPrev() {
-		prev.dequeueCollapse()
-		prev.detached = true
-		prev.chain = nil
+		prev.detach()
 		next.clearPrev()
 		t.popRetiredTail(prev)
-		next.onRetiredCursorRemoved()
+		next.onRetiredCursorRemoved(ep)
 		if t.gen != nil && !t.gen.hasPrev() {
 			t.gen.chain = nil
 		}
 		return nil
 	}
-	next.setPrev(prev, prev.retiredEpoch)
-	if next.strongPrev == nil {
-		next.onRetiredCursorRemoved()
-	} else if prev.isZeroCursor() && prev.strongPrev != nil {
-		prev.enqueueCollapse()
-	}
+	prev.syncCollapse()
+	next.setPrev(prev, ep)
 	return prev
 }
 
@@ -2274,7 +2284,7 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 	var first *generation
 	for idx < len(retired) {
 		pacer.Step(poller)
-		if ep-retired[idx].epoch < 2 {
+		if !heap.GCCyclesElapsedAt(retired[idx].epoch, ep) {
 			break
 		}
 		g := retired[idx].ptr.Value()
@@ -2323,11 +2333,8 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 			continue
 		}
 		if !cur.hasLiveCursors(poller) {
-			cur.dequeueCollapse()
 			if prev == nil {
-				cur.detached = true
-				cur.clearPrev()
-				cur.chain = nil
+				cur.detach()
 				if next != nil {
 					next.clearPrev()
 				}
@@ -2335,9 +2342,7 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 				continue
 			}
 			mergeGenRemoved(poller, prev, cur)
-			cur.detached = true
-			cur.clearPrev()
-			cur.chain = nil
+			cur.detach()
 			if prev.cleared {
 				if next != nil {
 					next.clearPrev()
@@ -2349,18 +2354,18 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 			}
 			prev.next = next
 			if next != nil {
-				next.setPrev(prev, prev.retiredEpoch)
+				next.setPrev(prev, ep)
 			}
 			cur = next
 			continue
 		}
-		cur.dequeueCollapse()
 		if prev != nil {
-			cur.setPrev(prev, prev.retiredEpoch)
+			cur.setPrev(prev, ep)
 		} else {
 			head = cur
 			cur.clearPrev()
 		}
+		cur.syncCollapse()
 		prev = cur
 		cur = next
 	}
@@ -2371,7 +2376,7 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 		t.gen.chain = nil
 		return
 	}
-	t.gen.setPrev(prev, prev.retiredEpoch)
+	t.gen.setPrev(prev, ep)
 
 	// Rebuild ch.retired from the surviving chain head..prev.
 	// Refresh head's epoch to ep since head was just dereferenced through its weak link.
@@ -2455,6 +2460,7 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32, hasLive b
 			old.live = remLive
 			old.retiredEpoch = ep
 			old.next = next
+			old.syncCollapse()
 			next.setStrongPrev(old)
 			ch.appendRetired(poller, old, ep)
 			t.gen = next
@@ -2491,6 +2497,7 @@ func (t *Table) advanceGeneration(poller poll.Poller, removed []int32, hasLive b
 	old.live = int32(t.live)
 	old.retiredEpoch = ep
 	old.next = next
+	old.syncCollapse()
 	next.setPrev(old, ep)
 	ch.appendRetired(poller, old, ep)
 	t.gen = next
@@ -2704,6 +2711,20 @@ func (t *Table) Next(poller poll.Poller, c *Cursor) (key, value heap.Value, ok b
 	return t.nextAfterDeletion(poller, c)
 }
 
+func (t *Table) releaseRetiredGen(poller poll.Poller, oldGen *generation) {
+	if oldGen == nil || oldGen.next == nil || oldGen.cleared || oldGen.detached {
+		return
+	}
+	var ep uint32
+	if oldGen.isZeroCursor() || (oldGen.isWeakOnly() && oldGen.next.strongPrev == oldGen) {
+		ep = heap.CurrentGCEpoch()
+	}
+	oldGen.onRetiredCursorRemoved(ep)
+	if !oldGen.cleared && !oldGen.detached && oldGen.isZeroCursor() {
+		t.collapseGeneration(poller, oldGen, ep)
+	}
+}
+
 func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value heap.Value, ok bool) {
 	g := c.gen
 	if g == nil {
@@ -2754,10 +2775,7 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 					g.cursors++
 					c.gen = g
 				}
-				oldGen.onRetiredCursorRemoved()
-				if oldGen.next != nil && !oldGen.cleared && !oldGen.detached && oldGen.isZeroCursor() {
-					t.collapseGeneration(poller, oldGen, heap.CurrentGCEpoch())
-				}
+				t.releaseRetiredGen(poller, oldGen)
 				if heap.ValidateExec {
 					t.validateGenerations()
 				}
@@ -2769,10 +2787,9 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 	}
 	if c.weak {
 		oldGen := c.gen
-		c.release(poller)
-		if oldGen != nil && oldGen.next != nil && !oldGen.cleared && !oldGen.detached && oldGen.isZeroCursor() {
-			t.collapseGeneration(poller, oldGen, heap.CurrentGCEpoch())
-		}
+		c.gen = nil
+		oldGen.detachWeakCursor(poller, c)
+		t.releaseRetiredGen(poller, oldGen)
 		if t.gen != nil && !t.gen.hasPrev() && t.gen.isZeroCursor() {
 			t.gen.clearWeakCursors()
 			t.gen.chain = nil
@@ -2794,10 +2811,7 @@ func (t *Table) nextAfterDeletion(poller poll.Poller, c *Cursor) (key, value hea
 			}
 			g.cursors++
 			c.gen = g
-			oldGen.onRetiredCursorRemoved()
-			if oldGen.next != nil && !oldGen.cleared && !oldGen.detached && oldGen.isZeroCursor() {
-				t.collapseGeneration(poller, oldGen, heap.CurrentGCEpoch())
-			}
+			t.releaseRetiredGen(poller, oldGen)
 			if heap.ValidateExec {
 				t.validateGenerations()
 			}

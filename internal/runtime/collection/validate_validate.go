@@ -48,8 +48,11 @@ func (t *Table) validateGenerations() {
 			if g.chain != ch || g.cleared || g.detached || g.next == nil {
 				panic("collection: invalid generation in collapse list")
 			}
-			if !g.isZeroCursor() || g.strongPrev == nil {
+			if !g.isZeroCursor() || (g.strongPrev == nil && g.hasPrev()) {
 				panic("collection: non-collapsible generation in collapse list")
+			}
+			if g.next.strongPrev != g {
+				panic("collection: collapsible generation not held strongly by next")
 			}
 			prev = g
 		}
@@ -76,13 +79,10 @@ func (t *Table) validateGenerations() {
 		if active, length, capacity := prev.weakCursors.Storage(); active < 0 || active > length || length > capacity || (active == 0 && (length != 0 || capacity != 0)) {
 			panic("collection: invalid weakCursors storage on retired generation")
 		}
-		if prev.isZeroCursor() && !prev.hasPrev() {
-			panic("collection: strongPrev points to head-less zero-cursor generation")
-		}
-		if prev.cursors == 0 && prev.strongPrev == nil && prev.weakCursors.Active() > 0 {
+		if prev.isWeakOnly() {
 			panic("collection: strongPrev points to weak-only generation")
 		}
-		wantCollapse := prev.isZeroCursor() && prev.strongPrev != nil
+		wantCollapse := prev.isZeroCursor() && (prev.strongPrev != nil || !prev.hasPrev())
 		if prev.inCollapse != wantCollapse {
 			panic("collection: inconsistent inCollapse state on strongPrev chain")
 		}

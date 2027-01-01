@@ -8,6 +8,7 @@ import (
 	"math"
 	"math/big"
 	"math/rand/v2"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -186,8 +187,10 @@ func (m *model) skip(i int) int {
 
 // modelCursor is a cursor and its position in the list of the model.
 type modelCursor struct {
-	cursor collection.Cursor
+	cursor *collection.Cursor
 	pos    int
+	weak   bool
+	done   bool
 }
 
 // subject is a table with its model and its open cursors.
@@ -230,6 +233,9 @@ type modelRun struct {
 
 	// value is the value of the last insertion.
 	value int
+
+	// gcRuns bounds forced GC cycles per model run while still exercising weak-cursor collection.
+	gcRuns int
 
 	failed bool
 }
@@ -315,11 +321,20 @@ func (r *modelRun) advance(s *subject, c *modelCursor, what string) {
 	if r.failed {
 		return
 	}
+	if c.done {
+		if _, v, ok := s.table.Next(nil, c.cursor); ok {
+			r.errorf("%s: exhausted weak cursor yielded %v", what, v.Number())
+		}
+		return
+	}
 	c.pos = s.model.skip(c.pos)
-	k, v, ok := s.table.Next(nil, &c.cursor)
+	k, v, ok := s.table.Next(nil, c.cursor)
 	if c.pos == len(s.model.list) {
 		if ok {
 			r.errorf("%s: an entry with the value %v after the last one", what, v.Number())
+		}
+		if c.weak {
+			c.done = true
 		}
 		return
 	}
@@ -344,16 +359,19 @@ func (r *modelRun) check(s *subject) {
 		r.errorf("%v", err)
 		return
 	}
+	collection.ValidateGenerations(s.table)
 	if got, want := s.table.Size(), len(s.model.indexOfKey); got != want {
 		r.errorf("Size() = %d, want %d", got, want)
 	}
 	// A new cursor sees every live entry in order, and lookups agree with it.
+	iterCur := s.table.Start()
 	c := modelCursor{
-		cursor: s.table.Start(),
+		cursor: &iterCur,
 	}
 	for c.pos < len(s.model.list) && !r.failed {
 		r.advance(s, &c, "iteration")
 	}
+	iterCur.Release()
 	for i := range s.model.list {
 		e := &s.model.list[i]
 		if e.dead {
@@ -365,9 +383,17 @@ func (r *modelRun) check(s *subject) {
 			return
 		}
 	}
-	// An open cursor gives the next entry that its model does, without moving.
+	// Open strong cursors give the next entry that their model does, without moving.
 	for i, c := range s.cursors {
-		r.advance(s, &c, fmt.Sprint("cursor ", i))
+		if c.weak {
+			continue
+		}
+		curCopy := *c.cursor
+		peek := modelCursor{
+			cursor: &curCopy,
+			pos:    c.pos,
+		}
+		r.advance(s, &peek, fmt.Sprint("cursor ", i))
 	}
 }
 
@@ -484,15 +510,36 @@ func (r *modelRun) step() {
 		r.check(dst)
 	case 25, 26:
 		what = "open a cursor"
+		cur := new(collection.Cursor)
+		weak := op&1 != 0
+		if weak {
+			s.table.StartWeak(nil, cur)
+		} else {
+			*cur = s.table.Start()
+		}
 		c := modelCursor{
-			cursor: s.table.Start(),
+			cursor: cur,
+			weak:   weak,
 		}
 		if len(s.cursors) < modelCursors {
 			s.cursors = append(s.cursors, c)
 		} else {
-			s.cursors[arg%modelCursors] = c
+			slot := arg % modelCursors
+			old := s.cursors[slot]
+			// Release strong cursors and half of weak cursors; drop the remaining weak
+			// cursors without Release so GC collection of weak cursors is exercised.
+			if !old.weak || arg&0x10 != 0 {
+				old.cursor.Release()
+			} else if r.gcRuns < 2 {
+				s.cursors[slot] = c
+				old.cursor = nil
+				runtime.GC()
+				r.gcRuns++
+				break
+			}
+			s.cursors[slot] = c
 		}
-	case 27, 28, 29:
+	case 27, 28:
 		what = "advance a cursor"
 		if len(s.cursors) > 0 {
 			c := &s.cursors[arg%len(s.cursors)]
@@ -500,11 +547,35 @@ func (r *modelRun) step() {
 				r.advance(s, c, "open cursor")
 			}
 		}
+	case 29:
+		what = "release or drop a cursor"
+		if len(s.cursors) > 0 {
+			slot := arg % len(s.cursors)
+			old := s.cursors[slot]
+			last := len(s.cursors) - 1
+			s.cursors[slot] = s.cursors[last]
+			s.cursors[last] = modelCursor{}
+			s.cursors = s.cursors[:last]
+			if !old.weak || arg&0x20 != 0 {
+				old.cursor.Release()
+			} else if r.gcRuns < 2 {
+				old.cursor = nil
+				runtime.GC()
+				r.gcRuns++
+			}
+		}
 	default:
 		what = "delete during an iteration"
 		// A loop that removes the entries it visits and adds others.
+		cur := new(collection.Cursor)
+		if arg&1 != 0 {
+			s.table.StartWeak(nil, cur)
+		} else {
+			*cur = s.table.Start()
+		}
 		c := modelCursor{
-			cursor: s.table.Start(),
+			cursor: cur,
+			weak:   arg&1 != 0,
 		}
 		for range arg {
 			c.pos = s.model.skip(c.pos)
@@ -516,6 +587,7 @@ func (r *modelRun) step() {
 			r.set(s, r.kindOf(r.fresh), r.fresh)
 			r.fresh++
 		}
+		cur.Release()
 	}
 	r.check(s)
 	if r.failed {
@@ -553,6 +625,18 @@ func runModel(t *testing.T, ops []byte) {
 	}
 	for len(r.ops) > 0 && !r.failed {
 		r.step()
+	}
+	for _, s := range r.subjects {
+		for i := range s.cursors {
+			c := &s.cursors[i]
+			for !c.done && c.pos < len(s.model.list) && !r.failed {
+				r.advance(s, c, "final drain")
+			}
+			c.cursor.Release()
+		}
+		if !r.failed {
+			collection.ValidateGenerations(s.table)
+		}
 	}
 }
 

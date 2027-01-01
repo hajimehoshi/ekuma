@@ -4,6 +4,7 @@
 package collection_test
 
 import (
+	"math"
 	"runtime"
 	"slices"
 	"testing"
@@ -289,5 +290,218 @@ func TestMergeRemovedFrontDeletionsSubquadratic(t *testing.T) {
 	// G_0.removed prefix; O(N^2) in-place shifting would scale ~16x.
 	if large > small*3 {
 		t.Errorf("mergeRemoved front-deletion work scaled with prefix size: initial=1000 work=%d, initial=16000 work=%d (ratio=%.2fx)", small, large, float64(large)/float64(small))
+	}
+}
+
+func TestCollapseQueueInvariantWeakAndStrongTransitions(t *testing.T) {
+	// Exercise the transition where a weak-only generation preceding a zero-cursor buffer node
+	// loses its last cursor, promoting the buffer node's strongPrev link and requiring
+	// collapse-queue synchronization under -tags=ekumavalidate.
+	var tab collection.Table
+	for i := range 24 {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	c0 := new(collection.Cursor)
+	tab.StartWeak(nil, c0)
+
+	// Retire G_0 (weak-only).
+	for i := 8; i < 24; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	collection.ValidateGenerations(&tab)
+
+	// Open c1 on G_1 (weak-only) and retire G_1.
+	c1 := new(collection.Cursor)
+	tab.StartWeak(nil, c1)
+	for i := 100; i < 124; i++ {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	for i := 100; i < 124; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	collection.ValidateGenerations(&tab)
+
+	// Trigger a compaction on G_2 without cursors while G_1 is epoch-gated, creating a
+	// zero-cursor buffer node G_2 with weak prev G_1 and strongPrev from t.gen.
+	for i := 200; i < 224; i++ {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	for i := 200; i < 224; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	collection.ValidateGenerations(&tab)
+
+	// Release c1: G_1 becomes zero-cursor and G_2.strongPrev becomes G_1, so G_2 must be
+	// enqueued in collapseHead immediately.
+	c1.Release()
+	collection.ValidateGenerations(&tab)
+
+	// Trigger another compaction to drain collapseHead.
+	for i := 300; i < 324; i++ {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	for i := 300; i < 324; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	collection.ValidateGenerations(&tab)
+
+	want := []float64{0, 1, 2, 3, 4, 5, 6, 7}
+	if got := rest(&tab, c0); !slices.Equal(got, want) {
+		t.Errorf("c0 keys = %v, want %v", got, want)
+	}
+	c0.Release()
+	collection.ValidateGenerations(&tab)
+
+	// Also verify detaching a chain longer than maxReleaseDetach (20 zero-cursor nodes)
+	// leaves the remainder queued in collapseHead and drains cleanly on the next compaction.
+	var tab2 collection.Table
+	tab2.Set(nil, heap.Number(0), heap.Number(0))
+	const chainLen = 20
+	cursors := make([]*collection.Cursor, chainLen)
+	for i := range chainLen {
+		c := new(collection.Cursor)
+		tab2.StartWeak(nil, c)
+		cursors[i] = c
+		base := 1000 + i*16
+		for j := range 16 {
+			tab2.Set(nil, heap.Number(float64(base+j)), heap.Number(float64(base+j)))
+		}
+		for j := range 16 {
+			tab2.Delete(nil, heap.Number(float64(base+j)))
+		}
+	}
+	// Release c_1..c_{chainLen-1} first so they become zero-cursor nodes behind c_0.
+	for i := 1; i < chainLen; i++ {
+		cursors[i].Release()
+		collection.ValidateGenerations(&tab2)
+	}
+	// Releasing c_0 detaches the head prefix and leaves any excess queued for collapsePending.
+	cursors[0].Release()
+	collection.ValidateGenerations(&tab2)
+
+	// Trigger one compaction to drain the remaining queued head-less nodes.
+	for j := range 16 {
+		tab2.Set(nil, heap.Number(float64(5000+j)), heap.Number(float64(5000+j)))
+	}
+	for j := range 16 {
+		tab2.Delete(nil, heap.Number(float64(5000+j)))
+	}
+	collection.ValidateGenerations(&tab2)
+	if collection.HasGeneration(&tab2) {
+		t.Error("tab2 still retains generation after draining long zero-cursor chain")
+	}
+}
+
+func TestWeakCursorReleaseAlternatingOrderLinearWork(t *testing.T) {
+	measure := func(pairs int) int {
+		var tab collection.Table
+		tab.Set(nil, heap.Number(0), heap.Number(0))
+		n := pairs * 2
+		cursors := make([]*collection.Cursor, n)
+		var p workChargerPoller
+		for i := range n {
+			c := new(collection.Cursor)
+			tab.StartWeak(&p, c)
+			cursors[i] = c
+			base := 1000 + i*16
+			for j := range 16 {
+				tab.Set(&p, heap.Number(float64(base+j)), heap.Number(float64(base+j)))
+			}
+			for j := range 16 {
+				tab.Delete(&p, heap.Number(float64(base+j)))
+			}
+		}
+		// Release in alternating (c_1, c_0, c_3, c_2, ...) order, which previously triggered
+		// O(N^2) strongPrev promotion/demotion oscillation.
+		for i := 0; i < n; i += 2 {
+			cursors[i+1].Release()
+			collection.ValidateGenerations(&tab)
+			cursors[i].Release()
+			collection.ValidateGenerations(&tab)
+		}
+		// Trigger one final compaction to drain any pending collapses.
+		for j := range 16 {
+			tab.Set(&p, heap.Number(float64(900000+j)), heap.Number(float64(900000+j)))
+		}
+		for j := range 16 {
+			tab.Delete(&p, heap.Number(float64(900000+j)))
+		}
+		collection.ValidateGenerations(&tab)
+		if collection.HasGeneration(&tab) {
+			t.Error("table still retains generation after releasing all alternating weak cursors")
+		}
+		var total int
+		for _, ch := range p.charges {
+			total += ch
+		}
+		return total
+	}
+
+	small := measure(64)
+	large := measure(256)
+	if small == 0 {
+		t.Fatal("expected non-zero poll work")
+	}
+	if large > small*7 {
+		t.Errorf("alternating weak-cursor release work scaled superlinearly: 64 pairs=%d, 256 pairs=%d (ratio=%.2fx)", small, large, float64(large)/float64(small))
+	}
+}
+
+func TestWeakGenLinkEpochWrapAndUnderflow(t *testing.T) {
+	tests := []struct {
+		name      string
+		linkEpoch uint32
+		curEpoch  uint32
+		wantOK    bool
+	}{
+		{
+			name:      "same epoch",
+			linkEpoch: 10,
+			curEpoch:  10,
+			wantOK:    false,
+		},
+		{
+			name:      "one cycle elapsed",
+			linkEpoch: 10,
+			curEpoch:  11,
+			wantOK:    false,
+		},
+		{
+			name:      "two cycles elapsed",
+			linkEpoch: 10,
+			curEpoch:  12,
+			wantOK:    true,
+		},
+		{
+			name:      "stale curEpoch underflow guard",
+			linkEpoch: 10,
+			curEpoch:  9,
+			wantOK:    false,
+		},
+		{
+			name:      "wraparound one cycle elapsed",
+			linkEpoch: math.MaxUint32,
+			curEpoch:  0,
+			wantOK:    false,
+		},
+		{
+			name:      "wraparound two cycles elapsed",
+			linkEpoch: math.MaxUint32,
+			curEpoch:  1,
+			wantOK:    true,
+		},
+		{
+			name:      "wraparound stale snapshot",
+			linkEpoch: 0,
+			curEpoch:  math.MaxUint32,
+			wantOK:    false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := collection.WeakGenLinkProbe(tc.linkEpoch, tc.curEpoch); got != tc.wantOK {
+				t.Errorf("WeakGenLinkProbe(%d, %d) = %t, want %t", tc.linkEpoch, tc.curEpoch, got, tc.wantOK)
+			}
+		})
 	}
 }

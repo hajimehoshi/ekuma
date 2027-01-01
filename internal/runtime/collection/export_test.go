@@ -313,3 +313,20 @@ func WeakCursorGenRemoved(c *Cursor) weak.Pointer[int32] {
 	}
 	return weak.Make(&c.gen.removed[0])
 }
+
+// ValidateGenerations asserts generation-chain invariants on t when built with ekumavalidate.
+func ValidateGenerations(t *Table) {
+	t.validateGenerations()
+}
+
+// WeakGenLinkProbe reports whether a weakGenLink stamped at linkEpoch is eligible to dereference
+// at curEpoch.
+func WeakGenLinkProbe(linkEpoch, curEpoch uint32) bool {
+	g := &generation{}
+	l := makeWeakGenLink(g, linkEpoch)
+	got, ok := l.value(curEpoch)
+	if ok && got != g {
+		panic("collection: WeakGenLinkProbe lost live generation")
+	}
+	return ok
+}
