@@ -98,7 +98,7 @@ func (dn *displayNamesData) of(cx *engine.ExecutionContext, codeVal value.Value)
 		}
 		langTag = t.Canonicalize(cx)
 		hasLangTag = true
-		name, ok = dn.names.Language(langTag.LanguageID, dn.languageDisplay == "dialect")
+		name, ok = dn.names.Language(cx, langTag.LanguageID, dn.languageDisplay == "dialect")
 	case "region":
 		//ekuma:bounded-stdlib guarded by length bounds (region <= 3, script == 4, currency == 3)
 		if len(code) != 2 && len(code) != 3 || !localetag.IsRegionSubtag(strings.ToLower(code)) {

@@ -1348,6 +1348,9 @@ func (cx *ExecutionContext) OwnKeys(o *heap.Object) []heap.PropKey {
 // it sorts many.
 func (cx *ExecutionContext) sortIndexKeys(keys []heap.PropKey) {
 	if len(keys) <= poll.Interval {
+		if len(keys) >= poll.WorkThreshold {
+			poll.Work(cx, len(keys))
+		}
 		slices.SortFunc(keys, func(a, b heap.PropKey) int {
 			return cmp.Compare(a.Idx(), b.Idx())
 		})

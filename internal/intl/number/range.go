@@ -275,11 +275,11 @@ func partsEqual(poller poll.Poller, a, b []Part) bool {
 		}
 		sa, sb := a[ia].Value.Str[oa:], b[ib].Value.Str[ob:]
 		n := min(min(len(sa), len(sb)), scanStep)
+		pacer.Steps(poller, n)
 		if sa[:n] != sb[:n] {
 			pacer.Flush(poller)
 			return false
 		}
-		pacer.Steps(poller, n)
 		oa += n
 		ob += n
 	}

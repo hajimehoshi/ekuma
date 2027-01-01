@@ -93,6 +93,7 @@ var builderStringReturnAllow = map[string]string{
 	"intl/date.skeleton.base":                "formats bounded CLDR date skeleton base",
 	"intl/date.skeletonFor":                  "formats bounded CLDR date skeleton",
 	"intl/date.splitSkeleton":                "splits bounded CLDR date skeleton",
+	"intl/displaynames.joinQualifiers":       "pre-grows builder to exact joined qualifier length",
 	"intl/displaynames.replacePair":          "formats bounded CLDR display name pattern",
 	"intl/number.shiftPointForPlural":        "transient shifted decimal string for internal plural selection",
 	"localetag.LanguageID.String":            "pre-grows builder to exact serialized length",

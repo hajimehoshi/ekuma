@@ -87,7 +87,7 @@ func TestDisplayNamesInvariants(t *testing.T) {
 				}
 				id := tag.Canonicalize(nil).LanguageID
 				for _, dialect := range []bool{false, true} {
-					if v, ok := n.Language(id, dialect); ok && v == "" {
+					if v, ok := n.Language(nil, id, dialect); ok && v == "" {
 						t.Errorf("%s(short=%v).Language(%q, dialect=%v) returned ok=true with empty value", loc, short, raw, dialect)
 					}
 				}

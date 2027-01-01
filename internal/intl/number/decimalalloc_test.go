@@ -9,6 +9,7 @@ import (
 
 	"github.com/hajimehoshi/ekuma/internal/intl/number"
 	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
 type decimalAllocPoller struct {
@@ -116,4 +117,26 @@ func TestDecimalDigitBufferAllocPolling(t *testing.T) {
 			t.Error("FormatToString did not interrupt under a 1-poll budget")
 		}
 	})
+}
+
+func TestPartsEqualMismatchAccountsWork(t *testing.T) {
+	t.Parallel()
+
+	n := poll.WorkThreshold + 32
+	prefix := strings.Repeat("a", n-1)
+	a := []number.Part{{
+		Type:  "integer",
+		Value: wtf8.OwnedBackedString(prefix + "x"),
+	}}
+	b := []number.Part{{
+		Type:  "integer",
+		Value: wtf8.OwnedBackedString(prefix + "y"),
+	}}
+	var p decimalAllocPoller
+	if number.PartsEqualForTest(&p, a, b) {
+		t.Fatal("PartsEqualForTest returned true for mismatching parts")
+	}
+	if p.charged < n {
+		t.Errorf("charged = %d, want >= %d", p.charged, n)
+	}
 }

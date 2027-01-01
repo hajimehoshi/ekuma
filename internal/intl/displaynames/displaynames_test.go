@@ -46,7 +46,7 @@ func TestDisplayNamesUntranslatedRegularVariantUsesCode(t *testing.T) {
 	if !ok {
 		t.Fatal("Parse(sl-rozaj) failed")
 	}
-	v, ok := n.Language(tag.Canonicalize(nil).LanguageID, true)
+	v, ok := n.Language(nil, tag.Canonicalize(nil).LanguageID, true)
 	if !ok || v == "" {
 		t.Fatalf("Language(sl-rozaj) = (%q, %v), want non-empty", v, ok)
 	}
@@ -55,7 +55,7 @@ func TestDisplayNamesUntranslatedRegularVariantUsesCode(t *testing.T) {
 	if !ok {
 		t.Fatal("Parse(en-zzzzzzzz) failed")
 	}
-	if badV, ok := n.Language(badTag.Canonicalize(nil).LanguageID, false); ok {
+	if badV, ok := n.Language(nil, badTag.Canonicalize(nil).LanguageID, false); ok {
 		t.Errorf("Language(en-zzzzzzzz) unexpectedly succeeded with %q", badV)
 	}
 	if v != "Slovenian (Resian)" {
@@ -113,10 +113,23 @@ func TestDisplayNamesLanguageBrackets(t *testing.T) {
 		if !ok {
 			t.Fatalf("Parse(%q) failed", tc.code)
 		}
-		got, ok := n.Language(tag.Canonicalize(nil).LanguageID, tc.dialect)
+		got, ok := n.Language(nil, tag.Canonicalize(nil).LanguageID, tc.dialect)
 		if !ok || got != tc.want {
 			t.Errorf("DisplayNames(%q).Language(%q, dialect=%v) = (%q, %v), want (%q, true)", tc.locale, tc.code, tc.dialect, got, ok, tc.want)
 		}
+	}
+}
+
+func TestDisplayNamesMultiVariantJoining(t *testing.T) {
+	n := displaynames.New("en", false)
+	tag, ok := locale.Parse(nil, "sl-Latn-SI-rozaj-biske-1994")
+	if !ok {
+		t.Fatal("Parse(sl-Latn-SI-rozaj-biske-1994) failed")
+	}
+	got, ok := n.Language(nil, tag.Canonicalize(nil).LanguageID, false)
+	want := "Slovenian (Latin, Slovenia, Standardized Resian orthography, San Giorgio/Bila dialect, Resian)"
+	if !ok || got != want {
+		t.Errorf("Language(sl-Latn-SI-rozaj-biske-1994) = (%q, %v), want (%q, true)", got, ok, want)
 	}
 }
 
@@ -131,7 +144,7 @@ func BenchmarkDisplayNamesLanguage(b *testing.B) {
 		b.Run(code, func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				if _, ok := n.Language(id, false); !ok {
+				if _, ok := n.Language(nil, id, false); !ok {
 					b.Fatalf("Language(%q) failed", code)
 				}
 			}

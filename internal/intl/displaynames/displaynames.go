@@ -124,7 +124,7 @@ var nameBrackets = strings.NewReplacer("(", "[", ")", "]", "（", "［", "）", 
 // Language returns the name of the canonical unicode_language_id id, with the names of
 // dialects such as "American English" when dialect is true. An untranslated regular
 // variant uses its subtag as its name. It reports false if a name is unavailable.
-func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
+func (n Names) Language(poller poll.Poller, id locale.LanguageID, dialect bool) (string, bool) {
 	hasScript, hasRegion := id.Script != "", id.Region != ""
 	var name string
 	found := false
@@ -190,16 +190,88 @@ func (n Names) Language(id locale.LanguageID, dialect bool) (string, bool) {
 	}
 	pattern, _ := n.field(cldr.LocaleDisplayNames, "p")
 	sep, _ := n.field(cldr.LocaleDisplayNames, "q")
-	rest := qualifiers[0]
-	//ekuma:bounded-loop canonical tags have unique variants and exit on first unknown variant, bounding iterations by fixed CLDR variant table
-	for _, q := range qualifiers[1:] {
-		rest = replacePair(sep, rest, q)
+	rest := joinQualifiers(poller, sep, qualifiers)
+	return replacePair(poller, pattern, name, rest), true
+}
+
+// joinQualifiers folds qualifiers left-to-right using sep, matching repeated replacePair calls.
+func joinQualifiers(poller poll.Poller, sep string, qualifiers []string) string {
+	if len(qualifiers) == 1 {
+		return qualifiers[0]
 	}
-	return replacePair(pattern, name, rest), true
+	pos0, count0 := -1, 0
+	pos1, count1 := -1, 0
+	//ekuma:bounded-loop scans fixed CLDR locale separator pattern for {0}/{1}
+	for i := 0; i+2 < len(sep); i++ {
+		if sep[i] == '{' && sep[i+2] == '}' {
+			switch sep[i+1] {
+			case '0':
+				pos0 = i
+				count0++
+				i += 2
+			case '1':
+				pos1 = i
+				count1++
+				i += 2
+			}
+		}
+	}
+	if count0 != 1 || count1 != 1 {
+		rest := qualifiers[0]
+		var pacer poll.Pacer
+		for _, q := range qualifiers[1:] {
+			pacer.Step(poller)
+			rest = replacePair(poller, sep, rest, q)
+		}
+		pacer.Flush(poller)
+		return rest
+	}
+	m := len(qualifiers) - 1
+	total := len(qualifiers[0]) + m*(len(sep)-6)
+	var pacer poll.Pacer
+	for _, q := range qualifiers[1:] {
+		pacer.Step(poller)
+		total += len(q)
+	}
+	var b poll.StringBuilder
+	b.Grow(poller, total)
+	if pos0 < pos1 {
+		pre, mid, suf := sep[:pos0], sep[pos0+3:pos1], sep[pos1+3:]
+		if len(pre) > 0 {
+			for range m {
+				pacer.Step(poller)
+				b.WriteString(poller, pre)
+			}
+		}
+		b.WriteString(poller, qualifiers[0])
+		for _, q := range qualifiers[1:] {
+			pacer.Step(poller)
+			b.WriteString(poller, mid)
+			b.WriteString(poller, q)
+			b.WriteString(poller, suf)
+		}
+	} else {
+		pre, mid, suf := sep[:pos1], sep[pos1+3:pos0], sep[pos0+3:]
+		for i := m; i >= 1; i-- {
+			pacer.Step(poller)
+			b.WriteString(poller, pre)
+			b.WriteString(poller, qualifiers[i])
+			b.WriteString(poller, mid)
+		}
+		b.WriteString(poller, qualifiers[0])
+		if len(suf) > 0 {
+			for range m {
+				pacer.Step(poller)
+				b.WriteString(poller, suf)
+			}
+		}
+	}
+	pacer.Flush(poller)
+	return b.String()
 }
 
 // replacePair replaces "{0}" with a0 and "{1}" with a1 in pattern.
-func replacePair(pattern, a0, a1 string) string {
+func replacePair(poller poll.Poller, pattern, a0, a1 string) string {
 	var b poll.StringBuilder
 	start := 0
 	//ekuma:bounded-loop substitutes {0}/{1} in fixed CLDR locale display pattern
@@ -215,10 +287,10 @@ func replacePair(pattern, a0, a1 string) string {
 				continue
 			}
 			if start == 0 {
-				b.Grow(poll.Bounded, len(pattern)+len(a0)+len(a1))
+				b.Grow(poller, len(pattern)+len(a0)+len(a1))
 			}
-			b.WriteString(poll.Bounded, pattern[start:i])
-			b.WriteString(poll.Bounded, rep)
+			b.WriteString(poller, pattern[start:i])
+			b.WriteString(poller, rep)
 			i += 2
 			start = i + 1
 		}
@@ -226,6 +298,6 @@ func replacePair(pattern, a0, a1 string) string {
 	if start == 0 {
 		return pattern
 	}
-	b.WriteString(poll.Bounded, pattern[start:])
+	b.WriteString(poller, pattern[start:])
 	return b.String()
 }

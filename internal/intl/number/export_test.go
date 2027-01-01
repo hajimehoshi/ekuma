@@ -41,3 +41,5 @@ func (d Decimal) Neg() bool {
 }
 
 var String = partsString
+
+var PartsEqualForTest = partsEqual
