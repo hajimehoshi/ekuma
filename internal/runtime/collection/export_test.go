@@ -330,3 +330,13 @@ func WeakGenLinkProbe(linkEpoch, curEpoch uint32) bool {
 	}
 	return ok
 }
+
+// MergeRemovedOwnedForTest calls mergeRemoved on a fresh generation with owned=true and returns
+// the resulting removed slice's length and capacity.
+func MergeRemovedOwnedForTest(poller poll.Poller, live int32, removed []int32) (int, int) {
+	dst := &generation{
+		live: live,
+	}
+	mergeRemoved(poller, dst, removed, true)
+	return len(dst.removed), cap(dst.removed)
+}

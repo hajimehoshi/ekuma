@@ -104,9 +104,7 @@ type Table struct {
 	// indexed table keeps its entries in blocks.
 	indexed bool
 
-	// A rebuild that can poll while hashing must publish its new index atomically.
-	longKeys bool
-	budget   heap.ComparisonBudget
+	budget heap.ComparisonBudget
 
 	// slots is an open-addressing table of the entries whose keys are numbers, short or long
 	// strings or BigInts, probed linearly from the hash of a key. Its length
@@ -757,7 +755,6 @@ func (t *Table) chargeKey(poller poll.Poller, k heap.Value) {
 		}
 	}
 	if n > 64 {
-		t.longKeys = true
 		t.budget.Charge(poller, n)
 	}
 }
@@ -1366,9 +1363,6 @@ func (t *Table) setSlow(poller poll.Poller, k, v heap.Value) bool {
 			return t.appendHashed(poller, k, v, h, s)
 		}
 		t.budget.Charge(poller, n)
-		if n > 64 {
-			t.longKeys = true
-		}
 		str := k.String()
 		//ekuma:bounded-stdlib guarded by !hashed(k) so len <= mapKeyBytes
 		if i, ok := t.strs[str]; ok {
@@ -1485,9 +1479,6 @@ func (t *Table) addSlow(poller poll.Poller, k heap.Value) bool {
 			return t.appendHashed(poller, k, k, h, s)
 		}
 		t.budget.Charge(poller, n)
-		if n > 64 {
-			t.longKeys = true
-		}
 		str := k.String()
 		//ekuma:bounded-stdlib guarded by !hashed(k) so len <= mapKeyBytes
 		if _, ok := t.strs[str]; ok {
@@ -2128,7 +2119,7 @@ func mergeRemoved(poller poll.Poller, dst *generation, removed []int32, owned bo
 	}
 	if len(dst.removed) == 0 {
 		if owned {
-			dst.removed = removed[:count]
+			dst.removed = poll.ShrinkSlice(poller, removed[:count], minShrinkEntries)
 		} else {
 			cp := poll.MakeSlice[int32](poller, count)
 			poll.Copy(poller, cp, removed[:count])
@@ -2566,7 +2557,6 @@ func (t *Table) Clear(poller poll.Poller) {
 	t.head = 0
 	t.fastLimit = 0
 	t.indexed = false
-	t.longKeys = false
 	t.slots, t.strs, t.objs = nil, nil, nil
 	t.advanceGenerationCleared(poller)
 }

@@ -585,3 +585,21 @@ func TestSweepRetiredInteriorWhileHeadEpochGated(t *testing.T) {
 	c0.Release()
 	collection.ValidateGenerations(&tab)
 }
+
+func TestMergeRemovedOwnedShrinksExcessCapacity(t *testing.T) {
+	removed := make([]int32, 512)
+	for i := range removed {
+		if i < 4 {
+			removed[i] = int32(i)
+		} else {
+			removed[i] = int32(100 + i)
+		}
+	}
+	gotLen, gotCap := collection.MergeRemovedOwnedForTest(nil, 10, removed)
+	if gotLen != 4 {
+		t.Errorf("MergeRemovedOwnedForTest len = %d, want 4", gotLen)
+	}
+	if gotCap >= cap(removed) {
+		t.Errorf("MergeRemovedOwnedForTest cap = %d, want < %d", gotCap, cap(removed))
+	}
+}
