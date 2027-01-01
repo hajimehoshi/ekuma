@@ -182,3 +182,14 @@ func ParserChargeForTest(nodes, insts int64) (err error) {
 	p.charge(nodes, insts)
 	return nil
 }
+
+func MatcherPinForTest(m *Matcher, s wtf8.String, p poll.Poller) {
+	m.s = s
+	m.asciiS = s
+	m.lastS = s
+	m.poller = p
+}
+
+func MatcherHasRetainedRefsForTest(m *Matcher) bool {
+	return m.s != "" || m.asciiS != "" || m.lastS != "" || m.poller != nil
+}

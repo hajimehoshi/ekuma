@@ -156,8 +156,17 @@ func (re *Regexp) FindBeforeEnd(poller poll.Poller, m *Matcher, s wtf8.String, s
 	return re.match(poller, m, s, start, maxStart, false)
 }
 
-// ReleaseIdle drops oversized capture and output buffers retained from a previous match.
+// ReleaseIdle clears retained subject and poller references and drops oversized capture and output
+// buffers retained from a previous match.
 func (m *Matcher) ReleaseIdle() {
+	m.s = ""
+	m.asciiS = ""
+	m.lastS = ""
+	m.poller = nil
+	m.releaseIdleBuffers()
+}
+
+func (m *Matcher) releaseIdleBuffers() {
 	if cap(m.caps) > maxIdleCaptures {
 		m.caps = nil
 		m.dirty = 0
@@ -197,7 +206,7 @@ func (m *Matcher) releaseOversized(matched bool) {
 		m.order = nil
 	}
 	if !matched {
-		m.ReleaseIdle()
+		m.releaseIdleBuffers()
 		m.oversized = false
 	} else {
 		m.oversized = cap(m.caps) > maxIdleCaptures || cap(m.out) > maxIdleCaptures || cap(m.capsLow) > maxIdleCaptures
@@ -272,7 +281,7 @@ func (re *Regexp) match(poller poll.Poller, m *Matcher, s wtf8.String, start, ma
 		return nil, nil
 	}
 	if m.oversized && prog.ncaps <= maxIdleCaptures {
-		m.ReleaseIdle()
+		m.releaseIdleBuffers()
 	}
 	if cap(m.caps) < prog.ncaps {
 		m.growCaps(prog.ncaps)

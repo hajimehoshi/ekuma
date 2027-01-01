@@ -16,10 +16,10 @@ func (q Context) MatchRegExp(re *regexp.Regexp, s heap.Value, start int) ([]int,
 	m := heap.SpaceRegExpMatcher(q.realm.Space)
 	str := s.String()
 	ascii := heap.RealmIsASCII(q.realm, s)
-	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !heap.ValueIsShortString(s) {
 		m.SetPosition(str, heap.ObjectSeek(heap.ValueRawObject(s), q.realm, start))
 	}
+	m.SetASCII(str, ascii)
 	return re.Match(q.realm, m, str, start)
 }
 
@@ -29,10 +29,10 @@ func (q Context) findRegExp(re *regexp.Regexp, s heap.Value, start int) ([]int, 
 	m := heap.SpaceRegExpMatcher(q.realm.Space)
 	str := s.String()
 	ascii := heap.RealmIsASCII(q.realm, s)
-	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !heap.ValueIsShortString(s) {
 		m.SetPosition(str, heap.ObjectSeek(heap.ValueRawObject(s), q.realm, start))
 	}
+	m.SetASCII(str, ascii)
 	return re.Find(q.realm, m, str, start)
 }
 
@@ -42,10 +42,10 @@ func (q Context) findRegExpBeforeEnd(re *regexp.Regexp, s heap.Value, start int)
 	m := heap.SpaceRegExpMatcher(q.realm.Space)
 	str := s.String()
 	ascii := heap.RealmIsASCII(q.realm, s)
-	m.SetASCII(str, ascii)
 	if !ascii && start > 0 && !heap.ValueIsShortString(s) {
 		m.SetPosition(str, heap.ObjectSeek(heap.ValueRawObject(s), q.realm, start))
 	}
+	m.SetASCII(str, ascii)
 	return re.FindBeforeEnd(q.realm, m, str, start)
 }
 

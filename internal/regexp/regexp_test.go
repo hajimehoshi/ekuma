@@ -2935,3 +2935,43 @@ func TestMatcherLongLiteralIndexPolls(t *testing.T) {
 		t.Errorf("long literal match did not poll (stopped=%v, polls=%d)", stopped, p.n)
 	}
 }
+
+type nopPoller struct{}
+
+func (nopPoller) Poll() {}
+
+func TestMatcherReleaseIdleClearsPinsAndMidMatchShrinkPreservesState(t *testing.T) {
+	var m regexp.Matcher
+	subj := wtf8.String("α" + strings.Repeat("a", 32))
+	p := nopPoller{}
+	regexp.MatcherPinForTest(&m, subj, p)
+	if !regexp.MatcherHasRetainedRefsForTest(&m) {
+		t.Fatal("expected matcher to hold pinned subject/poller references before ReleaseIdle")
+	}
+	m.ReleaseIdle()
+	if regexp.MatcherHasRetainedRefsForTest(&m) {
+		t.Error("ReleaseIdle left retained subject or poller references on Matcher")
+	}
+
+	// Grow capture buffers past maxIdleCaptures, then run a small non-ASCII match so
+	// (*Regexp).match triggers mid-match buffer shrinking after setting m.s/m.poller/m.asciiS.
+	bigRe := mustCompile(t, wtf8.String(strings.Repeat("(a)", 300)+"z"), "")
+	if got := mustMatch(t, bigRe, nil, &m, wtf8.String(strings.Repeat("a", 300)+"z"), 0); got == nil {
+		t.Fatal("expected big match")
+	}
+	smallRe := mustCompile(t, "é(b)", "")
+	smallSubj := wtf8.String("αébc")
+	m.SetASCII(smallSubj, false)
+	got := mustMatch(t, smallRe, p, &m, smallSubj, 0)
+	want := []int{1, 3, 2, 3}
+	if !slices.Equal(got, want) {
+		t.Errorf("small match after oversized match = %v, want %v", got, want)
+	}
+	_, capsCap, outCap, _, capsLowCap, _, _ := regexp.MatcherCapacitiesForTest(&m)
+	if capsCap > regexp.MaxIdleCapturesForTest || outCap > regexp.MaxIdleCapturesForTest || capsLowCap > regexp.MaxIdleCapturesForTest {
+		t.Errorf("oversized capacities after mid-match shrink: caps=%d out=%d capsLow=%d", capsCap, outCap, capsLowCap)
+	}
+	if regexp.MatcherHasRetainedRefsForTest(&m) {
+		t.Error("matcher retained subject or poller references after match returned")
+	}
+}

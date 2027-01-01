@@ -115,10 +115,10 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 	sticky := flags&regexp.FlagSticky != 0
 	ascii := heap.RealmIsASCII(q.realm, s)
 	m := heap.SpaceRegExpMatcher(q.realm.Space)
-	m.SetASCII(text, ascii)
 	if !ascii && from > 0 && !heap.ValueIsShortString(s) {
 		m.SetPosition(text, heap.ObjectSeek(heap.ValueRawObject(s), q.realm, from))
 	}
+	m.SetASCII(text, ascii)
 	caps, err := re.Match(q.realm, m, text, from)
 	if err != nil {
 		return heap.Undefined, false
@@ -223,10 +223,10 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 	}
 	ascii := heap.RealmIsASCII(q.realm, s)
 	m := heap.SpaceRegExpMatcher(q.realm.Space)
-	m.SetASCII(text, ascii)
 	if !ascii && from > 0 && !heap.ValueIsShortString(s) {
 		m.SetPosition(text, heap.ObjectSeek(heap.ValueRawObject(s), q.realm, from))
 	}
+	m.SetASCII(text, ascii)
 	caps, err := re.Match(q.realm, m, text, from)
 	if err != nil {
 		return heap.Undefined, false
@@ -767,7 +767,6 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 		if !kernel {
 			heap.PollerPollAtIndex(&q.realm.Space.Poller, int64(len(out)))
 		}
-		m.SetASCII(text, ascii)
 		if !ascii && pos > 0 {
 			if hasCurPos && curPos.Unit == pos {
 				m.SetPosition(text, curPos)
@@ -780,6 +779,7 @@ func MatchGlobalUnmodified(q Context, r *heap.Object, re *regexp.Regexp, s heap.
 				m.SetPosition(text, curPos)
 			}
 		}
+		m.SetASCII(text, ascii)
 		caps, err := re.Match(q.realm, m, text, pos)
 		if err != nil {
 			heap.PollerFinishPollAt(&q.realm.Space.Poller, int64(len(out)))
@@ -1012,7 +1012,6 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 			break
 		}
 		pacer.Step(q.realm)
-		m.SetASCII(text, ascii)
 		if !ascii {
 			if hasCurPos && curPos.Unit == pos {
 				m.SetPosition(text, curPos)
@@ -1025,6 +1024,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 				m.SetPosition(text, curPos)
 			}
 		}
+		m.SetASCII(text, ascii)
 		caps, err = re.Match(q.realm, m, text, pos)
 	}
 	pacer.Flush(q.realm)
