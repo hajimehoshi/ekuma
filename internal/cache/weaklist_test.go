@@ -215,3 +215,40 @@ func TestWeakListRemoveWithShrinksWhileActivePositive(t *testing.T) {
 	}
 	runtime.KeepAlive(items)
 }
+
+func TestWeakListConcurrentGCNoRevival(t *testing.T) {
+	var l cache.WeakList[weakTestItem]
+	var weakRefs []weak.Pointer[weakTestItem]
+
+	func() {
+		for i := range 32 {
+			it := &weakTestItem{
+				id: i,
+			}
+			weakRefs = append(weakRefs, weak.Make(it))
+			l.Add(nil, it)
+		}
+	}()
+
+	// Drive natural concurrent GC cycles via allocation churn while repeatedly probing HasLive,
+	// without calling runtime.GC(). The epoch gate must prevent concurrent-mark revival.
+	var sink []byte
+	reclaimed := false
+	for range 2000 {
+		sink = make([]byte, 64<<10)
+		if !l.HasLive(nil, nil) {
+			reclaimed = true
+			break
+		}
+	}
+	runtime.KeepAlive(sink)
+
+	if !reclaimed {
+		t.Error("WeakList.HasLive stayed true under natural concurrent GC churn")
+	}
+	for i, wp := range weakRefs {
+		if wp.Value() != nil {
+			t.Errorf("weakRef[%d] still live after WeakList reported no live entries", i)
+		}
+	}
+}

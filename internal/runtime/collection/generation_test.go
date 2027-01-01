@@ -505,3 +505,83 @@ func TestWeakGenLinkEpochWrapAndUnderflow(t *testing.T) {
 		})
 	}
 }
+
+func TestSweepRetiredInteriorWhileHeadEpochGated(t *testing.T) {
+	var tab collection.Table
+	for i := range 24 {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	c0 := new(collection.Cursor)
+	tab.StartWeak(nil, c0)
+
+	// Retire G_0 and run a full sweep so retired[0] (G_0) has its epoch refreshed to the
+	// current GC epoch and is epoch-gated on the next single GC cycle.
+	for i := 8; i < 24; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	runtime.GC()
+	runtime.GC()
+	for i := 100; i < 124; i++ {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	for i := 100; i < 124; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	collection.ValidateGenerations(&tab)
+
+	// Create and immediately drop several weak cursors across separate compactions in the same
+	// epoch while c0 keeps G_0 alive.
+	var weakDeadRemoved weak.Pointer[int32]
+	func() {
+		for r := range 6 {
+			c := new(collection.Cursor)
+			tab.StartWeak(nil, c)
+			base := 1000 + r*32
+			for i := range 24 {
+				tab.Set(nil, heap.Number(float64(base+i)), heap.Number(float64(base+i)))
+			}
+			for i := range 24 {
+				tab.Delete(nil, heap.Number(float64(base+i)))
+			}
+			if r == 4 {
+				weakDeadRemoved = collection.WeakPrevGenRemoved(&tab)
+			}
+		}
+	}()
+	if weakDeadRemoved.Value() == nil {
+		t.Fatal("expected dead interior generation removed slice to be populated")
+	}
+
+	// Advance by a single GC cycle so G_0 (retired[0]) is still epoch-gated, then trigger one
+	// compaction. The interior sweep must collapse the dead generations behind G_0 without
+	// waiting for G_0's 2-cycle gate.
+	runtime.GC()
+	for i := 5000; i < 5024; i++ {
+		tab.Set(nil, heap.Number(float64(i)), heap.Number(float64(i)))
+	}
+	for i := 5000; i < 5024; i++ {
+		tab.Delete(nil, heap.Number(float64(i)))
+	}
+	collection.ValidateGenerations(&tab)
+
+	if got := collection.GenerationChainLength(c0); got > 3 {
+		t.Errorf("GenerationChainLength(c0) after single-cycle interior sweep = %d, want <= 3", got)
+	}
+
+	for range 6 {
+		runtime.GC()
+		if weakDeadRemoved.Value() == nil {
+			break
+		}
+	}
+	if weakDeadRemoved.Value() != nil {
+		t.Error("dead interior generation removed slice was still retained after interior sweep")
+	}
+
+	want := []float64{0, 1, 2, 3, 4, 5, 6, 7}
+	if got := rest(&tab, c0); !slices.Equal(got, want) {
+		t.Errorf("c0 keys = %v, want %v", got, want)
+	}
+	c0.Release()
+	collection.ValidateGenerations(&tab)
+}

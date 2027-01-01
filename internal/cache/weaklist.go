@@ -95,7 +95,7 @@ func (l *WeakList[T]) Add(p poll.Poller, v *T) int {
 // are retained.
 func (l *WeakList[T]) AddWith(p poll.Poller, v *T, keep func(*T, int) bool) int {
 	if len(l.slots) == 0 && l.sweepEpoch == 0 {
-		l.sweepEpoch = currentGCEpoch()
+		l.sweepEpoch = currentGCEpoch() - 1
 	}
 	l.addsSinceSweep++
 	if cap(l.slots) > weakListMinShrink &&

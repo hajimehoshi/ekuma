@@ -318,7 +318,7 @@ type genChain struct {
 }
 
 func (ch *genChain) appendRetired(poller poll.Poller, old *generation, ep uint32) {
-	ch.retired = poll.AppendSlice(poller, ch.retired, makeWeakGenLink(old, ep))
+	ch.retired = poll.AppendSlice(poller, ch.retired, makeWeakGenLink(old, ep-1))
 }
 
 // generation is a period of the life of a table between two compactions.
@@ -2279,8 +2279,17 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 	}
 	ch := t.gen.chain
 	retired := ch.retired
+	startIdx := 0
+	if !heap.GCCyclesElapsedAt(retired[0].epoch, ep) {
+		if len(retired) <= 1 || !heap.GCCyclesElapsedAt(retired[1].epoch, ep) {
+			return
+		}
+		// retired[0] is still epoch-gated (for example, held by a long-lived iterator).
+		// Keep retired[0] untouched and sweep the interior starting from retired[1].
+		startIdx = 1
+	}
 	var pacer poll.Pacer
-	idx := 0
+	idx := startIdx
 	var first *generation
 	for idx < len(retired) {
 		pacer.Step(poller)
@@ -2298,30 +2307,42 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 	pacer.Flush(poller)
 
 	if first == nil {
-		if idx == 0 {
+		if idx == startIdx {
 			return
 		}
 		rem := len(retired) - idx
-		if rem == 0 {
+		if startIdx == 0 && rem == 0 {
 			t.gen.clearPrev()
 			t.gen.chain = nil
 			return
 		}
-		poll.Copy(poller, retired[:rem], retired[idx:])
-		poll.Clear(poller, retired[rem:])
-		ch.retired = poll.ShrinkSlice(poller, retired[:rem], minShrinkEntries)
+		if rem > 0 {
+			poll.Copy(poller, retired[startIdx:startIdx+rem], retired[idx:])
+		}
+		poll.Clear(poller, retired[startIdx+rem:])
+		ch.retired = poll.ShrinkSlice(poller, retired[:startIdx+rem], minShrinkEntries)
 		return
 	}
-
-	// Every generation older than first in retired was probed and found dead, cleared, or
-	// detached, so first has no live predecessor.
-	first.clearPrev()
 
 	// Walk forward from first along strong .next links, collapsing any dead or zero-cursor
 	// generations without touching weak generation links.
 	var head *generation
 	var prev *generation
 	cur := first
+	if startIdx == 0 || !first.hasPrev() {
+		// Every generation older than first in retired was probed and found dead, cleared, or
+		// detached, so first has no live predecessor.
+		startIdx = 0
+		first.clearPrev()
+	} else {
+		// retired[0] was not probed and may still point to first. Keep first as the anchor for
+		// collapsing subsequent dead generations without clearing first.prev.
+		first.hasLiveCursors(poller)
+		first.syncCollapse()
+		head = first
+		prev = first
+		cur = first.next
+	}
 	var pacer2 poll.Pacer
 	for cur != nil && cur != t.gen {
 		pacer2.Step(poller)
@@ -2347,6 +2368,7 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 				if next != nil {
 					next.clearPrev()
 				}
+				startIdx = 0
 				head = nil
 				prev = nil
 				cur = next
@@ -2379,13 +2401,13 @@ func (t *Table) sweepRetired(poller poll.Poller, ep uint32) {
 	t.gen.setPrev(prev, ep)
 
 	// Rebuild ch.retired from the surviving chain head..prev.
-	// Refresh head's epoch to ep since head was just dereferenced through its weak link.
-	n := 0
+	// Refresh first's epoch to ep since first was just dereferenced through its weak link.
+	n := startIdx
 	var pacer3 poll.Pacer
 	for g := head; g != nil && g != t.gen; g = g.next {
 		pacer3.Step(poller)
-		linkEpoch := g.retiredEpoch
-		if n == 0 {
+		linkEpoch := g.retiredEpoch - 1
+		if g == first {
 			linkEpoch = ep
 		}
 		link := makeWeakGenLink(g, linkEpoch)
