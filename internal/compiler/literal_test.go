@@ -14,6 +14,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
 	"github.com/hajimehoshi/ekuma/internal/compiler"
 	"github.com/hajimehoshi/ekuma/internal/parser"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
@@ -86,7 +87,7 @@ func TestConstantArrayLiteral(t *testing.T) {
 			Kind: bytecode.ConstString,
 			Str:  "s",
 		},
-		bytecode.BigIntConst(big.NewInt(3)),
+		bytecode.BigIntConst(poll.Noop{}, big.NewInt(3)),
 		{
 			Kind: bytecode.ConstTrue,
 		},

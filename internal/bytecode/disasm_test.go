@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/bytecode"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/srcpos"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
@@ -65,7 +66,7 @@ func TestDisassemble(t *testing.T) {
 						Kind: bytecode.ConstString,
 						Str:  "b",
 					},
-					bytecode.BigIntConst(big.NewInt(2)),
+					bytecode.BigIntConst(poll.Noop{}, big.NewInt(2)),
 					{
 						Kind: bytecode.ConstUndefined,
 					},

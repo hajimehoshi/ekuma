@@ -18,7 +18,9 @@ package bytecode
 
 import (
 	"cmp"
+	"encoding/binary"
 	"math/big"
+	"math/bits"
 	"slices"
 	"sort"
 
@@ -286,17 +288,82 @@ type Const struct {
 	Bytes []byte
 }
 
+const wordBytes = bits.UintSize / 8
+
+func putBigIntWordBE(dst []byte, w big.Word) {
+	if wordBytes == 8 {
+		binary.BigEndian.PutUint64(dst, uint64(w))
+		return
+	}
+	binary.BigEndian.PutUint32(dst, uint32(w))
+}
+
+func bigIntWordBE(src []byte) big.Word {
+	if wordBytes == 8 {
+		//ekuma:bounded-narrow big.Word is 64 bits when wordBytes == 8
+		return big.Word(binary.BigEndian.Uint64(src))
+	}
+	return big.Word(binary.BigEndian.Uint32(src))
+}
+
 // BigIntConst returns the constant of the BigInt x, which is not negative.
-func BigIntConst(x *big.Int) Const {
+func BigIntConst(poller poll.Poller, x *big.Int) Const {
+	words := x.Bits()
+	if len(words) == 0 {
+		return Const{
+			Kind: ConstBigInt,
+		}
+	}
+	top := words[len(words)-1]
+	topBytes := (bits.Len(uint(top)) + 7) / 8
+	n := (len(words)-1)*wordBytes + topBytes
+	buf := poll.MakeSlice[byte](poller, n)
+	for start, end := range poll.Ranges(poller, len(words)-1, poll.Interval) {
+		for i := start; i < end; i++ {
+			off := n - (i+1)*wordBytes
+			putBigIntWordBE(buf[off:off+wordBytes], words[i])
+		}
+	}
+	for j := topBytes - 1; j >= 0; j-- {
+		buf[j] = byte(top)
+		top >>= 8
+	}
 	return Const{
 		Kind:  ConstBigInt,
-		Bytes: x.Bytes(),
+		Bytes: buf,
 	}
 }
 
 // BigInt returns the value of c, a constant of [BigIntConst]. The result is a new integer.
-func (c Const) BigInt() *big.Int {
-	return new(big.Int).SetBytes(c.Bytes)
+func (c Const) BigInt(poller poll.Poller) *big.Int {
+	b := c.Bytes
+	var pacer poll.Pacer
+	for len(b) > 0 && b[0] == 0 {
+		pacer.Step(poller)
+		b = b[1:]
+	}
+	pacer.Flush(poller)
+	if len(b) == 0 {
+		return new(big.Int)
+	}
+	nWords := (len(b) + wordBytes - 1) / wordBytes
+	words := poll.MakeSlice[big.Word](poller, nWords)
+	fullWords := len(b) / wordBytes
+	for start, end := range poll.Ranges(poller, fullWords, poll.Interval) {
+		for i := start; i < end; i++ {
+			off := len(b) - (i+1)*wordBytes
+			words[i] = bigIntWordBE(b[off : off+wordBytes])
+		}
+	}
+	if rem := len(b) % wordBytes; rem > 0 {
+		var top big.Word
+		//ekuma:bounded-loop rem < wordBytes (at most 7)
+		for j := range rem {
+			top = (top << 8) | big.Word(b[j])
+		}
+		words[fullWords] = top
+	}
+	return new(big.Int).SetBits(words)
 }
 
 // Template is the site of a tagged template. A cooked string is absent where [Template.HasCooked]
