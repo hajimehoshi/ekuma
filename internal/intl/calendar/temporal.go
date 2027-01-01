@@ -55,7 +55,7 @@ func clipMessageArg(s string) string {
 			}
 		}
 	}
-	//ekuma:bounded-alloc n <= maxMessageArg (64)
+	//ekuma:bounded-alloc n <= maxMessageArg (1024)
 	return s[:n] + "..."
 }
 

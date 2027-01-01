@@ -166,10 +166,10 @@ func (m matcher) bestAvailableLocale(poller poll.Poller, s string) (string, bool
 		pacer.Steps(poller, localePollWeight)
 		if m.contains(s) {
 			pacer.Flush(poller)
-			//ekuma:bounded-stdlib truncates tag to maxAvailableLen before scanning
+			//ekuma:bounded-stdlib m.contains(s) guarantees len(s) <= maxAvailableLen() or <= 64
 			return strings.Clone(s), true
 		}
-		//ekuma:bounded-stdlib truncates tag to maxAvailableLen before scanning
+		//ekuma:bounded-stdlib canonical BCP 47 tag subtags are bounded and the loop paces via pacer.Steps
 		pos := strings.LastIndexByte(s, '-')
 		if pos < 0 {
 			pacer.Flush(poller)

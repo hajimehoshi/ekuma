@@ -603,8 +603,9 @@ func At(s String, p Pos) uint16 {
 	return uint16(surrogateMin + r>>10)
 }
 
-// Chunks yields contiguous valid WTF-8 slices of s of at most maxBytes bytes,
-// calling p.Poll() between chunks when p is non-nil.
+// Chunks yields contiguous valid WTF-8 slices of s of up to maxBytes+3 bytes
+// so multi-byte WTF-8 sequences are not split across chunk boundaries, calling
+// p.Poll() between chunks when p is non-nil.
 func Chunks(p poll.Poller, s String, maxBytes int) iter.Seq[String] {
 	return func(yield func(String) bool) {
 		if maxBytes < 4 {
