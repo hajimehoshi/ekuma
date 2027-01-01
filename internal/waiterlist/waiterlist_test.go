@@ -206,6 +206,7 @@ func TestSingleIndexPartialDrainCompacts(t *testing.T) {
 		if len(rem) != 1 || rem[0] != waiters[n-1] {
 			t.Errorf("remaining waiter = %v, want [%v]", rem, waiters[n-1])
 		}
+		runtime.KeepAlive(waiters)
 		if lists.HasMap() {
 			t.Error("HasMap after draining last waiter = true, want false")
 		}
@@ -231,6 +232,7 @@ func TestSingleIndexPartialDrainCompacts(t *testing.T) {
 		if len(rem) != 1 || rem[0] != waiters[n-1] {
 			t.Errorf("remaining waiter = %v, want [%v]", rem, waiters[n-1])
 		}
+		runtime.KeepAlive(waiters)
 		if lists.HasMap() {
 			t.Error("HasMap after draining last waiter = true, want false")
 		}
@@ -476,6 +478,7 @@ func TestLargeWaiterListFIFOAndIncrementalMaintenance(t *testing.T) {
 		t.Errorf("ListEntriesLen = %d, want %d", got, n/2)
 	}
 	got := lists.RemoveFirst(0, math.Inf(1))
+	runtime.KeepAlive(waiters)
 	if len(got) != n/2 {
 		t.Fatalf("RemoveFirst len = %d, want %d", len(got), n/2)
 	}
