@@ -102,6 +102,16 @@ jobs:
             -p MemoryMax=6G -p MemorySwapMax=0 -p OOMPolicy=continue \
             env HOME="$HOME" PATH="$PATH" go test -tags=ekumavalidate -run='^$' -fuzz="^$FUNC\$" -fuzztime="1m" "./$PACKAGE"
 
+      - name: Build (386)
+        run: env GOARCH=386 go test -c -o /dev/null "./$PACKAGE"
+
+      - name: Fuzz (386)
+        run: |
+          # Cap concurrent workers to 2 on 386 so 32-bit processes stay within the 4 GiB virtual address space and 6 GiB scope limit.
+          sudo systemd-run --scope --quiet --uid="$(id -u)" --gid="$(id -g)" \
+            -p MemoryMax=6G -p MemorySwapMax=0 -p OOMPolicy=continue \
+            env HOME="$HOME" PATH="$PATH" GOARCH=386 go test -run='^$' -fuzz="^$FUNC\$" -fuzztime="1m" -parallel=2 "./$PACKAGE"
+
       - name: Save the corpus
         if: always() && steps.corpus.outcome == 'success'
         uses: actions/cache/save@v4
@@ -148,6 +158,32 @@ jobs:
           # Only the root package's tests use the suite flags.
           go test -v -shuffle=on -timeout 60m . -test262.shuffle=on -v8.shuffle=on
           go test -v -shuffle=on -timeout 60m $(go list ./... | grep -vx github.com/hajimehoshi/ekuma)
+
+  checkptr:
+    name: Test with checkptr=2
+    # The schedule is for this repository only, not for its forks.
+    if: github.event_name != 'schedule' || github.repository == 'hajimehoshi/ekuma'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: go test (checkptr=2)
+        run: |
+          # internal/archtest is pure static analysis and does not benefit from checkptr=2.
+          # Skip allocation-count tests whose counts increase under checkptr=2 heap-escape instrumentation.
+          skip='^(TestScriptErrorConcurrentVMReuseAndCache|TestInlineStringIndexAllocations|TestShortStringOwnershipAndBigIntAllocs|TestParseCanceledContextDoesNotCloneName|TestAllocationsPerOperation|TestStringsOfAnotherRealmAllocateNothing|TestParseContextDoneBeforeStart|TestNumberBigIntOverflow|TestRegExpEscape|TestBigIntKeysHashAndAllocs|TestConcatShortSuffix|TestShortQueryKeyAndHasOwnPropertyPlainAllocs|TestAtomicsWaitFastPathAllocs|TestSurrogateConversionAllocation)$'
+          go list ./... | grep -vx 'github.com/hajimehoshi/ekuma/internal/archtest' |
+            xargs go test -gcflags=all=-d=checkptr=2 -short -shuffle=on -skip "$skip" -timeout 30m
 
   intl-diff:
     name: Differential Intl tests against Node.js
