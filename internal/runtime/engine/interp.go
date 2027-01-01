@@ -1080,9 +1080,14 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			regs[i.A] = heap.Bool(!heap.IsStrictlyEqual(ag, regs[i.B], regs[i.C]))
 
 		case bytecode.OpJump:
-			if int(i.A) <= pc && heap.PollerInterrupted(&ag.space.Poller) {
+			if int(i.A) == pc {
+				// Long straight-line blocks emit OpJump to pc as a poll checkpoint.
+				if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+					ag.Poll()
+				}
+			} else if int(i.A) < pc && heap.PollerInterrupted(&ag.space.Poller) {
 				// A loop whose condition is not tested at its end jumps backwards with this
-				// instruction, and long straight-line blocks emit OpJump to pc as a poll checkpoint.
+				// instruction.
 				ag.Poll()
 			}
 			pc = int(i.A)
@@ -1715,14 +1720,20 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 			// The fast switch above pops the frame the same way for the returns that need none
 			// of the calls here.
 			n := ag.frames.len() - 1
-			if n != stop && heap.PollerInterrupted(&ag.space.Poller) {
-				ag.Poll()
+			done := ag.frames.at(n)
+			if n != stop {
+				if len(done.fp.Code()) >= heap.PollReturnCodeLen {
+					if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+						ag.Poll()
+					}
+				} else if heap.PollerInterrupted(&ag.space.Poller) {
+					ag.Poll()
+				}
 			}
 			r := heap.Undefined
 			if i.Op != bytecode.OpReturnUndef {
 				r = regs[i.A]
 			}
-			done := ag.frames.at(n)
 			if i.Op == bytecode.OpReturnDerived {
 				if !r.IsObject() {
 					if !r.IsUndefined() {

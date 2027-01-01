@@ -789,6 +789,12 @@ func (ag *agent) execQuiet(cx *ExecutionContext, fp *heap.FuncProto, pc int, reg
 				quietOp = false
 				continue
 			}
+			if int(i.A) == pc {
+				if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+					goto retry
+				}
+				continue
+			}
 			pc = int(i.A)
 		case bytecode.OpJumpIf, bytecode.OpJumpIfNot, bytecode.OpLoopIf:
 			if v := regs[i.B]; v.IsBigInt() || v.IsSymbol() || heap.ValueIsHTMLDDA(v) {

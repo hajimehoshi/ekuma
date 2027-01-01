@@ -2831,7 +2831,7 @@ outer:
 					continue
 				}
 				if int(i.A) == pc {
-					if !heap.PollerInterrupted(&ag.space.Poller) {
+					if !heap.PollerBackedgeInterrupted(&ag.space.Poller) {
 						continue
 					}
 					break

@@ -1179,7 +1179,7 @@ case bytecode.OpJump:
 		continue
 	}
 	if int(i.A) == pc {
-		if !heap.PollerInterrupted(&ag.space.Poller) {
+		if !heap.PollerBackedgeInterrupted(&ag.space.Poller) {
 			continue
 		}
 		break
@@ -2166,6 +2166,12 @@ if i.FuseNext() {
 		return pc, tierEnterFast
 	}
 	quietOp = false
+	continue
+}
+if int(i.A) == pc {
+	if heap.PollerBackedgeInterrupted(&ag.space.Poller) {
+		goto retry
+	}
 	continue
 }
 pc = int(i.A)`,
