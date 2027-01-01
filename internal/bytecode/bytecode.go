@@ -450,6 +450,9 @@ type Func struct {
 	NumClear int
 	NumRegs  int
 
+	// LazyArgsReg is the register of the lazy arguments binding, or -1 when the function has none.
+	LazyArgsReg int32
+
 	// Shortcuts holds static index-based shortcut descriptors, or nil when none apply.
 	Shortcuts *FuncShortcuts
 

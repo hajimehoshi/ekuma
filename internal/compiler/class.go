@@ -30,6 +30,7 @@ func (c *compiler) defaultConstructor(name wtf8.String, derived bool) *bytecode.
 	b := &bytecode.Func{
 		Name:                 wtf8.Clone(c.poll, name),
 		File:                 c.file,
+		LazyArgsReg:          -1,
 		Strict:               true,
 		IsConstructor:        true,
 		IsClassConstructor:   true,

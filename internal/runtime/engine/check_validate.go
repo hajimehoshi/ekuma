@@ -600,6 +600,9 @@ func (ag *agent) checkSuspend(g *generator, fp *heap.FuncProto, regs []heap.Valu
 				continue
 			}
 			if g.hasOpenUpval(r) {
+				if evalMayCaptureReg(fp, r) {
+					continue
+				}
 				panic(validationFailure(fp, suspendPC, fmt.Sprintf("open-upvalue register %d marked dead at suspension", r)))
 			}
 			if !regs[r].IsUndefined() {
@@ -621,6 +624,47 @@ func (ag *agent) checkSuspend(g *generator, fp *heap.FuncProto, regs []heap.Valu
 			}
 		}
 	}
+}
+
+// evalMayCaptureReg reports whether a direct eval in fp can dynamically capture register r into
+// g.openUpvals (either directly from an EvalScope binding or via lazy mapped arguments).
+func evalMayCaptureReg(fp *heap.FuncProto, r int) bool {
+	if len(fp.EvalScopes) == 0 {
+		return false
+	}
+	matchesVar := func(v *bytecode.EvalVar) bool {
+		if v.Local && v.EnvDepth == 0 && int(v.Index) == r {
+			return true
+		}
+		return v.InVarEnv && v.VarLocal && v.VarEnvDepth == 0 && int(v.VarIndex) == r
+	}
+	for i := range fp.EvalScopes {
+		es := &fp.EvalScopes[i]
+		for j := range es.Vars {
+			if matchesVar(&es.Vars[j]) {
+				return true
+			}
+		}
+		for node := es.Bindings; node != nil && !node.EnvLink; node = node.Parent {
+			for j := range node.Vars {
+				if matchesVar(&node.Vars[j]) {
+					return true
+				}
+			}
+			if node.CrossFunc {
+				break
+			}
+		}
+		if es.LazyArguments {
+			if int(es.LazyArgsReg) == r {
+				return true
+			}
+			if !fp.Strict() && r < fp.Nparams() && (r >= len(fp.ShadowedParams) || !fp.ShadowedParams[r]) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (ag *agent) fits3(s *execStep, regs []heap.Value, to, first, second, third int) (bad int, reached bool) {

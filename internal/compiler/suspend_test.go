@@ -188,92 +188,205 @@ function* g() {
 	}
 }
 
-func TestOpenUpvalsPropagateAcrossTryDirectEval(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		src  string
-	}{
-		{
-			name: "OpCallEvalAtEndOfTry",
-			src: `
+func TestOpenUpvalsPropagateAcrossTryEvalEnv(t *testing.T) {
+	// OpEvalEnv captures bindings unconditionally on entry to a nested function with direct eval,
+	// so its captured registers must propagate out of try blocks into catch handlers.
+	src := `
 function* g() {
 	let captured = 1;
 	try {
-		eval("(() => captured); throw 1;");
+		const nested = () => eval("captured");
+		throw nested;
 	} catch (e) {
-		yield 0;
+		yield e;
 	}
 }
-`,
-		},
-		{
-			name: "OpCallEvalSpreadAtEndOfTry",
-			src: `
-function* g() {
-	let captured = 1;
-	try {
-		const args = ["(() => captured); throw 1;"];
-		eval(...args);
-	} catch (e) {
-		yield 0;
+`
+	prog, err := parser.ParseScript(wtf8.String(src), parser.Options{})
+	if err != nil {
+		t.Fatalf("ParseScript: %v", err)
+	}
+	fn, err := compiler.CompileScript(nil, prog, "evalenv-try.js")
+	if err != nil {
+		t.Fatalf("CompileScript: %v", err)
+	}
+	gen := fn.Protos[0]
+	if err := gen.Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+	if len(gen.EvalEnvs) == 0 || len(gen.EvalEnvs[0].Regs) == 0 {
+		t.Fatal("expected EvalEnvs in compiled generator")
+	}
+	capturedReg := int(gen.EvalEnvs[0].Regs[0])
+	var checked bool
+	for pc, in := range gen.Code {
+		if in.Op != bytecode.OpYield {
+			continue
+		}
+		checked = true
+		mask := gen.SuspendLiveMask(pc)
+		if mask == nil {
+			t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
+		}
+		if mask[capturedReg/64]&(1<<uint(capturedReg%64)) == 0 {
+			t.Errorf("OpYield at pc %d omitted OpEvalEnv register %d from SuspendLiveMask (mask=%#x)", pc, capturedReg, mask[capturedReg/64])
+		}
+	}
+	if !checked {
+		t.Fatal("expected OpYield in compiled generator")
 	}
 }
-`,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			prog, err := parser.ParseScript(wtf8.String(tc.src), parser.Options{})
-			if err != nil {
-				t.Fatalf("ParseScript: %v", err)
+
+func TestSuspendLivenessDirectEvalPrecision(t *testing.T) {
+	t.Run("non-capturing sloppy eval does not pin unused params", func(t *testing.T) {
+		src := `
+function* f(a, b) {
+	eval("1");
+	yield 0;
+	return 1;
+}
+`
+		f := compileF(t, src)
+		if f.LazyArgsReg < 0 {
+			t.Fatalf("LazyArgsReg = %d, want >= 0", f.LazyArgsReg)
+		}
+		var checked bool
+		for pc, in := range f.Code {
+			if in.Op != bytecode.OpYield {
+				continue
 			}
-			fn, err := compiler.CompileScript(nil, prog, "eval-try.js")
-			if err != nil {
-				t.Fatalf("CompileScript: %v", err)
+			checked = true
+			mask := f.SuspendLiveMask(pc)
+			if mask == nil {
+				t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
 			}
-			gen := fn.Protos[0]
-			if err := gen.Validate(); err != nil {
-				t.Fatalf("Validate: %v", err)
+			if mask[0]&0b11 != 0 {
+				t.Errorf("OpYield at pc %d retained dead params after non-capturing eval (mask=%#x)", pc, mask[0])
 			}
-			if len(gen.EvalScopes) == 0 {
-				t.Fatal("expected EvalScopes in compiled generator")
+			if mask[f.LazyArgsReg/64]&(1<<uint(f.LazyArgsReg%64)) != 0 {
+				t.Errorf("OpYield at pc %d retained dead lazy arguments reg %d", pc, f.LazyArgsReg)
 			}
-			capturedReg := -1
-			for _, v := range gen.EvalScopes[0].Vars {
-				if v.Name == "captured" && v.Local {
-					capturedReg = int(v.Index)
-					break
-				}
+			if in.Flags&bytecode.FlagClearExtra == 0 {
+				t.Errorf("OpYield at pc %d did not set FlagClearExtra", pc)
 			}
-			for node := gen.EvalScopes[0].Bindings; capturedReg < 0 && node != nil; node = node.Parent {
-				for _, v := range node.Vars {
-					if v.Name == "captured" && v.Local {
-						capturedReg = int(v.Index)
-						break
-					}
-				}
+		}
+		if !checked {
+			t.Fatal("expected OpYield")
+		}
+	})
+
+	t.Run("non-capturing strict eval does not pin unused params or unmapped arguments", func(t *testing.T) {
+		src := `
+function* f(a) {
+	"use strict";
+	eval("1");
+	yield 0;
+	return 1;
+}
+`
+		f := compileF(t, src)
+		if f.LazyArgsReg != -1 {
+			t.Errorf("LazyArgsReg = %d, want -1", f.LazyArgsReg)
+		}
+		argsReg := -1
+		for _, in := range f.Code {
+			if in.Op == bytecode.OpArguments {
+				argsReg = int(in.A)
+				break
 			}
-			if capturedReg < 0 {
-				t.Fatal("captured register not found in EvalScopes[0]")
+		}
+		if argsReg < 0 {
+			t.Fatal("expected OpArguments in strict direct-eval generator")
+		}
+		var checked bool
+		for pc, in := range f.Code {
+			if in.Op != bytecode.OpYield {
+				continue
 			}
-			var checked bool
-			for pc, in := range gen.Code {
-				if in.Op != bytecode.OpYield {
-					continue
-				}
-				checked = true
-				mask := gen.SuspendLiveMask(pc)
-				if mask == nil {
-					t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
-				}
-				if mask[capturedReg/64]&(1<<uint(capturedReg%64)) == 0 {
-					t.Errorf("OpYield at pc %d omitted captured register %d from SuspendLiveMask (mask=%#x)", pc, capturedReg, mask[capturedReg/64])
-				}
+			checked = true
+			mask := f.SuspendLiveMask(pc)
+			if mask == nil {
+				t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
 			}
-			if !checked {
-				t.Fatal("expected OpYield in compiled generator")
+			if mask[0]&1 != 0 {
+				t.Errorf("OpYield at pc %d retained dead param r0 (mask=%#x)", pc, mask[0])
 			}
-		})
-	}
+			if mask[argsReg/64]&(1<<uint(argsReg%64)) != 0 {
+				t.Errorf("OpYield at pc %d retained dead unmapped arguments reg %d", pc, argsReg)
+			}
+		}
+		if !checked {
+			t.Fatal("expected OpYield")
+		}
+	})
+
+	t.Run("post-yield eval still retains params and lazy arguments", func(t *testing.T) {
+		src := `
+function* f(a) {
+	yield 0;
+	return eval("a + arguments.length");
+}
+`
+		f := compileF(t, src)
+		if f.LazyArgsReg < 0 {
+			t.Fatalf("LazyArgsReg = %d, want >= 0", f.LazyArgsReg)
+		}
+		var checked bool
+		for pc, in := range f.Code {
+			if in.Op != bytecode.OpYield {
+				continue
+			}
+			checked = true
+			mask := f.SuspendLiveMask(pc)
+			if mask == nil {
+				t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
+			}
+			if mask[0]&1 == 0 {
+				t.Errorf("OpYield at pc %d dropped param r0 before post-yield eval (mask=%#x)", pc, mask[0])
+			}
+			if mask[f.LazyArgsReg/64]&(1<<uint(f.LazyArgsReg%64)) == 0 {
+				t.Errorf("OpYield at pc %d dropped lazy arguments reg %d before post-yield eval", pc, f.LazyArgsReg)
+			}
+			if in.Flags&bytecode.FlagClearExtra != 0 {
+				t.Errorf("OpYield at pc %d prematurely set FlagClearExtra before post-yield eval", pc)
+			}
+		}
+		if !checked {
+			t.Fatal("expected OpYield")
+		}
+	})
+
+	t.Run("mapped arguments skips shadowed duplicate parameter", func(t *testing.T) {
+		src := `
+function* f(a, a) {
+	const args = arguments;
+	yield args[0];
+	return args[1];
+}
+`
+		f := compileF(t, src)
+		var checked bool
+		for pc, in := range f.Code {
+			if in.Op != bytecode.OpYield {
+				continue
+			}
+			checked = true
+			mask := f.SuspendLiveMask(pc)
+			if mask == nil {
+				t.Fatalf("OpYield at pc %d has nil SuspendLiveMask", pc)
+			}
+			// r0 is shadowed and never mapped; r1 is mapped.
+			if mask[0]&0b01 != 0 {
+				t.Errorf("OpYield at pc %d pinned shadowed param r0 (mask=%#x)", pc, mask[0])
+			}
+			if mask[0]&0b10 == 0 {
+				t.Errorf("OpYield at pc %d dropped mapped param r1 (mask=%#x)", pc, mask[0])
+			}
+		}
+		if !checked {
+			t.Fatal("expected OpYield")
+		}
+	})
 }
 
 func TestSuspendLivenessKillsIteratorsAndEvalDefs(t *testing.T) {

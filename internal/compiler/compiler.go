@@ -1024,13 +1024,14 @@ func (c *compiler) newFn(parent *fn, node *ast.Function, name wtf8.String) *fn {
 	}
 	f.node = node
 	f.f = &bytecode.Func{
-		Name:      wtf8.Clone(c.poll, name),
-		File:      c.file,
-		Code:      takeBuf(&sc.codeBufs),
-		Positions: takeBuf(&sc.posBufs),
-		Lines:     c.lines,
-		Keys:      takeBuf(&sc.keyBufs),
-		Consts:    takeBuf(&sc.constBufs),
+		Name:        wtf8.Clone(c.poll, name),
+		File:        c.file,
+		Code:        takeBuf(&sc.codeBufs),
+		Positions:   takeBuf(&sc.posBufs),
+		Lines:       c.lines,
+		Keys:        takeBuf(&sc.keyBufs),
+		Consts:      takeBuf(&sc.constBufs),
+		LazyArgsReg: -1,
 	}
 	return f
 }

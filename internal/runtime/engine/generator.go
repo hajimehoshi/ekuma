@@ -156,20 +156,12 @@ func (g *generator) suspend(ag *agent, fp *heap.FuncProto, regs []heap.Value, su
 	in := fp.Code()[suspendPC]
 	if in.Flags&bytecode.FlagClearExtra != 0 {
 		g.extra = nil
-	} else if g.extra != nil && len(fp.EvalScopes) > 0 {
-		var pacer poll.Pacer
-		for i := range fp.EvalScopes {
-			pacer.Step(ag)
-			if es := &fp.EvalScopes[i]; es.LazyArguments {
-				// A function with lazy arguments has no rest or forwarded-arguments
-				// ops, so once its arguments binding is no longer TDZ, extra is dead.
-				if reg := int(es.LazyArgsReg); reg >= 0 && reg < len(regs) && heap.ValueRawObject(regs[reg]) != tdzObject {
-					g.extra = nil
-				}
-				break
-			}
+	} else if g.extra != nil {
+		// A function with lazy arguments has no rest or forwarded-arguments
+		// ops, so once its arguments binding is no longer TDZ, extra is dead.
+		if reg := int(fp.LazyArgsReg()); reg >= 0 && reg < len(regs) && heap.ValueRawObject(regs[reg]) != tdzObject {
+			g.extra = nil
 		}
-		pacer.Flush(ag)
 	}
 	nregs := fp.Nregs()
 	if nregs < len(regs) {

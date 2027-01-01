@@ -241,8 +241,9 @@ type FuncProto struct {
 	// thisReg is the register that the first instruction loads this into, or -1 when the
 	// first instruction does not load this. thisSloppy says whether it converts this the way
 	// a non-strict function sees it.
-	thisReg    int32
-	thisSloppy bool
+	thisReg     int32
+	thisSloppy  bool
+	lazyArgsReg int32
 
 	// heapRegs says whether the frames of the functions keep their registers in their
 	// generator instead of on the stack.
@@ -295,6 +296,10 @@ type FuncProto struct {
 // NewFuncProto returns a linked function prototype initialized from f for realm.
 func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncProto {
 	legacy := f.LegacyCallerArguments()
+	lazyArgsReg := f.LazyArgsReg
+	if lazyArgsReg == 0 && len(f.EvalScopes) == 0 {
+		lazyArgsReg = -1
+	}
 	p := &FuncProto{
 		Func:                  f,
 		name:                  wtf8.Clone(poller, f.Name),
@@ -319,6 +324,7 @@ func NewFuncProto(poller poll.Poller, f *bytecode.Func, realm *RealmPart) *FuncP
 		legacyCallerArguments: legacy,
 		realm:                 realm,
 		thisReg:               -1,
+		lazyArgsReg:           lazyArgsReg,
 		heapRegs:              f.IsGenerator || f.IsAsync,
 	}
 	if realm != nil && realm.Space != nil {
@@ -385,6 +391,7 @@ func (p *FuncProto) SetScript(script any, realm *RealmPart) {
 func (p *FuncProto) Realm() *RealmPart  { return p.realm }
 func (p *FuncProto) ThisReg() int32     { return p.thisReg }
 func (p *FuncProto) ThisSloppy() bool   { return p.thisSloppy }
+func (p *FuncProto) LazyArgsReg() int32 { return p.lazyArgsReg }
 func (p *FuncProto) HeapRegs() bool     { return p.heapRegs }
 func (p *FuncProto) InlineFrames() bool { return p.inlineFrames }
 func (p *FuncProto) InlineNew() bool    { return p.inlineNew }

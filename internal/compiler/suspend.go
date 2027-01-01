@@ -76,10 +76,10 @@ func (f *fn) clearDeadAtSuspensions() {
 		var ok bool
 		mappedAt, ok = f.computeMappedArgs(pcs, hOrder, handlersNested)
 		if !ok {
-			setRangeBits(f.c, pinned, min(b.NumParams, numRegs))
+			setMappedParamBits(f.c, pinned, b, numRegs)
 		}
 	}
-	hasByRefCapture := len(b.EvalScopes) > 0 || len(b.EvalEnvs) > 0
+	hasByRefCapture := len(b.EvalEnvs) > 0
 	if !hasByRefCapture {
 		for _, p := range b.Protos {
 			f.c.step()
@@ -108,10 +108,6 @@ func (f *fn) clearDeadAtSuspensions() {
 						pinned[u.Index/64] |= 1 << uint(u.Index%64)
 					}
 				}
-			}
-			for i := range b.EvalScopes {
-				f.c.step()
-				markEvalScopeRegs(f.c, &b.EvalScopes[i], pinned, numRegs)
 			}
 			for _, env := range b.EvalEnvs {
 				f.c.step()
@@ -414,6 +410,10 @@ func (f *fn) clearDeadAtSuspensions() {
 				bytecode.MarkReads(code, pc, outBuf, numRegs)
 			}
 			if isDirectEvalOp(in.Op) {
+				// Because direct eval's argument is dynamic, any binding visible in its scope
+				// (and, for sloppy simple-parameter functions, parameter slots and extra args
+				// needed to materialize lazy arguments) must remain live at suspensions that
+				// can reach this eval.
 				es := &b.EvalScopes[code[pc+1].A]
 				markEvalScopeRegs(f.c, es, outBuf, numRegs)
 				if es.LazyArguments {
@@ -491,7 +491,7 @@ func (f *fn) clearDeadAtSuspensions() {
 			}
 			poll.Copy(f.c.poll, outBuf, pinned)
 			if mappedAt != nil && mappedAt[pc] {
-				setRangeBits(f.c, outBuf, min(b.NumParams, numRegs))
+				setMappedParamBits(f.c, outBuf, b, numRegs)
 			}
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
@@ -531,7 +531,7 @@ func (f *fn) clearDeadAtSuspensions() {
 				clearRangeBitsFrom(f.c, outBuf, origC, numRegs)
 			}
 			if mappedAt != nil && mappedAt[pc] {
-				setRangeBits(f.c, outBuf, min(b.NumParams, numRegs))
+				setMappedParamBits(f.c, outBuf, b, numRegs)
 			}
 			if openAt != nil {
 				orBits(f.c, outBuf, openAt[pc*words:(pc+1)*words])
@@ -619,10 +619,26 @@ func mayMapParams(in bytecode.Instr, b *bytecode.Func, pc int) bool {
 	if !b.Strict && in.Op.UsesForwardedArgs() && in.Op != bytecode.OpGetArgsLength {
 		return true
 	}
-	if !b.Strict && isDirectEvalOp(in.Op) {
-		return b.EvalScopes[b.Code[pc+1].A].LazyArguments
-	}
+	// Direct eval with LazyArguments materializes mapped arguments only when the evaluated code
+	// references arguments, which installs open upvalues for mapped parameters in g.openUpvals.
+	// (*generator).suspend preserves every register in g.openUpvals at runtime, so a direct eval
+	// that never touches arguments does not need to pin parameter slots at later suspensions.
 	return false
+}
+
+func setMappedParamBits(c *compiler, dst []uint64, b *bytecode.Func, numRegs int) {
+	limit := min(b.NumParams, numRegs)
+	if len(b.ShadowedParams) == 0 {
+		setRangeBits(c, dst, limit)
+		return
+	}
+	for r := range limit {
+		c.step()
+		if r < len(b.ShadowedParams) && b.ShadowedParams[r] {
+			continue
+		}
+		dst[r/64] |= 1 << uint(r%64)
+	}
 }
 
 func setRangeBits(c *compiler, dst []uint64, n int) {
@@ -812,13 +828,10 @@ func (f *fn) computeOpenUpvals(pcs []int, numRegs, words int, hOrder []int32, ha
 				}
 			case in.Op == bytecode.OpCloseUpvals:
 				clearRangeBitsFrom(f.c, afterBuf, int(in.A), numRegs)
-			case isDirectEvalOp(in.Op):
-				markEvalScopeRegs(f.c, &b.EvalScopes[code[pc+1].A], afterBuf, numRegs)
-				if len(active) > 0 {
-					top := active[len(active)-1]
-					orBits(f.c, hOpen[int(top)*words:(int(top)+1)*words], afterBuf)
-				}
 			case in.Op == bytecode.OpEvalEnv:
+				// Direct eval is omitted here because it captures registers into g.openUpvals
+				// only when the evaluated code actually references them, and (*generator).suspend
+				// preserves every open-upvalue register at runtime.
 				for _, r := range b.EvalEnvs[in.B].Regs {
 					f.c.step()
 					if r >= 0 && int(r) < numRegs {

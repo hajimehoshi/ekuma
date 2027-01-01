@@ -209,3 +209,85 @@ func TestNonSimpleParamsNeedsArgs(t *testing.T) {
 		})
 	}
 }
+
+func TestArgumentsNeedsExtraAndLazyArgsReg(t *testing.T) {
+	t.Run("NeedsExtra", func(t *testing.T) {
+		testCases := []struct {
+			name      string
+			src       string
+			wantExtra bool
+		}{
+			{
+				name:      "generator arguments.length only",
+				src:       `function* f(a) { yield 1; return arguments.length; }`,
+				wantExtra: false,
+			},
+			{
+				name:      "async arguments[\"length\"] only",
+				src:       `async function f(a) { await a; return arguments["length"]; }`,
+				wantExtra: false,
+			},
+			{
+				name:      "strict function arguments.length only",
+				src:       `function f(a) { "use strict"; const args = arguments; return args.length; }`,
+				wantExtra: false,
+			},
+			{
+				name:      "generator forwarding apply needs extra",
+				src:       `function* f(a) { yield 1; return g.apply(null, arguments); }`,
+				wantExtra: true,
+			},
+			{
+				name:      "function indexed arguments read needs extra",
+				src:       `function f(i) { return arguments[i]; }`,
+				wantExtra: true,
+			},
+		}
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				f := compileF(t, tc.src)
+				if f.NeedsExtra != tc.wantExtra {
+					t.Errorf("NeedsExtra: got %t, want %t", f.NeedsExtra, tc.wantExtra)
+				}
+			})
+		}
+	})
+
+	t.Run("LazyArgsReg", func(t *testing.T) {
+		sloppyEval := compileF(t, `function* f(a) { eval("1"); eval("2"); yield a; }`)
+		if sloppyEval.LazyArgsReg < 0 {
+			t.Fatalf("LazyArgsReg = %d, want >= 0", sloppyEval.LazyArgsReg)
+		}
+		for i, es := range sloppyEval.EvalScopes {
+			if !es.LazyArguments || es.LazyArgsReg != sloppyEval.LazyArgsReg {
+				t.Errorf("EvalScopes[%d] = {LazyArguments:%t, LazyArgsReg:%d}, want {true, %d}", i, es.LazyArguments, es.LazyArgsReg, sloppyEval.LazyArgsReg)
+			}
+		}
+
+		noLazy := []struct {
+			name string
+			src  string
+		}{
+			{
+				name: "no eval",
+				src:  `function* f(a) { yield a; }`,
+			},
+			{
+				name: "strict direct eval",
+				src:  `function* f(a) { "use strict"; eval("1"); yield a; }`,
+			},
+			{
+				name: "direct eval with static arguments use",
+				src:  `function* f(a) { eval("1"); yield arguments.length; }`,
+			},
+		}
+		for _, tc := range noLazy {
+			t.Run(tc.name, func(t *testing.T) {
+				f := compileF(t, tc.src)
+				if f.LazyArgsReg != -1 {
+					t.Errorf("LazyArgsReg = %d, want -1", f.LazyArgsReg)
+				}
+			})
+		}
+	})
+}

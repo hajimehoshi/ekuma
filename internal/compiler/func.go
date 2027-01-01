@@ -30,11 +30,13 @@ func (f *fn) closure(node *ast.Function, dst int32, name wtf8.String) *bytecode.
 // forwardsArguments reports whether f can forward its arguments, and read their count and
 // elements, from its parameter registers. alias is the name of a variable that a declaration at
 // the top level of the body initializes with arguments and that the reads can go through, or "".
-func (f *fn) forwardsArguments() (alias string, ok bool) {
+// needsExtra reports whether any forwarding call or indexed element read requires surplus
+// arguments beyond the formal parameters; length-only reads use only the frame's argument count.
+func (f *fn) forwardsArguments() (alias string, ok, needsExtra bool) {
 	node := f.node
 	// The parameter registers hold the arguments only while no parameter code has run.
 	if !node.SimpleParams {
-		return "", false
+		return "", false, false
 	}
 	for _, p := range node.Params {
 		f.c.step()
@@ -42,13 +44,13 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 		name := p.(*ast.Identifier).Name
 		bid := f.c.resolved.bindingOf(node.Scope, name, true)
 		if bid == NoBinding || f.c.resolved.isAssignedOrRedeclared(bid) {
-			return "", false
+			return "", false, false
 		}
 	}
 	for _, d := range node.Scope.Decls {
 		f.c.step()
 		if d.Name == "arguments" {
-			return "", false
+			return "", false, false
 		}
 	}
 
@@ -122,6 +124,7 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 			if depth == 0 {
 				if id := forwardedArgument(n); id != nil {
 					setPolledMap(f.c.poll, &allowed, id, true)
+					needsExtra = true
 				}
 			}
 			markCallee(n.Callee)
@@ -184,6 +187,7 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 				}
 			}
 			setPolledMap(f.c.poll, &allowed, id, true)
+			needsExtra = true
 		case *ast.Identifier:
 			if (n.Name == "arguments" || aliasVar != nil && poll.EqualString(f.c.poll, n.Name, aliasVar.Name)) && !allowed[n] {
 				ok = false
@@ -193,12 +197,12 @@ func (f *fn) forwardsArguments() (alias string, ok bool) {
 	}
 	f.c.walk(node, visit)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	if aliasVar != nil {
 		alias = aliasVar.Name
 	}
-	return alias, true
+	return alias, true, needsExtra
 }
 
 // argumentsAlias finds the first declarator of a var, let or const declaration at the top level
@@ -396,13 +400,17 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 		if needsArgs && (node.UsesArguments || node.HasDirectEval && !node.FieldInit && !node.StaticBlock) {
 			if f.scope.lookup("arguments") == nil && !paramNames.Has(c.poll, &c.pacer, "arguments") {
 				forwards := false
+				var fwdNeedsExtra bool
 				if !node.Scope.ContainsDirectEval {
-					argsAlias, forwards = f.forwardsArguments()
+					argsAlias, forwards, fwdNeedsExtra = f.forwardsArguments()
 				}
 				switch {
 				case forwards:
 					f.forwardedArgs = f.declare("arguments", bindVar)
 					f.forwardedArgs.id = fi.argsBinding
+					if fwdNeedsExtra {
+						b.NeedsExtra = true
+					}
 				case !node.UsesArguments && mappedArguments(node) != 0 &&
 					!fi.arrowDirectEval:
 					// Only the direct evals of the function itself can see the arguments object,
@@ -411,6 +419,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 					args.id = fi.argsBinding
 					f.emit(bytecode.OpLoadTDZ, args.reg, 0, 0)
 					f.lazyArgs = args
+					b.LazyArgsReg = args.reg
+					b.NeedsExtra = true
 				default:
 					args := f.declare("arguments", bindVar)
 					args.id = fi.argsBinding
@@ -418,8 +428,8 @@ func (c *compiler) compileFunction(parent *fn, node *ast.Function, name wtf8.Str
 					if rest == nil {
 						b.Code[pc].Flags |= bytecode.FlagClearExtra
 					}
+					b.NeedsExtra = true
 				}
-				b.NeedsExtra = true
 			}
 		}
 	}

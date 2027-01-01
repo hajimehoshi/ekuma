@@ -39,6 +39,7 @@ var codeCacheFuncScalarFields = map[string]bool{
 	"ClearFrom":            true,
 	"NumClear":             true,
 	"NumRegs":              true,
+	"LazyArgsReg":          true,
 	"Strict":               true,
 	"IsArrow":              true,
 	"IsEval":               true,

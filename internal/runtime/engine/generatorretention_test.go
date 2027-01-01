@@ -549,6 +549,82 @@ func TestSuspendedGeneratorReleasesExtraArgs(t *testing.T) {
 		if (g7.next().value !== 7) throw new Error("unexpected post-yield live arguments yield");
 		if (g7.next().value !== 77) throw new Error("unexpected post-yield live arguments return");
 	`)
+
+	// 8. Generator and async function reading only arguments.length never retain surplus args
+	// across yield/await (NeedsExtra is false), while still reporting the exact argc.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-argslength-only.js", `
+		function* genArgsLen(a) {
+			yield arguments.length;
+			return arguments["length"];
+		}
+		var g8 = genArgsLen(1, track({ big: 13 }), track({ big: 14 }));
+		if (g8.next().value !== 3) throw new Error("unexpected genArgsLen yield");
+
+		var resolveAsync;
+		var asyncPromise = (async function(a) {
+			await new Promise(r => { resolveAsync = r; });
+			return arguments.length;
+		})(2, track({ big: 15 }), track({ big: 16 }));
+	`)
+	waitForAllWeakNil(t, tracked, "surplus args in arguments.length-only coroutines")
+	evalHelperTestScript(t, cx, "extra-argslength-only2.js", `
+		if (g8.next().value !== 3) throw new Error("unexpected genArgsLen return");
+		var asyncDone = false;
+		var asyncRes = 0;
+		asyncPromise.then(v => { asyncRes = v; asyncDone = true; });
+		resolveAsync();
+	`)
+	cx.RunJobs()
+	evalHelperTestScript(t, cx, "extra-argslength-only3.js", `
+		if (!asyncDone || asyncRes !== 3) throw new Error("unexpected async arguments.length: " + asyncRes);
+	`)
+
+	// 9. Non-capturing direct eval before yield releases unused parameters and unmapped arguments.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-eval-noncapturing.js", `
+		function* genSloppyEval(a) {
+			eval("1");
+			yield 1;
+			return 2;
+		}
+		function* genStrictEval(a) {
+			"use strict";
+			eval("1");
+			yield 1;
+			return 2;
+		}
+		var g9 = genSloppyEval(track({ big: 17 }), track({ big: 18 }));
+		if (g9.next().value !== 1) throw new Error("unexpected genSloppyEval yield");
+		var g10 = genStrictEval(track({ big: 19 }), track({ big: 20 }));
+		if (g10.next().value !== 1) throw new Error("unexpected genStrictEval yield");
+	`)
+	waitForAllWeakNil(t, tracked, "unused params and arguments after non-capturing direct eval")
+	evalHelperTestScript(t, cx, "extra-eval-noncapturing2.js", `
+		if (g9.next().value !== 2) throw new Error("unexpected genSloppyEval return");
+		if (g10.next().value !== 2) throw new Error("unexpected genStrictEval return");
+	`)
+
+	// 10. O(1) LazyArgsReg clears gen.extra on suspension even with many EvalScopes once
+	// lazy arguments has been overwritten.
+	tracked = nil
+	evalHelperTestScript(t, cx, "extra-lazyargs-many-evals.js", `
+		function* genManyEvals(a) {
+			{ function arguments() { return 1; } }
+			if (false) {
+				eval("1"); eval("2"); eval("3"); eval("4");
+				eval("5"); eval("6"); eval("7"); eval("8");
+			}
+			yield a;
+			return eval("arguments()");
+		}
+		var g11 = genManyEvals(11, track({ big: 21 }), track({ big: 22 }));
+		if (g11.next().value !== 11) throw new Error("unexpected genManyEvals yield");
+	`)
+	waitForAllWeakNil(t, tracked, "extra args with many EvalScopes after lazy arguments overwritten")
+	evalHelperTestScript(t, cx, "extra-lazyargs-many-evals2.js", `
+		if (g11.next().value !== 1) throw new Error("unexpected genManyEvals return");
+	`)
 }
 
 func TestForInDeletedKeysNotRetainedAcrossProto(t *testing.T) {

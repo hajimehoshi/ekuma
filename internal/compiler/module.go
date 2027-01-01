@@ -171,7 +171,10 @@ func (c *compiler) compileModule() (*bytecode.Func, *bytecode.Module) {
 	// of the bindings, which the module function reaches as upvalues.
 	env := c.takeFn()
 	env.moduleEnv = true
-	env.f = &bytecode.Func{Strict: true}
+	env.f = &bytecode.Func{
+		LazyArgsReg: -1,
+		Strict:      true,
+	}
 	declare := func(name string, kind bindKind, mkind bytecode.ModuleBindingKind) *binding {
 		b := env.declare(name, kind)
 		b.id = c.resolved.bindingOf(prog.Scope, name, false)
