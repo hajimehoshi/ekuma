@@ -242,3 +242,13 @@ func TestMaxRegsLimit(t *testing.T) {
 		t.Errorf("error = %T (%v), want *compiler.Error", err, err)
 	}
 }
+
+func TestTrimChunksReleasesOversizedCap(t *testing.T) {
+	gotLen, gotCap := compiler.TrimChunksCapForTest(compiler.MaxFreeChunks * 8)
+	if gotLen != compiler.MaxFreeChunks {
+		t.Errorf("len = %d, want %d", gotLen, compiler.MaxFreeChunks)
+	}
+	if gotCap > compiler.MaxFreeChunks {
+		t.Errorf("cap = %d, want <= %d", gotCap, compiler.MaxFreeChunks)
+	}
+}

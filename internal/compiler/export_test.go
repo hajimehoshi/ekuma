@@ -106,6 +106,16 @@ func KeptModuleScratch(progs ...*ast.Program) (codeBufs, code, fns, symChunks, b
 	return len(s.codeBufs), code, len(s.fns), len(s.symChunks), len(s.bindChunks), copyFuncs
 }
 
+// TrimChunksCapForTest allocates n symbol chunks, runs trimChunks, and returns the resulting len and cap.
+func TrimChunksCapForTest(n int) (int, int) {
+	chunks := make([]*[chunkSize]symbol, n)
+	for i := range chunks {
+		chunks[i] = new([chunkSize]symbol)
+	}
+	trimmed := trimChunks(chunks, n*chunkSize)
+	return len(trimmed), cap(trimmed)
+}
+
 // ExclusiveReadsForTest runs exclusiveReads on synthetic bytecode for regs.
 func ExclusiveReadsForTest(code []bytecode.Instr, regs []int32, bigint bool) (refused uint64, seals []uint64) {
 	c := &compiler{

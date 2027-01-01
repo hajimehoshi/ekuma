@@ -488,3 +488,13 @@ func TestPromiseAllSettledCustomResolveAndCrossRealmDerived(t *testing.T) {
 		})
 	}
 }
+
+func TestRejectionTrackerResetDropsOversizedSlice(t *testing.T) {
+	gotLen, gotCap, limit := engine.RejectionTrackerResetCapForTest(1024)
+	if gotLen != 0 {
+		t.Errorf("len after reset = %d, want 0", gotLen)
+	}
+	if gotCap > limit {
+		t.Errorf("cap after reset = %d, want <= %d", gotCap, limit)
+	}
+}

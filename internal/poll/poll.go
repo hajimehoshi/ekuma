@@ -9,6 +9,7 @@ import (
 	"cmp"
 	"iter"
 	"maps"
+	"slices"
 	"unsafe"
 )
 
@@ -570,6 +571,46 @@ func ClearMode[P Mode, T any](p P, s []T) {
 		return
 	}
 	Clear(p, s)
+}
+
+// Reverse reverses the elements of s in place, polling poller periodically for long slices.
+// A nil poller skips polling.
+func Reverse[S ~[]E, E any](poller Poller, s S) {
+	if len(s) < WorkThreshold {
+		slices.Reverse(s)
+		return
+	}
+	reverseSlow(poller, s)
+}
+
+//go:noinline
+func reverseSlow[S ~[]E, E any](poller Poller, s S) {
+	if poller == nil {
+		slices.Reverse(s)
+		return
+	}
+	if poller == Bounded {
+		checkBoundedChunk(len(s), Interval)
+		slices.Reverse(s)
+		return
+	}
+	n := len(s)
+	half := n / 2
+	if half <= Interval {
+		chargeWork(poller, n)
+		slices.Reverse(s)
+		return
+	}
+	for i := 0; i < half; {
+		if i > 0 {
+			poller.Poll()
+		}
+		end := chunkEnd(i, Interval, half)
+		for j := i; j < end; j++ {
+			s[j], s[n-1-j] = s[n-1-j], s[j]
+		}
+		i = end
+	}
 }
 
 //go:noinline

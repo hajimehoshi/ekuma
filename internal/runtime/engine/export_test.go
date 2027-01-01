@@ -1419,3 +1419,13 @@ func GeneratorForInMissingWeak(v heap.Value) (weak.Pointer[heap.PropKey], int, i
 	}
 	return weak.Pointer[heap.PropKey]{}, 0, 0
 }
+
+// RejectionTrackerResetCapForTest populates a rejectionTracker with n entries, resets it,
+// and returns the resulting slice length and capacity along with maxIdleRejections.
+func RejectionTrackerResetCapForTest(n int) (length, capacity, limit int) {
+	var rt rejectionTracker
+	rt.promises = make([]*heap.Object, n)
+	rt.live = n
+	rt.reset()
+	return len(rt.promises), cap(rt.promises), maxIdleRejections
+}

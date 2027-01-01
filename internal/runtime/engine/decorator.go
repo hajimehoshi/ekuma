@@ -481,8 +481,7 @@ func (cx *ExecutionContext) applyDecoratorsToElementDefinition(e *elementDef, ex
 	}
 	pacer.Flush(cx)
 	if e.dec != nil {
-		//ekuma:bounded-stdlib reverses element decorator initializers (bounded by decorator syntax count)
-		slices.Reverse(e.dec.Initializers)
+		poll.Reverse(cx, e.dec.Initializers)
 	}
 	e.decorators = nil
 }

@@ -765,3 +765,50 @@ func TestMakeMapInitHintCap(t *testing.T) {
 		t.Errorf("MapInitHint[uint64, hugeEntry](100) = %d, want 1", got)
 	}
 }
+
+func TestReverse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("small", func(t *testing.T) {
+		s := []int{1, 2, 3, 4, 5}
+		poll.Reverse(nil, s)
+		want := []int{5, 4, 3, 2, 1}
+		for i := range want {
+			if s[i] != want[i] {
+				t.Errorf("s[%d] = %d, want %d", i, s[i], want[i])
+			}
+		}
+	})
+
+	t.Run("medium charges work", func(t *testing.T) {
+		n := poll.WorkThreshold + 17
+		s := make([]int, n)
+		for i := range s {
+			s[i] = i
+		}
+		dp := &debtPoller{}
+		poll.Reverse(dp, s)
+		if dp.debt != n {
+			t.Errorf("debt = %d, want %d", dp.debt, n)
+		}
+		if s[0] != n-1 || s[n-1] != 0 {
+			t.Errorf("endpoints = (%d, %d), want (%d, 0)", s[0], s[n-1], n-1)
+		}
+	})
+
+	t.Run("large polls periodically", func(t *testing.T) {
+		n := poll.Interval*4 + 3
+		s := make([]int, n)
+		for i := range s {
+			s[i] = i
+		}
+		var polls int
+		poll.Reverse(poll.Func(func() { polls++ }), s)
+		if polls == 0 {
+			t.Error("Reverse on large slice did not poll")
+		}
+		if s[0] != n-1 || s[n/2] != n/2 || s[n-1] != 0 {
+			t.Errorf("reversed sample = (%d, %d, %d), want (%d, %d, 0)", s[0], s[n/2], s[n-1], n-1, n/2)
+		}
+	})
+}

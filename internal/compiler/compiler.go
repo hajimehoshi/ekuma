@@ -605,19 +605,23 @@ func (c *compiler) newBinding() *binding {
 	return b
 }
 
-// trimChunks zeroes the first n elements of chunks, and drops the chunks beyond maxFreeChunks.
+// trimChunks zeroes the first n elements of the retained chunks, drops chunks beyond
+// maxFreeChunks, and releases an oversized backing slice.
 func trimChunks[T any](chunks []*[chunkSize]T, n int) []*[chunkSize]T {
-	for _, ch := range chunks[:min(len(chunks), maxFreeChunks)] {
+	kept := min(len(chunks), maxFreeChunks)
+	for _, ch := range chunks[:kept] {
 		if n <= 0 {
 			break
 		}
 		clear(ch[:min(n, len(ch))])
 		n -= len(ch)
 	}
-	if len(chunks) > maxFreeChunks {
-		//ekuma:bounded-bulk defer scratch cleanup in putScratch; chunk pointer slice has len <= maxFreeChunks
-		clear(chunks[maxFreeChunks:])
-		chunks = chunks[:maxFreeChunks]
+	if cap(chunks) > maxFreeChunks {
+		//ekuma:bounded-alloc kept <= maxFreeChunks (4)
+		out := make([]*[chunkSize]T, kept)
+		//ekuma:bounded-bulk kept <= maxFreeChunks (4)
+		copy(out, chunks[:kept])
+		return out
 	}
 	return chunks
 }
@@ -2373,8 +2377,7 @@ func declaredFunctions(c *compiler, decls []ast.Decl) (poll.StringMap[string, *a
 			}
 		}
 	}
-	//ekuma:bounded-stdlib reverses hoisted function list once per scope
-	slices.Reverse(order)
+	poll.Reverse(c.poll, order)
 	return funcs, order
 }
 
