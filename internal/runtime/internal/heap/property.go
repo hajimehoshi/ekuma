@@ -136,7 +136,7 @@ func spaceAddMode[P poll.Mode](sp *Space, p P, o *Object, key *Object, val Value
 		o.shape = shapeWithMode(s, p, key, flags)
 	}
 	oldSlots := o.slots
-	o.appendSlot(val)
+	appendSlotMode(o, p, val)
 	if oldSlots != nil && o.slots != oldSlots && (o.flags&objIsProto != 0 || o.pinned&pinnedGlobalSlots != 0) {
 		sp.crossRealmProtoEpoch++
 	}
@@ -256,7 +256,7 @@ func (sp *Space) removeFromPrivate(o *Object, key *Object) {
 	}
 	PollerFinishPollAt(&sp.Poller, steps)
 	s.order = s.order[:n]
-	o.truncateSlots(n)
+	o.truncateSlots(&sp.Poller, n)
 	if n-int(s.count) > int(s.count) {
 		o.compact(&o.shape.space.Poller)
 	}

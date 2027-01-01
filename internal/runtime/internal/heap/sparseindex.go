@@ -1366,7 +1366,7 @@ func RealmShiftSparseElements(r *RealmPart, o *Object) (Value, bool) {
 	}
 	PollerFinishPollAt(&r.Space.Poller, int64(len(s.order)-n))
 	s.order = s.order[:n]
-	o.truncateSlots(n)
+	o.truncateSlots(&r.Space.Poller, n)
 	if n-int(s.count) > int(s.count) {
 		o.compact(&o.shape.space.Poller)
 	}
@@ -1520,7 +1520,7 @@ func densifyWithRoot[P poll.Mode](r *RealmPart, p P, o *Object, root *Shape, bas
 	}
 	oldSlotsPtr := o.slots
 	o.shape = stage.shape
-	o.replaceSlots(stage.slotsSlice())
+	replaceSlotsMode(o, p, stage.slotsSlice())
 	if oldSlotsPtr != nil && o.slots != oldSlotsPtr && (o.flags&objIsProto != 0 || o.pinned&pinnedGlobalSlots != 0) {
 		r.Space.crossRealmProtoEpoch++
 	}

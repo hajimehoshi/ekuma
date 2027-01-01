@@ -1170,7 +1170,7 @@ func (o *Object) compact(poller poll.Poller) {
 	pacer.Flush(poller)
 	poll.Clear(poller, s.order[n:])
 	s.order = s.order[:n]
-	o.truncateSlots(n)
+	o.truncateSlots(poller, n)
 }
 
 const minPrivateShrinkCap = 64

@@ -563,6 +563,15 @@ func Clear[T any](poller Poller, s []T) {
 	clearSlow(poller, s)
 }
 
+// ClearMode is [Clear] parameterized by a polling mode.
+func ClearMode[P Mode, T any](p P, s []T) {
+	if !Enabled[P]() {
+		clear(s)
+		return
+	}
+	Clear(p, s)
+}
+
 //go:noinline
 func clearSlow[T any](poller Poller, s []T) {
 	if poller == nil {

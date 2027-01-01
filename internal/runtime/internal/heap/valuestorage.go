@@ -16,10 +16,9 @@ const (
 	_ = -uint(unsafe.Sizeof(objectTail{}) ^ (6 * unsafe.Sizeof(uintptr(0))))
 )
 
-// Truncated returns the first n values of s, and clears the others.
-func Truncated[T any](s []T, n int) []T {
-	//ekuma:bounded-bulk generic slice tail-zeroing helper used across bounded callers
-	clear(s[n:])
+// Truncated returns the first n values of s, clearing the others while polling p.
+func Truncated[T any](p poll.Poller, s []T, n int) []T {
+	poll.Clear(p, s[n:])
 	return s[:n]
 }
 
@@ -337,6 +336,11 @@ func (o *Object) fillSlots(vals []Value) {
 
 // appendSlot appends v to the slots of o.
 func (o *Object) appendSlot(v Value) {
+	appendSlotMode(o, &o.shape.space.Poller, v)
+}
+
+// appendSlotMode appends v to the slots of o.
+func appendSlotMode[P poll.Mode](o *Object, p P, v Value) {
 	if o.flags&objPackedNumSlots != 0 {
 		o.unpackNumSlots()
 	}
@@ -344,7 +348,7 @@ func (o *Object) appendSlot(v Value) {
 	next := append(old, v)
 	o.setSlots(next)
 	if cap(next) != cap(old) {
-		o.leaveSlots(old)
+		leaveSlotsMode(o, p, old)
 	}
 }
 
@@ -373,7 +377,7 @@ func shrinkSlotsMode[P poll.Mode](o *Object, p P) {
 	slots := o.slotsSlice()
 	if len(slots) == 0 {
 		if cap(slots) > 0 {
-			o.replaceSlots(nil)
+			replaceSlotsMode(o, p, nil)
 		}
 		return
 	}
@@ -381,14 +385,14 @@ func shrinkSlotsMode[P poll.Mode](o *Object, p P) {
 		if poll.Enabled[P]() {
 			next := poll.MakeSlice[Value](p, len(slots))
 			Copy(&o.shape.space.Poller, next, slots)
-			o.replaceSlots(next)
+			replaceSlotsMode(o, p, next)
 			return
 		}
 		//ekuma:bounded-alloc context-free unpolled shrink copies only live slots (<= cap/4)
 		next := make([]Value, len(slots))
 		//ekuma:bounded-bulk context-free unpolled shrink copies only live slots
 		copy(next, slots)
-		o.replaceSlots(next)
+		replaceSlotsMode(o, p, next)
 	}
 }
 
@@ -406,10 +410,13 @@ func slicesOverlap(a, b []Value) bool {
 
 // leaveSlots clears old, storage that the slots of o have moved out of, when it stays reachable.
 func (o *Object) leaveSlots(old []Value) {
+	leaveSlotsMode(o, &o.shape.space.Poller, old)
+}
+
+func leaveSlotsMode[P poll.Mode](o *Object, p P, old []Value) {
 	// Inline caches point into the slots of global objects and of prototypes.
 	if o.pinned&(pinnedSlots|pinnedGlobalSlots) != 0 || o.flags&objIsProto != 0 {
-		//ekuma:bounded-bulk reachable from context-free VM.ValueOf; clears detached slot storage
-		clear(old)
+		poll.ClearMode(p, old)
 	} else if ValidateExec && len(old) > 0 && !o.isPacked() && ObjectElemRoom(o) > 0 && slicesOverlap(old, o.valueElems()) {
 		panic("storage: leaveSlots skipped clearing slots overlapping elems")
 	}
@@ -476,6 +483,10 @@ func (o *Object) setSharedNums(nums []float64) {
 
 // replaceSlots makes slots, which holds the values that remain, the slots of o.
 func (o *Object) replaceSlots(slots []Value) {
+	replaceSlotsMode(o, &o.shape.space.Poller, slots)
+}
+
+func replaceSlotsMode[P poll.Mode](o *Object, p P, slots []Value) {
 	if o.flags&objPackedNumSlots != 0 {
 		o.flags &^= objPackedNumSlots
 		if o.shape != nil && o.shape.unpacked != nil {
@@ -484,7 +495,7 @@ func (o *Object) replaceSlots(slots []Value) {
 		o.setSlots(slots)
 		return
 	}
-	o.leaveSlots(o.slotsSlice())
+	leaveSlotsMode(o, p, o.slotsSlice())
 	o.setSlots(slots)
 }
 
@@ -511,11 +522,13 @@ func (o *Object) detachElems() []Value {
 }
 
 // truncateSlots removes the slots beyond the first n.
-func (o *Object) truncateSlots(n int) {
+func (o *Object) truncateSlots(p poll.Poller, n int) {
 	if o.flags&objPackedNumSlots != 0 {
 		o.unpackNumSlots()
 	}
-	o.setSlots(Truncated(o.slotsSlice(), n))
+	s := o.slotsSlice()
+	poll.Clear(p, s[n:])
+	o.setSlots(s[:n])
 }
 
 // removeSlot removes the slot i, moving the later ones down.

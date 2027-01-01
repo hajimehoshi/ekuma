@@ -253,7 +253,7 @@ func newObjectFromProperties[P poll.Mode](r *RealmPart, p P, keys []PropKey, val
 					poll.BeforeAllocFor[Value](p, max(1, o.slotRoom()*2))
 				}
 				o.shape = t
-				o.appendSlot(v)
+				appendSlotMode(o, p, v)
 				continue
 			}
 		}

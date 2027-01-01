@@ -529,7 +529,7 @@ func TestObjectFlagShapeBoundary(t *testing.T) {
 			"runtime/internal/heap.Object.extendExclusive":                  true,
 			"runtime/internal/heap.Object.initCombinedElemsAndSlots":        true,
 			"runtime/internal/heap.Object.leaveElems":                       true,
-			"runtime/internal/heap.Object.leaveSlots":                       true,
+			"runtime/internal/heap.leaveSlotsMode":                          true,
 			"runtime/internal/heap.Object.newTail":                          true,
 			"runtime/internal/heap.Object.packInts":                         true,
 			"runtime/internal/heap.Object.packNums":                         true,

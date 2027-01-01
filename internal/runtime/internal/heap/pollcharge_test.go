@@ -599,3 +599,57 @@ func TestLargeIndexCacheScalingAndBounds(t *testing.T) {
 		}
 	})
 }
+
+func TestLeaveSlotsAndTruncateSlotsPoll(t *testing.T) {
+	t.Run("leaveSlots", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		o := heap.NewObject(heap.RealmObjectShape(r))
+		// Mark o as a prototype so leaveSlots must clear detached slot storage.
+		_ = heap.NewObject(heap.RealmShapeFor(r, o))
+		n := poll.ChunkFor[heap.Value]() + 64
+		for i := range n {
+			k := r.Intern(wtf8.String("p" + strconv.Itoa(i)))
+			heap.SpaceAdd(r.Space, o, k, heap.Number(float64(i)), heap.FlagsData)
+		}
+
+		cause := errors.New("leaveSlots interrupted")
+		heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+		heap.PollerSetInterrupted(&r.Space.Poller, true)
+
+		sig := catchInterrupt(func() {
+			heap.ObjectReserveSlots(o, n*2)
+		})
+		if sig == nil || !errors.Is(sig.Cause, cause) {
+			t.Errorf("ObjectReserveSlots (leaveSlots) interrupt = %v, want cause %v", sig, cause)
+		}
+	})
+
+	t.Run("truncateSlots", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		o := heap.NewObject(heap.RealmObjectShape(r))
+		heap.ObjectMakePrivate(o)
+		n := poll.ChunkFor[heap.Value]() + 64
+		// Keep n+2 live slots at the front so deleting the next n slots never triggers compact
+		// (deleted <= live), leaving a trailing gap of > ChunkFor[Value]() slots behind the last key.
+		total := 2*n + 3
+		keys := make([]*heap.Object, total)
+		for i := range keys {
+			keys[i] = r.Intern(wtf8.String("k" + strconv.Itoa(i)))
+			heap.SpaceAdd(r.Space, o, keys[i], heap.Number(float64(i)), heap.FlagsData)
+		}
+		for i := n + 2; i < total-1; i++ {
+			heap.SpaceRemove(r.Space, o, keys[i])
+		}
+
+		cause := errors.New("truncateSlots interrupted")
+		heap.PollerSetInterruptCause(&r.Space.Poller, &cause)
+		heap.PollerSetInterrupted(&r.Space.Poller, true)
+
+		sig := catchInterrupt(func() {
+			heap.SpaceRemove(r.Space, o, keys[total-1])
+		})
+		if sig == nil || !errors.Is(sig.Cause, cause) {
+			t.Errorf("SpaceRemove (truncateSlots) interrupt = %v, want cause %v", sig, cause)
+		}
+	})
+}

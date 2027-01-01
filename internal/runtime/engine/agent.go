@@ -323,7 +323,8 @@ func (ag *agent) popNative() {
 
 // truncateNatives drops the calls of native functions after the first n.
 func (ag *agent) truncateNatives(n int) {
-	ag.natives = heap.Truncated(ag.natives, n)
+	//ekuma:bounded-nilpoll bounded by limits.MaxEngineNatives call stack limit; called during unwind defers
+	ag.natives = heap.Truncated(nil, ag.natives, n)
 }
 
 // dropNatives drops the calls of native functions that started when there were more than

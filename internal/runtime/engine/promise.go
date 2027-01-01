@@ -1192,12 +1192,13 @@ func (t *rejectionTracker) compact(poller poll.Poller) {
 
 // reset removes all the promises.
 func (t *rejectionTracker) reset() {
-	t.promises = heap.Truncated(t.promises, 0)
-	t.live = 0
-	t.index = nil
 	if cap(t.promises) > maxIdleRejections {
 		t.promises = nil
+	} else {
+		t.promises = heap.Truncated(poll.Bounded, t.promises, 0)
 	}
+	t.live = 0
+	t.index = nil
 }
 
 // deferReports keeps the promises from takeForReport until endDeferral.
