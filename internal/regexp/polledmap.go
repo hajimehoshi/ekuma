@@ -13,8 +13,8 @@ import (
 var regexpHashSeed = maphash.MakeSeed()
 
 // maxDirectStrKeyRunes is the maximum rune length of a v-flag class string stored directly
-// as a Go map key. Its encoded 3-byte-per-rune key stays below poll.Interval bytes.
-const maxDirectStrKeyRunes = poll.Interval / 4
+// as a Go map key. Its encoded 3-byte-per-rune key stays within 1024 bytes.
+const maxDirectStrKeyRunes = 1024 / 3
 
 type strMapEntry struct {
 	k string

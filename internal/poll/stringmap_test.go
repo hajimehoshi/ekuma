@@ -239,3 +239,90 @@ func TestHashAndEqualBytes(t *testing.T) {
 		t.Errorf("HashBytes/HashString on large input did not poll: before=%d after=%d", pollsBefore, poller.polls)
 	}
 }
+
+type panicOnChargePoller struct {
+	panicOnCharge bool
+}
+
+func (p *panicOnChargePoller) Poll() {}
+
+func (p *panicOnChargePoller) ChargeAlloc(bytes int) {
+	if p.panicOnCharge {
+		panic("charged before insert")
+	}
+}
+
+func TestStringMapPeakRetentionAndPreInsertAccounting(t *testing.T) {
+	t.Parallel()
+
+	t.Run("clear drops map after delete when peak exceeded limit", func(t *testing.T) {
+		var m poll.StringMap[string, int]
+		var pacer poll.Pacer
+		keys := make([]string, 300)
+		for i := range keys {
+			keys[i] = strings.Repeat("k", 4) + string(rune('A'+i/26)) + string(rune('a'+i%26))
+			m.Set(nil, &pacer, keys[i], i)
+		}
+		for _, k := range keys {
+			m.Delete(nil, &pacer, k)
+		}
+		if m.Len() != 0 {
+			t.Fatalf("Len after deleting all keys = %d, want 0", m.Len())
+		}
+		m.Clear()
+		if m.Allocated() {
+			t.Error("Allocated after deleting >256 keys and Clear = true, want false")
+		}
+	})
+
+	t.Run("clear drops map after large InitShort hint", func(t *testing.T) {
+		var m poll.StringMap[string, int]
+		m.InitShort(nil, 512)
+		m.Clear()
+		if m.Allocated() {
+			t.Error("Allocated after InitShort(512) and Clear = true, want false")
+		}
+	})
+
+	t.Run("keys above direct threshold use large map", func(t *testing.T) {
+		var m poll.StringMap[string, int]
+		var pacer poll.Pacer
+		if poll.MaxDirectStringKeyBytes > 1024 {
+			t.Errorf("MaxDirectStringKeyBytes = %d, want <= 1024", poll.MaxDirectStringKeyBytes)
+		}
+		key := strings.Repeat("x", poll.MaxDirectStringKeyBytes+1)
+		m.Set(nil, &pacer, key, 7)
+		if poll.StringMapLargeLen(&m) != 1 {
+			t.Errorf("large map len = %d, want 1", poll.StringMapLargeLen(&m))
+		}
+		if v, ok := m.Get(nil, &pacer, key); !ok || v != 7 {
+			t.Errorf("Get(large) = (%d, %v), want (7, true)", v, ok)
+		}
+	})
+
+	t.Run("Set charges before mutating map", func(t *testing.T) {
+		var m poll.StringMap[string, int]
+		var pacer poll.Pacer
+		poller := &panicOnChargePoller{}
+		m.InitShort(poller, 4)
+		poller.panicOnCharge = true
+		var panicked bool
+		func() {
+			defer func() {
+				if recover() != nil {
+					panicked = true
+				}
+			}()
+			m.Set(poller, &pacer, "alpha", 1)
+		}()
+		if !panicked {
+			t.Error("Set did not panic when ChargeAlloc panicked")
+		}
+		if m.Len() != 0 {
+			t.Errorf("Len after aborted Set = %d, want 0", m.Len())
+		}
+		if _, ok := m.Get(nil, &pacer, "alpha"); ok {
+			t.Error("Get(alpha) after aborted Set = true, want false")
+		}
+	})
+}

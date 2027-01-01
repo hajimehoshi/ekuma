@@ -8,7 +8,14 @@ var (
 	ChunkEnd         = chunkEnd
 )
 
-const MaxMapInitBytes = maxMapInitBytes
+const (
+	MaxMapInitBytes         = maxMapInitBytes
+	MaxDirectStringKeyBytes = maxDirectStringKeyBytes
+)
+
+func StringMapLargeLen[K ~string, V any](m *StringMap[K, V]) int {
+	return len(m.large)
+}
 
 func MapInitHint[K comparable, V any](n int) int {
 	return mapInitHint[K, V](n)

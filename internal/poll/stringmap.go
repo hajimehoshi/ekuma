@@ -12,8 +12,9 @@ import (
 var stringMapHashSeed = maphash.MakeSeed()
 
 // maxDirectStringKeyBytes is the maximum byte length of a string-like key stored
-// directly in a Go map. Longer keys use a chunked content hash so lookups and inserts poll.
-const maxDirectStringKeyBytes = Interval
+// directly in a Go map. Longer keys use a chunked content hash so lookups, inserts,
+// and Go map rehashes stay bounded.
+const maxDirectStringKeyBytes = 1024
 
 // maxClearStringMapEntries is the largest map size cleared in place by Clear;
 // larger maps are dropped to avoid unbounded clear work and excess retention.
@@ -121,9 +122,11 @@ type stringMapBucketEntry[K ~string, V any] struct {
 // StringMap maps string-like keys to V while bounding map hashing, key equality,
 // and allocation charging to [Interval]. The zero value is ready to use.
 type StringMap[K ~string, V any] struct {
-	short map[K]V
-	large map[uint64][]stringMapEntry[K, V]
-	n     int
+	short     map[K]V
+	large     map[uint64][]stringMapEntry[K, V]
+	shortPeak int
+	largePeak int
+	n         int
 }
 
 // Len returns the number of entries in m.
@@ -138,13 +141,15 @@ func (m *StringMap[K, V]) Allocated() bool {
 
 // Clear removes all entries from m, retaining small backing maps for reuse.
 func (m *StringMap[K, V]) Clear() {
-	if len(m.short) > maxClearStringMapEntries {
+	if m.shortPeak > maxClearStringMapEntries || len(m.short) > maxClearStringMapEntries {
 		m.short = nil
+		m.shortPeak = 0
 	} else {
 		clear(m.short)
 	}
-	if len(m.large) > maxClearStringMapEntries {
+	if m.largePeak > maxClearStringMapEntries || len(m.large) > maxClearStringMapEntries {
 		m.large = nil
+		m.largePeak = 0
 	} else {
 		clear(m.large)
 	}
@@ -155,6 +160,8 @@ func (m *StringMap[K, V]) Clear() {
 func (m *StringMap[K, V]) Reset() {
 	m.short = nil
 	m.large = nil
+	m.shortPeak = 0
+	m.largePeak = 0
 	m.n = 0
 }
 
@@ -180,6 +187,7 @@ func (m *StringMap[K, V]) All() iter.Seq2[K, V] {
 func (m *StringMap[K, V]) InitShort(poller Poller, hint int) {
 	if m.short == nil {
 		m.short = MakeMap[K, V](poller, hint)
+		m.shortPeak = max(m.shortPeak, mapInitHint[K, V](hint))
 	}
 }
 
@@ -227,20 +235,24 @@ func (m *StringMap[K, V]) Set(poller Poller, pacer *Pacer, key K, val V) {
 		m.setLarge(poller, pacer, key, val)
 		return
 	}
-	if m.short == nil {
-		m.allocShort(poller)
-	}
-	before := len(m.short)
-	m.short[key] = val
-	if len(m.short) > before {
-		m.n++
-		if poller != nil {
-			BeforeAllocFor[stringMapEntry[K, V]](poller, 1)
-		}
-	}
 	if poller != nil {
 		pacer.Steps(poller, max(1, len(key)))
 	}
+	if m.short == nil {
+		m.allocShort(poller)
+	}
+	if _, exists := m.short[key]; !exists {
+		if poller != nil {
+			BeforeAllocFor[stringMapEntry[K, V]](poller, 1)
+		}
+		m.short[key] = val
+		m.n++
+		if len(m.short) > m.shortPeak {
+			m.shortPeak = len(m.short)
+		}
+		return
+	}
+	m.short[key] = val
 }
 
 //go:noinline
@@ -269,6 +281,9 @@ func (m *StringMap[K, V]) setLargeHash(poller Poller, pacer *Pacer, h uint64, ke
 		val: val,
 	})
 	m.n++
+	if len(m.large) > m.largePeak {
+		m.largePeak = len(m.large)
+	}
 }
 
 // Delete removes key from m.
