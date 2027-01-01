@@ -92,7 +92,8 @@ type classDecoration struct {
 
 // decorationState is the Record that tells whether the call of a decorator has finished.
 type decorationState struct {
-	finished     bool
+	finished bool
+	//ekuma:retention-policy transient class-evaluation initializer list discarded when OpDecorateFinish completes
 	initializers *[]*heap.Object
 }
 

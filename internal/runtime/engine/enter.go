@@ -184,6 +184,8 @@ func (cx *ExecutionContext) runningPoll() poll.Poller {
 func (cx *ExecutionContext) enterBoundary(f func() heap.Value, drainJobs bool) (result heap.Value, err error) {
 	wasRunning := cx.Running()
 	outermost := cx.entered.Add(1) == 1
+	prevTransCache := heap.SpaceEnableTransCache(cx.space)
+	defer heap.SpaceRestoreTransCache(cx.space, prevTransCache)
 	if !outermost {
 		cx.entryFrames = append(cx.entryFrames, cx.frames.len())
 		cx.entryNatives = append(cx.entryNatives, len(cx.natives))
@@ -287,7 +289,7 @@ func (cx *ExecutionContext) exitReclaim() {
 // releaseIdle performs Phase 1 (O(1), non-polling) release of idle buffers and temporary pins.
 func (ag *agent) releaseIdle() {
 	heap.SpaceClearKeptObjects(&ag.space)
-	heap.SpaceReleaseTransCache(&ag.space)
+	heap.SpaceDisableTransCache(&ag.space)
 	heap.SpaceRegExpMatcher(&ag.space).ReleaseIdle()
 	ag.clearStale()
 	ag.releaseFrames()
@@ -318,6 +320,17 @@ func (cx *ExecutionContext) sweepEpoch() {
 			cx.sweepCodeCache(cx, ep)
 		}
 	})
+}
+
+// DisableTransCache drops the strong pin on the shape transition cache and prevents re-pinning
+// until restored with [Host.RestoreTransCache].
+func (h *Host) DisableTransCache() bool {
+	return heap.SpaceDisableTransCache(&h.agent.space)
+}
+
+// RestoreTransCache restores the transition cache state returned by [Host.DisableTransCache].
+func (h *Host) RestoreTransCache(disabled bool) {
+	heap.SpaceRestoreTransCache(&h.agent.space, disabled)
 }
 
 // EnterPoll marks a host-side context-aware call that recovers interruption signals.
@@ -425,7 +438,7 @@ func (ag *agent) discardStack(force bool) {
 	ag.thrown = heap.Undefined
 	ag.valueScratch = nil
 	heap.SpaceClearKeptObjects(&ag.space)
-	heap.SpaceReleaseTransCache(&ag.space)
+	heap.SpaceDisableTransCache(&ag.space)
 }
 
 // RecoverInterrupt returns the failure of this call and propagates other panics.

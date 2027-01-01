@@ -778,6 +778,10 @@ func (vm *VM) callHost(f func(ctx context.Context)) {
 			vm.e.Discard()
 		}
 	}()
+	if vm.e != nil {
+		prev := vm.e.DisableTransCache()
+		defer vm.e.RestoreTransCache(prev)
+	}
 	f(vm.currentCtx())
 	returned = true
 	if vm.e == nil {

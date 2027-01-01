@@ -237,13 +237,24 @@ func containsWatchedStrongRef(typ types.Type, visited map[types.Type]bool) bool 
 }
 
 // isStrongRetainingContainer reports whether fieldType is a map, slice, or non-empty fixed-size
-// array (not an automatically exempt safe container primitive) whose keys or elements strongly
-// retain a watched runtime type.
+// array (or pointer to one, not an automatically exempt safe container primitive) whose keys or
+// elements strongly retain a watched runtime type.
 func isStrongRetainingContainer(fieldType types.Type) bool {
 	if fieldType == nil || isSafeRetentionContainer(fieldType) {
 		return false
 	}
-	switch u := types.Unalias(fieldType).Underlying().(type) {
+	t := types.Unalias(fieldType)
+	for {
+		ptr, ok := t.Underlying().(*types.Pointer)
+		if !ok {
+			break
+		}
+		t = types.Unalias(ptr.Elem())
+		if isSafeRetentionContainer(t) {
+			return false
+		}
+	}
+	switch u := t.Underlying().(type) {
 	case *types.Slice:
 		return containsWatchedStrongRef(u.Elem(), map[types.Type]bool{})
 	case *types.Array:
@@ -620,6 +631,50 @@ type sample struct {
 		errs := checkRetentionPackages([]checkedPackage{pkg}, nil)
 		if len(errs) != 1 || !strings.Contains(errs[0], "sample.unannotated") {
 			t.Errorf("expected 1 error for sample.unannotated, got %v", errs)
+		}
+	})
+
+	t.Run("pointer_containers", func(t *testing.T) {
+		src := `package testpkg
+import (
+	"weak"
+
+	"github.com/hajimehoshi/ekuma/internal/poll"
+	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
+)
+
+type entry struct {
+	s *heap.Shape
+}
+
+type sample struct {
+	//ekuma:retention-policy cleared on boundary exit
+	annotatedArr *[4]entry
+	unannotatedArr *[4]entry
+	unannotatedSlice *[]*heap.Object
+	unannotatedMap *map[string]*heap.Object
+	safePeakMap *poll.PeakMap[string, *heap.Object]
+	safeWeak *weak.Pointer[heap.Object]
+	plainPtr *entry
+	plainArr *[4]int
+}
+`
+		pkg := typecheck(t, src)
+		errs := checkRetentionPackages([]checkedPackage{pkg}, nil)
+		if len(errs) != 3 {
+			t.Errorf("expected 3 errors for unannotated pointer containers, got %d: %v", len(errs), errs)
+		}
+		for _, want := range []string{"sample.unannotatedArr", "sample.unannotatedSlice", "sample.unannotatedMap"} {
+			found := false
+			for _, msg := range errs {
+				if strings.Contains(msg, want) {
+					found = true
+					break
+				}
+			}
+			if !found {
+				t.Errorf("expected error mentioning %s, got %v", want, errs)
+			}
 		}
 	})
 

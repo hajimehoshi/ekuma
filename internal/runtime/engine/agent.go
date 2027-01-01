@@ -615,6 +615,7 @@ func NewExecutionContextWithOptions(hostDefined any, opts AgentOptions) (*Execut
 	host.id = nextAgentID.Add(1)
 	heap.SpaceSetHostDefined(&host.agent.space, hostDefined)
 	heap.SpaceSetMaxBigIntResultBits(&host.agent.space, maxBigIntBits)
+	heap.SpaceDisableTransCache(&host.agent.space)
 	r := host.newRealm()
 	cx := &r.context
 	cx.activate()

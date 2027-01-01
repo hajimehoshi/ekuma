@@ -53,8 +53,10 @@ type Space struct {
 	transCacheHits       uint16
 	transCacheHitsAtPuts uint16
 	transCacheEpoch      uint32
-	transCache           *[256]transCacheEntry
-	transCacheWeak       weak.Pointer[[256]transCacheEntry]
+	transCacheDisabled   bool
+	//ekuma:retention-policy execution-scoped shape transition cache pinned only during enterBoundary and cleared on host callbacks, GC epoch change, and exit
+	transCache     *[256]transCacheEntry
+	transCacheWeak weak.Pointer[[256]transCacheEntry]
 
 	sparseIndices    sparseIndexCache
 	largeIndices     largeIndexCache
@@ -132,9 +134,30 @@ func SpaceSetHasDateTimeZoneNameHook(sp *Space, v bool) { sp.hasDateTimeZoneName
 func SpaceRegExpMatcher(sp *Space) *regexp.Matcher      { return &sp.regExpMatcher }
 func SpaceSetHostDefined(sp *Space, v any)              { sp.hostDefinedValue = v }
 
-// SpaceReleaseTransCache drops the strong pin on the shape transition cache.
-func SpaceReleaseTransCache(sp *Space) {
+// SpaceEnableTransCache allows pinning the shape transition cache and returns the previous
+// disabled state for [SpaceRestoreTransCache].
+func SpaceEnableTransCache(sp *Space) bool {
+	prev := sp.transCacheDisabled
+	sp.transCacheDisabled = false
+	return prev
+}
+
+// SpaceDisableTransCache drops the strong pin on the shape transition cache and prevents
+// re-pinning until restored. It returns the previous disabled state for [SpaceRestoreTransCache].
+func SpaceDisableTransCache(sp *Space) bool {
+	prev := sp.transCacheDisabled
+	sp.transCacheDisabled = true
 	sp.transCache = nil
+	return prev
+}
+
+// SpaceRestoreTransCache restores the transition cache disabled state returned by
+// [SpaceEnableTransCache] or [SpaceDisableTransCache], dropping any strong pin when disabled.
+func SpaceRestoreTransCache(sp *Space, disabled bool) {
+	sp.transCacheDisabled = disabled
+	if disabled {
+		sp.transCache = nil
+	}
 }
 
 // CurrentGCEpoch returns the number of completed GC cycles plus one.

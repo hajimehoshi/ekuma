@@ -240,7 +240,8 @@ func (cx *ExecutionContext) newGoFunction(name wtf8.String, f NativeFunc) *heap.
 
 // goFunction is the code of the functions that newGoFunction makes. Their state is a [NativeFunc].
 func goFunction(cx *ExecutionContext, this heap.Value, args []heap.Value) heap.Value {
-	heap.SpaceReleaseTransCache(cx.space)
+	prev := heap.SpaceDisableTransCache(cx.space)
+	defer heap.SpaceRestoreTransCache(cx.space, prev)
 	return cx.ActiveNativeState().(NativeFunc)(cx, this, args)
 }
 

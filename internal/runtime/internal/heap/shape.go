@@ -638,6 +638,9 @@ func (sp *Space) checkTransCacheEpoch() *[256]transCacheEntry {
 }
 
 func (sp *Space) putTransCache(from *Shape, key *Object, to *Shape, flags uint8) {
+	if sp.transCacheDisabled {
+		return
+	}
 	if sp.transCacheSkip > 0 {
 		sp.transCacheSkip--
 		return

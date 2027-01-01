@@ -97,6 +97,7 @@ type Function struct {
 
 	// scopes points to the dynamic scopes that were open where the function was created,
 	// innermost last, or is nil when none were.
+	//ekuma:retention-policy immutable dynamic scope chain captured by closure for its lifetime
 	scopes *[]*Object
 
 	// script is the [[ScriptOrModule]] captured on this closure when its FuncProto has none.

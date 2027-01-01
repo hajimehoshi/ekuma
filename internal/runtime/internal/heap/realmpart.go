@@ -49,6 +49,7 @@ type RealmPart struct {
 
 	// regExpFlagStrings holds the value of the flags getter for each set of the 8 flags, once
 	// computed. It is nil until it is needed.
+	//ekuma:retention-policy per-realm RegExp flags string cache bounded by 256 8-bit flag combinations
 	regExpFlagStrings *[1 << 8]Value
 
 	// asyncFromSyncProto is %AsyncFromSyncIteratorPrototype%, or nil until it is needed.

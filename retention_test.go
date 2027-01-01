@@ -3156,3 +3156,123 @@ func TestSymbolValueNoRealmRetention(t *testing.T) {
 	runtime.KeepAlive(sym)
 	runtime.KeepAlive(&vm)
 }
+
+func TestTransCacheReleasedAcrossCallHost(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	var wpRealm weak.Pointer[ekuma.Realm]
+	var wpKey weak.Pointer[byte]
+	var checkedInCallback bool
+
+	var makeRealmFn ekuma.Value
+	makeRealmFn = vm.FuncOf("makeRealmFn", func(ctx context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		r := vm.NewRealm()
+		wpRealm = weak.Make(r)
+		// Create a large property key string whose backing is tracked via weak.Pointer.
+		bigKey := strings.Repeat("k", 16*1024)
+		wpKey = weak.Make(unsafe.StringData(bigKey))
+		if err := r.Global().Set(ctx, "bigKey", bigKey); err != nil {
+			return nil, err
+		}
+		// Return a function in r that populates Space.transCache with r's shapes and bigKey
+		// by creating two objects with the same property transition.
+		return runScriptInRealm(ctx, r, "populate.js", `
+			(function() {
+				const k = globalThis.bigKey;
+				const a = {};
+				a[k] = 1;
+				const b = {};
+				b[k] = 2;
+				globalThis.bigKey = null;
+				return a[k] + b[k];
+			})
+		`)
+	})
+
+	checkCollected := vm.FuncOf("checkCollected", func(_ context.Context, _ ekuma.Value, _ []ekuma.Value) (any, error) {
+		checkedInCallback = true
+		waitWeakCollected(t, wpRealm, "discarded realm retained in Space.transCache during callHost")
+		waitWeakCollected(t, wpKey, "large property key retained in Space.transCache during callHost")
+		return nil, nil
+	})
+
+	if err := vm.Global().Set(ctx, "makeRealmFn", makeRealmFn); err != nil {
+		t.Fatal(err)
+	}
+	if err := vm.Global().Set(ctx, "checkCollected", checkCollected); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := runScriptInRealm(ctx, vm.InitialRealm(), "driver.js", `
+		function scrub(a, b, c, d, e, f, g, h) {
+			return a + b + c + d + e + f + g + h;
+		}
+		(function() {
+			let fn = makeRealmFn();
+			fn();
+			fn = null;
+			scrub(0, 0, 0, 0, 0, 0, 0, 0);
+			checkCollected();
+		})();
+	`); err != nil {
+		t.Fatalf("driver.js: %v", err)
+	}
+	if !checkedInCallback {
+		t.Error("checkCollected callback did not run")
+	}
+	runtime.KeepAlive(&vm)
+}
+
+func TestTransCacheNotPinnedByIdleVMAPIs(t *testing.T) {
+	ctx := t.Context()
+	var vm ekuma.VM
+
+	t.Run("ValueOf", func(t *testing.T) {
+		var wpRealm weak.Pointer[ekuma.Realm]
+		var wpKey weak.Pointer[byte]
+		func() {
+			r := vm.NewRealm()
+			wpRealm = weak.Make(r)
+			bigKey := strings.Repeat("v", 16*1024)
+			wpKey = weak.Make(unsafe.StringData(bigKey))
+			// Converting two maps with the same key hits the shape transition table
+			// without entering enterBoundary.
+			_ = r.ValueOf([]any{
+				map[string]any{bigKey: 1},
+				map[string]any{bigKey: 2},
+			})
+		}()
+		waitWeakCollected(t, wpRealm, "discarded realm retained in Space.transCache after ValueOf")
+		waitWeakCollected(t, wpKey, "large key retained in Space.transCache after ValueOf")
+	})
+
+	t.Run("ParseAndBind", func(t *testing.T) {
+		unboundScript, err := ekuma.ParseUnboundScript(ctx, "u.js", `const a = { x: 1 }; const b = { x: 2 };`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		unboundMod, err := ekuma.ParseUnboundModule(ctx, "u.mjs", `export const a = { x: 1 }; export const b = { x: 2 };`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wpRealm weak.Pointer[ekuma.Realm]
+		func() {
+			r := vm.NewRealm()
+			wpRealm = weak.Make(r)
+			if _, err := r.ParseScript(ctx, "s.js", `const a = { y: 1 }; const b = { y: 2 };`); err != nil {
+				t.Fatal(err)
+			}
+			_ = r.BindScript(unboundScript)
+			if _, err := r.ParseModule(ctx, "m.mjs", `export const a = { z: 1 }; export const b = { z: 2 };`); err != nil {
+				t.Fatal(err)
+			}
+			_ = r.BindModule(unboundMod)
+		}()
+		waitWeakCollected(t, wpRealm, "discarded realm retained in Space.transCache after Parse/Bind")
+		runtime.KeepAlive(unboundScript)
+		runtime.KeepAlive(unboundMod)
+	})
+
+	runtime.KeepAlive(&vm)
+}

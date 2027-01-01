@@ -448,6 +448,7 @@ type objectMeta struct {
 	protoShapes prototypeShapeCache
 
 	// otherProtoShapes holds the roots for receivers with special named properties.
+	//ekuma:retention-policy fixed-size per-prototype same-realm root shape cache; foreign-realm roots use weak.Pointer
 	otherProtoShapes *[DelegatedRoot - ArrayRoot]prototypeShapeCache
 
 	// shiftedElems is the number of unused values before the elements of an array in their
