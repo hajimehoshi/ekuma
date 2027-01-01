@@ -989,9 +989,20 @@ func TestEmptyRepeatLargeMin(t *testing.T) {
 		}
 	}
 
-	// Failing huge-min pattern with backtracking choices must stay O(1) stack and poll.
+	// Failing huge-min pattern with no non-O_1 outcome reaching iRepEnd must abort
+	// immediately without replaying O(min) iterations.
 	re := mustCompile(t, `^(?:|a){2147483647}b$`, "")
 	p := &countPoller{}
+	if got, err := re.Match(p, &m, "xb", 0); err != nil || got != nil {
+		t.Errorf("failing huge-min repeat on %q: got (%v, %v), want (nil, nil)", "xb", got, err)
+	}
+	if p.n != 0 {
+		t.Errorf("failing huge-min repeat on %q: Poll called %d times, want 0", "xb", p.n)
+	}
+
+	// When a non-O_1 outcome does reach iRepEnd before failing later, fRepSkip replay
+	// must stay O(1) stack and poll.
+	p = &countPoller{}
 	func() {
 		defer func() {
 			if r := recover(); r != nil {
@@ -1000,10 +1011,10 @@ func TestEmptyRepeatLargeMin(t *testing.T) {
 				}
 			}
 		}()
-		_, _ = re.Match(p, &m, "xb", 0)
+		_, _ = re.Match(p, &m, "axb", 0)
 	}()
 	if p.n != 1 {
-		t.Errorf("failing huge-min repeat: Poll called %d times, want 1", p.n)
+		t.Errorf("failing huge-min repeat on %q: Poll called %d times, want 1", "axb", p.n)
 	}
 }
 

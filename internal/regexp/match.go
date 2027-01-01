@@ -2349,8 +2349,9 @@ func (m *Matcher) hasPrefix(s, prefix wtf8.String) bool {
 
 // The registers of a loop: regs[n] is the count. The start of the current iteration is kept
 // in regs[nregs+n] encoded as:
-//   - pos << 1 (>= 0): first outcome O_1 of the current iteration has not reached iRepEnd yet;
-//   - ^(pos << 1) (< 0, bit 0 of ^raw == 0): O_1 has already reached iRepEnd;
+//   - pos << 1 (>= 0, bit 0 == 0): first outcome O_1 of the current iteration has not reached iRepEnd yet;
+//   - ^(pos << 1) (< 0, bit 0 of ^raw == 0): O_1 has reached iRepEnd, no other outcome has;
+//   - (pos << 1) | 1 (>= 0, bit 0 == 1): O_1 and at least one other outcome have reached iRepEnd;
 //   - ^((pos << 1) | 1) (< 0, bit 0 of ^raw == 1): skip O_1 once during fRepSkip replay.
 
 func (m *Matcher) markIteration(in *inst, pos int) bool {
@@ -2372,9 +2373,10 @@ func (m *Matcher) repEnd(in *inst, pos int) bool {
 	startReg := len(m.regs)/2 + r
 	raw := m.regs[startReg]
 	var startPos int
-	first := raw >= 0
-	if first {
+	first := false
+	if raw >= 0 {
 		startPos = raw >> 1
+		first = raw&1 == 0
 	} else {
 		inv := ^raw
 		if inv&1 != 0 {
@@ -2427,6 +2429,10 @@ func (m *Matcher) repEnd(in *inst, pos int) bool {
 			m.regs[r] = int(in.y) - 1
 			return m.setReg(r, int(in.y))
 		}
+	} else if raw < 0 {
+		// Record that a non-O_1 outcome reached iRepEnd so an enclosing fRepSkip knows earlier
+		// mandatory iterations may also produce non-O_1 outcomes.
+		m.regs[startReg] = (startPos << 1) | 1
 	}
 	if c < math.MaxInt32 {
 		return m.setReg(r, c+1)
@@ -2440,12 +2446,18 @@ func (m *Matcher) repSkipBacktrack(f frame) (pc, pos int, ok bool) {
 	if f.n <= lo {
 		return 0, 0, false
 	}
+	startReg := len(m.regs)/2 + r
+	if m.regs[startReg] < 0 {
+		// No outcome other than O_1 reached iRepEnd in this iteration, so no earlier
+		// mandatory iteration at the same position can reach iRepEnd either.
+		return 0, 0, false
+	}
 	nextN := f.n - 1
 	if !m.push(frame{kind: fRepSkip, pc: f.pc, pos: f.pos, n: nextN}) {
 		return 0, 0, false
 	}
 	m.regs[r] = nextN
-	m.regs[len(m.regs)/2+r] = ^((f.pos << 1) | 1)
+	m.regs[startReg] = ^((f.pos << 1) | 1)
 	return int(f.pc) + 2, f.pos, true
 }
 

@@ -18,3 +18,14 @@ assert.throws(SyntaxError, () => new RegExp("(?:|a){1000000000000000000001,10000
 assert.compareArray(/(?:|a){2147483647,}/.exec("aa"), ["aa"]);
 assert.compareArray(/(?:|(a)){2147483647,}/.exec("aa"), ["aa", "a"]);
 assert.compareArray(/(?:|(a)){2147483647,}b/.exec("aab"), ["aab", "a"]);
+
+// Unsuccessful zero-width mandatory repetitions must abort fRepSkip early when no
+// non-initial outcome reaches the end of the body, while still replaying when one does.
+assert.sameValue(/^(?:|a){2147483647}b$/.exec("xb"), null);
+assert.sameValue(/^(?:|(a)){2147483647}b$/.exec("xb"), null);
+assert.sameValue(/^(?:|(?:a|b)){2147483647}c$/.exec("xc"), null);
+assert.compareArray(/^(?:|a){2147483647}b$/.exec("ab"), ["ab"]);
+assert.compareArray(/^(?:|a){2147483647}b$/.exec("aab"), ["aab"]);
+assert.compareArray(/^(?:|(a)){2147483647}b$/.exec("aab"), ["aab", "a"]);
+assert.sameValue(/^(?:|b){10,20}c$/.exec("a"), null);
+assert.compareArray(/^(?:|b){10,20}c$/.exec("bc"), ["bc"]);
