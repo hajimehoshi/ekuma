@@ -1480,6 +1480,9 @@ func (cx *ExecutionContext) runJobs() {
 		cx.clearStale()
 		if !ready.hasFinalizations || !cx.runFinalizationCleanups() {
 			if !cx.asyncWorkReadiness().hasImmediateWork() {
+				if cx.rejections.notify == nil && !cx.rejections.deferred && cx.rejections.live > 0 {
+					cx.rejections.reset()
+				}
 				return
 			}
 			continue

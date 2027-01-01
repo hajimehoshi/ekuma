@@ -1070,30 +1070,90 @@ func TestUnhandledRejectionPreservedAcrossWaitAsyncDeadline(t *testing.T) {
 		})
 		return heap.Undefined
 	})
+	advance := cx.NewFunction("advanceClock", func(_ *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		nowMs.Store(1_000_200)
+		return heap.Undefined
+	})
 	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("installTracker", engine.PanicOnOverflow), install); err != nil {
 		t.Fatal(err)
 	}
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("advanceClock", engine.PanicOnOverflow), advance); err != nil {
+		t.Fatal(err)
+	}
 
-	if _, err := runScript(cx, "setup.js", `
+	// Advance past the waitAsync deadline within the same outermost execution so
+	// expireWaiters runs during this turn's runJobs, installs the rejection callback,
+	// and reports the pending rejection before the call returns.
+	if _, err := runScript(cx, "same-turn.js", `
 		const sab = new SharedArrayBuffer(4);
 		const ia = new Int32Array(sab);
 		Atomics.waitAsync(ia, 0, 0, 100).value.then(() => {
 			installTracker();
 		});
 		Promise.reject("boom");
+		advanceClock();
 	`); err != nil {
-		t.Fatalf("setup: %v", err)
-	}
-
-	// Advance past the waitAsync deadline and run jobs. The timed waiter expires,
-	// installs the rejection callback, and the pending rejection must still be reported.
-	nowMs.Store(1_000_200)
-	if _, err := cx.RunJobs(); err != nil {
-		t.Fatalf("RunJobs: %v", err)
+		t.Fatalf("same-turn: %v", err)
 	}
 	if len(reported) != 1 || reported[0] != "boom" {
 		t.Errorf("reported unhandled rejections = %v, want [boom]", reported)
 	}
+}
+
+func TestUnhandledRejectionNotLeakedAcrossTurnsWithWaitAsyncDeadline(t *testing.T) {
+	cx := newTestContext(t)
+	var nowMs atomic.Int64
+	nowMs.Store(1_000_000)
+	cx.SetClock(func() time.Time {
+		return time.UnixMilli(nowMs.Load()).UTC()
+	})
+
+	var rejectedWeak weak.Pointer[heap.Object]
+	capture := cx.NewFunction("capture", func(_ *engine.ExecutionContext, _ heap.Value, args []heap.Value) heap.Value {
+		rejectedWeak = weak.Make(heap.ValueRawObject(args[0]))
+		return heap.Undefined
+	})
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("capture", engine.PanicOnOverflow), capture); err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 1: leave an unexpired timed waitAsync waiter pending and create an
+	// unhandled rejection without a host callback installed.
+	if _, err := runScript(cx, "turn1.js", `
+		const sab = new SharedArrayBuffer(4);
+		const ia = new Int32Array(sab);
+		globalThis.pendingWait = Atomics.waitAsync(ia, 0, 0, 1000).value;
+		capture(Promise.reject("stale"));
+	`); err != nil {
+		t.Fatalf("turn1: %v", err)
+	}
+
+	// Exiting Turn 1 must reset the rejection tracker so the rejected promise is
+	// not retained while the timed waitAsync remains unexpired.
+	for range 8 {
+		runtime.GC()
+		if rejectedWeak.Value() == nil {
+			break
+		}
+	}
+	if rejectedWeak.Value() != nil {
+		t.Error("unhandled rejected promise was retained across turns while waitAsync deadline was unexpired")
+	}
+
+	// Installing SetHostUnhandledRejection in a later turn must not retroactively
+	// deliver the discarded rejection from Turn 1.
+	var reported []string
+	cx.SetHostUnhandledRejection(func(cx *engine.ExecutionContext, _ heap.Value, reason heap.Value) {
+		reported = append(reported, string(cx.ToString(reason)))
+	})
+	nowMs.Store(1_002_000)
+	if _, err := cx.RunJobs(); err != nil {
+		t.Fatalf("RunJobs: %v", err)
+	}
+	if len(reported) != 0 {
+		t.Errorf("retroactively reported unhandled rejections = %v, want []", reported)
+	}
+	runtime.KeepAlive(cx)
 }
 
 func TestSyncWaitBeyondMaxSystemTimeNoSpin(t *testing.T) {
