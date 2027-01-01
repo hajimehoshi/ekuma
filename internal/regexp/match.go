@@ -757,7 +757,7 @@ func (m *Matcher) index(s, lit wtf8.String, key int) int {
 		m.chargeMiss(1)
 		return -1
 	}
-	if key == 0 && len(s) <= scanChunk {
+	if key == 0 && n <= xstrings.ShortSub && len(s) <= scanChunk {
 		i := strings.Index(string(s), string(lit))
 		if i < 0 {
 			m.chargeMiss(len(s))
@@ -766,8 +766,16 @@ func (m *Matcher) index(s, lit wtf8.String, key int) int {
 		m.chargeScan(i + n)
 		return i
 	}
-	if key == 0 || len(s) > scanChunk {
-		return m.indexSlow(s, lit)
+	if key == 0 || n > xstrings.ShortSub || len(s) > scanChunk {
+		i := m.indexSlow(s, lit)
+		if len(s) < poll.Interval {
+			if i < 0 {
+				m.chargeMiss(len(s))
+			} else {
+				m.chargeScan(i + n)
+			}
+		}
+		return i
 	}
 	c := lit[key]
 	fails := 0

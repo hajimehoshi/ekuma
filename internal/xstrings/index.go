@@ -10,9 +10,9 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
 )
 
-// shortSub is the length up to which strings.Index and strings.LastIndex spend at most a
-// constant amount of work per byte of the string searched.
-const shortSub = 32
+// ShortSub is the maximum substring byte length for which strings.Index and strings.LastIndex
+// spend at most a constant amount of work per byte of the string searched.
+const ShortSub = 32
 
 // searchChunk is the number of bytes of a string that a search looks at between two calls of its
 // poll function.
@@ -32,7 +32,7 @@ func Index(poller poll.Poller, s, sub wtf8.String) int {
 	if n == 0 {
 		return 0
 	}
-	if n <= shortSub {
+	if n <= ShortSub {
 		// Include the suffix of a match starting at the last candidate in each range.
 		found := -1
 		poll.ScanRanges(poller, len(s)-n+1, searchChunk, func(i, end int) (int, bool) {
@@ -100,7 +100,7 @@ func LastIndex(poller poll.Poller, s, sub wtf8.String) int {
 	if n > len(s) {
 		return -1
 	}
-	if n <= shortSub {
+	if n <= ShortSub {
 		// The matches that end in a chunk start after the chunk's start minus n.
 		for end := len(s); ; end -= searchChunk {
 			if end < len(s) && poller != nil {

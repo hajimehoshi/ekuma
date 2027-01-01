@@ -13,6 +13,7 @@ import (
 	"github.com/hajimehoshi/ekuma/internal/runtime/internal/heap"
 	"github.com/hajimehoshi/ekuma/internal/shortstrings"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
+	"github.com/hajimehoshi/ekuma/internal/xstrings"
 )
 
 const maxRegExpKernelBytes = poll.Interval
@@ -44,8 +45,13 @@ func RegExpExecKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 		}
 		text := cachedString(q, s)
 		if flags&(regexp.FlagGlobal|regexp.FlagSticky) == 0 {
-			//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-			gap := strings.Index(string(text), string(literal))
+			var gap int
+			if len(literal) <= xstrings.ShortSub {
+				//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB) and xstrings.ShortSub (32)
+				gap = strings.Index(string(text), string(literal))
+			} else {
+				gap = xstrings.Index(&q.realm.Poller, text, literal)
+			}
 			if gap < 0 {
 				q.ChargeWork(max(1, len(text)))
 				return heap.Null, true
@@ -178,8 +184,13 @@ func RegExpTestKernel(q Context, this, s heap.Value) (heap.Value, bool) {
 	sticky := flags&regexp.FlagSticky != 0
 	if literal, matched, ok := r.RegExpLiteral(); ok && len(literal) <= maxRegExpKernelBytes {
 		if !stateful {
-			//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-			gap := strings.Index(string(text), string(literal))
+			var gap int
+			if len(literal) <= xstrings.ShortSub {
+				//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB) and xstrings.ShortSub (32)
+				gap = strings.Index(string(text), string(literal))
+			} else {
+				gap = xstrings.Index(&q.realm.Poller, text, literal)
+			}
 			if gap < 0 {
 				q.ChargeWork(max(1, len(text)))
 				return heap.False, true
@@ -277,7 +288,12 @@ func findLiteral(q Context, subject heap.Value, s, literal wtf8.String, literalU
 		}
 	}
 	rest := s[byteOffset:]
-	gap := literalByteIndex(rest, literal, sticky)
+	var gap int
+	if sticky || len(literal) <= xstrings.ShortSub {
+		gap = literalByteIndex(rest, literal, sticky)
+	} else {
+		gap = xstrings.Index(&q.realm.Poller, rest, literal)
+	}
 	if gap < 0 {
 		var scanBytes int
 		if len(rest) >= len(literal) {
@@ -302,6 +318,8 @@ func findLiteral(q Context, subject heap.Value, s, literal wtf8.String, literalU
 	return start, start + literalUnits, max(1, scanned)
 }
 
+// literalByteIndex searches s for literal. Callers guarantee len(s) <= maxRegExpKernelBytes
+// and, when !sticky, len(literal) <= xstrings.ShortSub.
 func literalByteIndex(s, literal wtf8.String, sticky bool) int {
 	if sticky {
 		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
@@ -310,7 +328,7 @@ func literalByteIndex(s, literal wtf8.String, sticky bool) int {
 		}
 		return -1
 	}
-	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
+	//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB) and xstrings.ShortSub (32)
 	return strings.Index(string(s), string(literal))
 }
 
@@ -352,8 +370,13 @@ func StringReplaceKernel(q Context, this, pattern, replacement heap.Value) (heap
 			}
 			return heap.Undefined, false
 		}
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
-		start := strings.Index(string(text), string(literal))
+		var start int
+		if len(literal) <= xstrings.ShortSub {
+			//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB) and xstrings.ShortSub (32)
+			start = strings.Index(string(text), string(literal))
+		} else {
+			start = xstrings.Index(&q.realm.Poller, text, literal)
+		}
 		if start < 0 {
 			return this, true
 		}
@@ -464,12 +487,13 @@ func recordLiteralMatch(q Context, r *heap.Object, s heap.Value, text wtf8.Strin
 	q.recordRegExpMatch2(r, s, start, end)
 }
 
+// replaceLiteralRegExp replaces matches of a short literal RegExp (len(literal) <= xstrings.ShortSub).
 func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal, rep wtf8.String, ascii, global, sticky bool) (heap.Value, bool) {
 	var gap int
 	if sticky {
 		gap = literalByteIndex(text, literal, true)
 	} else {
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB) and xstrings.ShortSub (32)
 		gap = strings.Index(string(text), string(literal))
 	}
 	if gap < 0 {
@@ -510,7 +534,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 	if sticky {
 		gap = literalByteIndex(text[next:], literal, true)
 	} else {
-		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
+		//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB) and xstrings.ShortSub (32)
 		gap = strings.Index(string(text[next:]), string(literal))
 	}
 	if gap < 0 {
@@ -544,7 +568,7 @@ func replaceLiteralRegExp(q Context, r *heap.Object, s heap.Value, text, literal
 			if sticky {
 				gap = literalByteIndex(text[next:], literal, true)
 			} else {
-				//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB)
+				//ekuma:bounded-stdlib bounded to maxRegExpKernelBytes (64 KiB) and xstrings.ShortSub (32)
 				gap = strings.Index(string(text[next:]), string(literal))
 			}
 			if gap < 0 {
@@ -858,7 +882,7 @@ func ReplaceUnmodified(q Context, rx *heap.Object, re *regexp.Regexp, s heap.Val
 		hasDollar = wtf8.IndexByte(q.realm, template, '$') >= 0
 	}
 	if hasLiteral {
-		if !hasDollar && len(text) <= maxRegExpKernelBytes && len(literal) <= maxRegExpKernelBytes && len(template) <= maxRegExpKernelBytes {
+		if !hasDollar && len(text) <= maxRegExpKernelBytes && len(literal) <= xstrings.ShortSub && len(template) <= maxRegExpKernelBytes {
 			maxMatches := 1
 			if global {
 				maxMatches = len(text) / len(literal)

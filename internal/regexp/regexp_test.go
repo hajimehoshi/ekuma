@@ -2898,3 +2898,29 @@ func TestParserChargeRejectsNegativeAndOverflow(t *testing.T) {
 		})
 	}
 }
+
+func TestMatcherLongLiteralIndexPolls(t *testing.T) {
+	// A long literal needle (> 32 bytes) inside a <= 256 KiB subject must use polled linear
+	// search rather than unpolled strings.Index.
+	needle := strings.Repeat("a", 32767) + "b"
+	subject := wtf8.String(strings.Repeat("a", 65536))
+	re := mustCompile(t, wtf8.String(needle), "")
+	var m regexp.Matcher
+	p := &countPoller{}
+	stopped := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				if _, ok := r.(stop); ok {
+					stopped = true
+					return
+				}
+				panic(r)
+			}
+		}()
+		_, _ = re.Match(p, &m, subject, 0)
+	}()
+	if !stopped || p.n == 0 {
+		t.Errorf("long literal match did not poll (stopped=%v, polls=%d)", stopped, p.n)
+	}
+}
