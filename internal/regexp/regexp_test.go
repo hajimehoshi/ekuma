@@ -2809,3 +2809,92 @@ func TestClassSetDiscardedStringsEnforceMaxRegExpNodes(t *testing.T) {
 		}
 	})
 }
+
+func TestUnicodeSetsValidateCompileParity(t *testing.T) {
+	// Patterns near or across MaxRegExpInsts / MaxRegExpNodes boundaries must get the exact
+	// same accept/reject decision from Validate and Compile.
+	cases := []struct {
+		name     string
+		pattern  wtf8.String
+		flags    wtf8.String
+		flagBits regexp.Flags
+		wantOK   bool
+	}{
+		{
+			name:     "dedup_rgi_emoji_union",
+			pattern:  wtf8.String("[" + strings.Repeat(`\p{RGI_Emoji}`, 120) + "]"),
+			flags:    "v",
+			flagBits: regexp.FlagUnicodeSets,
+			wantOK:   true,
+		},
+		{
+			name:     "subtract_rgi_emoji_self",
+			pattern:  wtf8.String(strings.Repeat(`[\p{RGI_Emoji}--\p{RGI_Emoji}]`, 120)),
+			flags:    "v",
+			flagBits: regexp.FlagUnicodeSets,
+			wantOK:   true,
+		},
+		{
+			name:     "disjoint_intersect_rgi_emoji",
+			pattern:  wtf8.String(strings.Repeat(`[\p{RGI_Emoji}&&\q{foo}]`, 120)),
+			flags:    "v",
+			flagBits: regexp.FlagUnicodeSets,
+			wantOK:   true,
+		},
+		{
+			name:     "empty_q_disjoint_intersect_exceeds_nodes",
+			pattern:  wtf8.String(strings.Repeat(`[\q{}&&\q{aa}]`, limits.MaxRegExpNodes/3+1)),
+			flags:    "v",
+			flagBits: regexp.FlagUnicodeSets,
+			wantOK:   false,
+		},
+		{
+			name:     "empty_q_exceeds_nodes",
+			pattern:  wtf8.String(strings.Repeat(`[\q{}]`, limits.MaxRegExpNodes/3+1)),
+			flags:    "v",
+			flagBits: regexp.FlagUnicodeSets,
+			wantOK:   false,
+		},
+		{
+			name:     "folded_q_dedup",
+			pattern:  wtf8.String(`[\q{aa}\q{AA}]`),
+			flags:    "vi",
+			flagBits: regexp.FlagUnicodeSets | regexp.FlagIgnoreCase,
+			wantOK:   true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			valErr := regexp.Validate(nil, unicodeversion.Default(), tc.pattern, tc.flags)
+			_, compErr := regexp.Compile(nil, unicodeversion.Default(), tc.pattern, tc.flagBits)
+			if (valErr == nil) != (compErr == nil) {
+				t.Errorf("Validate/Compile divergence: Validate=%v, Compile=%v", valErr, compErr)
+			}
+			if (valErr == nil) != tc.wantOK {
+				t.Errorf("got err=%v, wantOK=%v", valErr, tc.wantOK)
+			}
+		})
+	}
+}
+
+func TestParserChargeRejectsNegativeAndOverflow(t *testing.T) {
+	cases := []struct {
+		name  string
+		nodes int64
+		insts int64
+	}{
+		{name: "negative_nodes", nodes: -1, insts: 0},
+		{name: "negative_insts", nodes: 0, insts: -1},
+		{name: "min_int32_insts", nodes: 0, insts: math.MinInt32},
+		{name: "max_int64_insts", nodes: 0, insts: math.MaxInt64},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := regexp.ParserChargeForTest(tc.nodes, tc.insts)
+			if !errors.Is(err, regexp.ErrSyntax) {
+				t.Errorf("ParserChargeForTest(%d, %d) = %v, want ErrSyntax", tc.nodes, tc.insts, err)
+			}
+		})
+	}
+}

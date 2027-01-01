@@ -167,3 +167,18 @@ func SaturatingRegexpByteSizeForTest(progSize int, groupNames, names int, namedG
 	}
 	return limits.ClampInt(size, 0, math.MaxInt)
 }
+
+func ParserChargeForTest(nodes, insts int64) (err error) {
+	var p parser
+	defer func() {
+		if r := recover(); r != nil {
+			if _, ok := r.(syntaxPanic); ok {
+				err = p.err
+				return
+			}
+			panic(r)
+		}
+	}()
+	p.charge(nodes, insts)
+	return nil
+}

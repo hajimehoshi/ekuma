@@ -466,12 +466,14 @@ func (p *parser) mightBothParticipate(a, b int32) bool {
 	return true
 }
 
-func (p *parser) charge(nodes, insts int) {
-	if nodes > limits.MaxRegExpNodes-p.nodes || insts > limits.MaxRegExpInsts-p.insts {
+func (p *parser) charge(nodes, insts int64) {
+	if nodes < 0 || insts < 0 || nodes > int64(limits.MaxRegExpNodes-p.nodes) || insts > int64(limits.MaxRegExpInsts-p.insts) {
 		p.fail("regular expression is too large")
 	}
-	p.nodes += nodes
-	p.insts += insts
+	//ekuma:bounded-narrow guarded by nodes <= MaxRegExpNodes-p.nodes
+	p.nodes += int(nodes)
+	//ekuma:bounded-narrow guarded by insts <= MaxRegExpInsts-p.insts
+	p.insts += int(insts)
 }
 
 func (p *parser) newNode(op nodeOp) *node {
@@ -591,7 +593,7 @@ func (p *parser) parseAlternative() *node {
 				}
 				continue
 			}
-			insts := 1
+			var insts int64 = 1
 			if !p.behind && !p.fold() && ch >= 0xD800 && ch <= 0xDFFF {
 				insts = 2
 			}
@@ -1788,10 +1790,6 @@ type classValue struct {
 	mayContainStrings bool
 	hasSet            bool
 	eagerNodes        int
-	valStrCount       int
-	valInsts          int
-	valHasEmpty       bool
-	valProp           *stringPropData
 }
 
 func (v *classValue) addString(s []rune, poller poll.Poller, pacer *poll.Pacer) {
@@ -1926,21 +1924,16 @@ func (p *parser) parseClassSetExpression() classValue {
 		acc.mayContainStrings = acc.mayContainStrings || b.mayContainStrings
 		acc.hasSet = acc.hasSet || b.hasSet
 		acc.eagerNodes += b.eagerNodes
-		if p.validateOnly {
-			acc.valStrCount += b.valStrCount
-			acc.valInsts += b.valInsts
-			acc.valHasEmpty = acc.valHasEmpty || b.valHasEmpty
-			acc.valProp = nil
-			continue
-		}
-		p.step(len(b.set) + 1)
-		if len(acc.set)+len(b.set) > cap(acc.set) {
-			poll.BeforeAllocFor[rune](p.poller, max(len(acc.set)+len(b.set), cap(acc.set)*2))
-		}
-		acc.set = append(acc.set, b.set...)
-		if len(acc.set) >= compactAt {
-			acc.set = acc.set.normalizeInto(p.poller, &scratch)
-			compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+		if !p.validateOnly {
+			p.step(len(b.set) + 1)
+			if len(acc.set)+len(b.set) > cap(acc.set) {
+				poll.BeforeAllocFor[rune](p.poller, max(len(acc.set)+len(b.set), cap(acc.set)*2))
+			}
+			acc.set = append(acc.set, b.set...)
+			if len(acc.set) >= compactAt {
+				acc.set = acc.set.normalizeInto(p.poller, &scratch)
+				compactAt = max(charSetCompactThreshold, len(acc.set)*2)
+			}
 		}
 		if b.strs.len() > 0 {
 			if acc.strs.len() == 0 {
@@ -1975,15 +1968,10 @@ func (p *parser) intersectValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings && b.mayContainStrings,
 		hasSet:            a.hasSet && b.hasSet,
 	}
-	if p.validateOnly {
-		out.valStrCount = min(a.valStrCount, b.valStrCount)
-		out.valInsts = min(a.valInsts, b.valInsts)
-		out.valHasEmpty = a.valHasEmpty && b.valHasEmpty
-		out.eagerNodes = min(out.valStrCount, max(a.eagerNodes, b.eagerNodes))
-		return out
+	if !p.validateOnly {
+		p.step(len(a.set) + len(b.set) + 1)
+		out.set = a.set.normalize(p.poller).intersect(b.set.normalize(p.poller), p.poller)
 	}
-	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalize(p.poller).intersect(b.set.normalize(p.poller), p.poller)
 	if len(a.strs.short) > 0 && len(b.strs.short) > 0 {
 		small, large := a.strs.short, b.strs.short
 		if len(small) > len(large) {
@@ -2030,18 +2018,10 @@ func (p *parser) subtractValues(a, b classValue) classValue {
 		mayContainStrings: a.mayContainStrings,
 		hasSet:            a.hasSet,
 	}
-	if p.validateOnly {
-		if a.valProp != nil && a.valProp == b.valProp {
-			return out
-		}
-		out.valStrCount = a.valStrCount
-		out.valInsts = a.valInsts
-		out.valHasEmpty = a.valHasEmpty
-		out.eagerNodes = min(out.valStrCount, a.eagerNodes)
-		return out
+	if !p.validateOnly {
+		p.step(len(a.set) + len(b.set) + 1)
+		out.set = a.set.normalize(p.poller).subtract(b.set.normalize(p.poller), p.poller)
 	}
-	p.step(len(a.set) + len(b.set) + 1)
-	out.set = a.set.normalize(p.poller).subtract(b.set.normalize(p.poller), p.poller)
 	if a.strs.len() > 0 {
 		if b.strs.len() == 0 {
 			out.strs = a.strs
@@ -2110,10 +2090,12 @@ func (p *parser) rangeValue(lo, hi rune) classValue {
 
 // foldValue closes v over case equivalence when the i flag applies.
 func (p *parser) foldValue(v classValue) classValue {
-	if !p.fold() || p.validateOnly {
+	if !p.fold() {
 		return v
 	}
-	v.set = p.foldClosure(v.set.normalize(p.poller))
+	if !p.validateOnly {
+		v.set = p.foldClosure(v.set.normalize(p.poller))
+	}
 	if v.strs.len() > 0 {
 		strs := v.strs
 		v.strs = strSet{}
@@ -2172,29 +2154,15 @@ func (p *parser) classSetOperand() classValue {
 		p.pos++
 		if p.peek() == 'p' {
 			if data, ok := p.stringPropertyData(true); ok {
-				if p.validateOnly {
-					insts := len(data.sorted)
-					if data.hasEmpty {
-						insts--
-					}
-					if p.behind && !p.fold() {
-						insts = data.totalRunes
-					}
-					return classValue{
-						mayContainStrings: true,
-						hasSet:            len(data.set) > 0,
-						valStrCount:       len(data.sorted),
-						valInsts:          insts,
-						valHasEmpty:       data.hasEmpty,
-						valProp:           data,
-					}
-				}
-				return classValue{
-					set:               data.set,
+				out := classValue{
 					strs:              data.strs,
 					mayContainStrings: true,
 					hasSet:            len(data.set) > 0,
 				}
+				if !p.validateOnly {
+					out.set = data.set
+				}
+				return out
 			}
 		}
 		if s, folded, ok := p.classEscape(!p.validateOnly); ok {
@@ -2225,55 +2193,6 @@ func (p *parser) classStringDisjunction() classValue {
 	}
 	p.pos++
 	var v classValue
-	if p.validateOnly {
-		curLen := 0
-		curSurrogates := 0
-		finish := func() {
-			if curLen == 1 {
-				v.hasSet = true
-				return
-			}
-			v.mayContainStrings = true
-			p.charge(1, 0)
-			v.eagerNodes++
-			v.valStrCount++
-			if curLen == 0 {
-				v.valHasEmpty = true
-			} else if p.fold() {
-				v.valInsts++
-			} else if p.behind {
-				v.valInsts += curLen
-			} else {
-				v.valInsts += (curLen-1)/sourcePage + 1 + 2*curSurrogates
-			}
-		}
-		for {
-			p.step(1)
-			if p.eof() {
-				p.fail("unterminated class string disjunction")
-			}
-			switch p.peek() {
-			case '}':
-				p.pos++
-				finish()
-				return v
-			case '|':
-				p.pos++
-				finish()
-				curLen = 0
-				curSurrogates = 0
-				continue
-			}
-			c, ok := p.tryClassSetCharacter()
-			if !ok {
-				p.fail("invalid character in class string disjunction")
-			}
-			curLen++
-			if c >= 0xD800 && c <= 0xDFFF {
-				curSurrogates++
-			}
-		}
-	}
 	var cur []rune
 	var scratch []charRange
 	compactAt := charSetCompactThreshold
@@ -2286,12 +2205,14 @@ func (p *parser) classStringDisjunction() classValue {
 		case '}':
 			p.pos++
 			p.addClassString(&v, cur)
-			v.set = v.set.normalizeInto(p.poller, &scratch)
+			if !p.validateOnly {
+				v.set = v.set.normalizeInto(p.poller, &scratch)
+			}
 			return v
 		case '|':
 			p.pos++
 			p.addClassString(&v, cur)
-			if len(v.set) >= compactAt {
+			if !p.validateOnly && len(v.set) >= compactAt {
 				v.set = v.set.normalizeInto(p.poller, &scratch)
 				compactAt = max(charSetCompactThreshold, len(v.set)*2)
 			}
@@ -2314,6 +2235,9 @@ func (p *parser) addClassString(v *classValue, s []rune) {
 		v.eagerNodes++
 	} else {
 		v.hasSet = true
+		if p.validateOnly {
+			return
+		}
 	}
 	v.addString(s, p.poller, &p.pacer)
 }
@@ -2377,15 +2301,15 @@ func (p *parser) tryClassSetCharacter() (rune, bool) {
 }
 
 // litInsts returns an upper bound on the instructions emitted for a multi-rune literal s.
-func (p *parser) litInsts(s []rune) int {
+func (p *parser) litInsts(s []rune) int64 {
 	if p.fold() {
 		return 1
 	}
 	if p.behind {
-		return len(s)
+		return int64(len(s))
 	}
-	chunks := (len(s)-1)/sourcePage + 1
-	surrogates := 0
+	chunks := int64(len(s)-1)/sourcePage + 1
+	var surrogates int64
 	for _, r := range s {
 		p.step(1)
 		if r >= 0xD800 && r <= 0xDFFF {
@@ -2401,15 +2325,15 @@ func (p *parser) chargeStringPropData(data *stringPropData) {
 		p.charge(1, 1)
 		return
 	}
-	subs := len(data.sorted)
-	nodes := 2 + len(data.sorted)
-	nonEmpty := len(data.sorted)
+	subs := int64(len(data.sorted))
+	nodes := 2 + int64(len(data.sorted))
+	nonEmpty := int64(len(data.sorted))
 	if data.hasEmpty {
 		nonEmpty--
 	}
 	insts := nonEmpty
 	if p.behind && !p.fold() {
-		insts = data.totalRunes
+		insts = int64(data.totalRunes)
 	}
 	if len(data.set) > 0 {
 		subs++
@@ -2425,32 +2349,13 @@ func (p *parser) chargeStringPropData(data *stringPropData) {
 // chargeClassValue charges the remaining AST nodes and instructions for a v-flag class value.
 // String alternatives from \q{...} are charged eagerly in addClassString and tracked in v.eagerNodes.
 func (p *parser) chargeClassValue(v classValue) {
-	if p.validateOnly {
-		if v.valStrCount == 0 {
-			p.charge(1, 1)
-			return
-		}
-		subs := v.valStrCount
-		nodes := 2 + max(0, v.valStrCount-v.eagerNodes)
-		insts := v.valInsts
-		if v.hasSet {
-			subs++
-			nodes++
-			insts++
-		}
-		if subs > 1 {
-			insts += 2 * (subs - 1)
-		}
-		p.charge(nodes, insts)
-		return
-	}
 	if v.strs.len() == 0 {
 		p.charge(1, 1)
 		return
 	}
-	subs := 0
-	nodes := 2 + max(0, v.strs.len()-v.eagerNodes) // opGroup + opAlt + uncharged strings
-	insts := 0
+	var subs int64
+	nodes := 2 + int64(max(0, v.strs.len()-v.eagerNodes)) // opGroup + opAlt + uncharged strings
+	var insts int64
 	hasEmpty := false
 	account := func(s []rune) {
 		p.step(1)
@@ -2463,6 +2368,9 @@ func (p *parser) chargeClassValue(v classValue) {
 		default:
 			subs++
 			insts += p.litInsts(s)
+		}
+		if insts > int64(limits.MaxRegExpInsts) {
+			insts = int64(limits.MaxRegExpInsts) + 1
 		}
 	}
 	for _, s := range v.strs.short {
@@ -2484,6 +2392,9 @@ func (p *parser) chargeClassValue(v classValue) {
 	}
 	if subs > 1 {
 		insts += 2 * (subs - 1)
+	}
+	if insts == 0 {
+		insts = 1
 	}
 	p.charge(nodes, insts)
 }
