@@ -31,6 +31,7 @@ func (o *bigIntObject) init(words []big.Word, negative bool) Value {
 }
 
 func setBigIntWords(i *big.Int, words []big.Word, negative bool) {
+	//ekuma:bounded-stdlib callers pass a normalized word slice so nat.norm is O(1)
 	i.SetBits(words)
 	if negative {
 		i.Neg(i)

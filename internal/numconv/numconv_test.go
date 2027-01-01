@@ -1179,3 +1179,34 @@ func TestBigIntResidualWorkPolls(t *testing.T) {
 		}
 	})
 }
+
+func TestCompareBigIntStringAndSetBitsPoll(t *testing.T) {
+	t.Run("CompareBigIntString polls on large equal operands", func(t *testing.T) {
+		// Exceed arithLeafWords (1<<20 bits) so cmpAbs takes the polled word loop.
+		bitsLen := (1 << 20) + 4096
+		hexDigits := bitsLen / 4
+		str := "0x1" + strings.Repeat("0", hexDigits)
+		x := new(big.Int).Lsh(big.NewInt(1), uint(bitsLen))
+		var p workDebtPoller
+		cmp, ok := numconv.CompareBigIntString(&p, x, wtf8.String(str), bitsLen+64)
+		if !ok || cmp != 0 {
+			t.Errorf("CompareBigIntString = (%d, %v), want (0, true)", cmp, ok)
+		}
+		if p.polls == 0 {
+			t.Error("CompareBigIntString on large equal operands did not poll")
+		}
+	})
+
+	t.Run("SetBitsBigInt polls while trimming trailing zero words", func(t *testing.T) {
+		words := make([]big.Word, poll.Interval+16)
+		words[0] = 42
+		var p workDebtPoller
+		got := numconv.SetBitsBigInt(&p, new(big.Int), words)
+		if got.Int64() != 42 {
+			t.Errorf("SetBitsBigInt = %v, want 42", got)
+		}
+		if p.polls == 0 {
+			t.Error("SetBitsBigInt with >poll.Interval trailing zero words did not poll")
+		}
+	})
+}

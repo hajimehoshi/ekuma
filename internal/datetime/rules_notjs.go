@@ -337,6 +337,7 @@ func findZoneInDir(dir, name string) (Zone, bool) {
 	}
 	path := dir
 	//ekuma:bounded-loop walks path components of an allowlisted IANA zone ID in host zoneinfo dirs
+	//ekuma:bounded-stdlib name is a validated IANA zone ID (<= maxZoneNameLength bytes)
 	for elem := range strings.SplitSeq(name, "/") {
 		entries, err := os.ReadDir(path)
 		if err != nil {

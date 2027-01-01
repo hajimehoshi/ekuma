@@ -186,6 +186,7 @@ func (x Int128) Big() *big.Int {
 func Int128FromBig(b *big.Int) (Int128, bool) {
 	if n := b.BitLen(); n > 127 {
 		// Only -2^127 fits with a 128-bit magnitude.
+		//ekuma:bounded-stdlib 128-bit fixed-width integer arithmetic
 		if n == 128 && b.Sign() < 0 && b.TrailingZeroBits() == 127 {
 			return Int128{
 				hi: -1 << 63,

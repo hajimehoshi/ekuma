@@ -848,6 +848,7 @@ func (cx *ExecutionContext) arith(op bytecode.Opcode, x, y heap.Value) heap.Valu
 		if b.Sign() < 0 {
 			cx.ThrowRangeError("exponent must be non-negative")
 		}
+		//ekuma:bounded-stdlib compares against 1-word constant 1
 		if a.CmpAbs(big.NewInt(1)) <= 0 {
 			//ekuma:bounded-stdlib Exp limited to unit/zero bases
 			r.Exp(a, b, nil)
@@ -916,6 +917,7 @@ func (cx *ExecutionContext) negate(x heap.Value) heap.Value {
 		for start, end := range poll.Ranges(cx, len(z), poll.Interval) {
 			poll.Copy(cx, z[start:end], a.Bits()[start:end])
 		}
+		//ekuma:bounded-stdlib z is copied from normalized a.Bits() so nat.norm is O(1)
 		r := new(big.Int).SetBits(z)
 		if a.Sign() > 0 {
 			r.Neg(r)

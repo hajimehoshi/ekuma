@@ -825,7 +825,7 @@ func bigIntDigits(poller poll.Poller, str wtf8.String) (digits string, radix int
 func CompareBigIntString(poller poll.Poller, x *big.Int, str wtf8.String, maxBits int) (int, bool) {
 	y, err := StringToBigInt(poller, str, maxBits)
 	if err == nil {
-		return x.Cmp(y), true
+		return cmpBigInt(poller, x, y), true
 	}
 	if errors.Is(err, ErrNotBigInt) {
 		return 0, false

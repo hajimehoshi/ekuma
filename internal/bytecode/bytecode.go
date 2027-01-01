@@ -363,6 +363,7 @@ func (c Const) BigInt(poller poll.Poller) *big.Int {
 		}
 		words[fullWords] = top
 	}
+	//ekuma:bounded-stdlib leading zero bytes stripped above so top word is non-zero and nat.norm is O(1)
 	return new(big.Int).SetBits(words)
 }
 

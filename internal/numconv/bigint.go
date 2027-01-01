@@ -136,7 +136,7 @@ func parsePow2Digits(poller poll.Poller, s string, shift int) *big.Int {
 		words[wi] = w
 	}
 	pacer.Flush(poller)
-	return new(big.Int).SetBits(words)
+	return SetBitsBigInt(poller, new(big.Int), words)
 }
 
 // parseBigDigits returns the integer that the valid digits s denote in the radix.
@@ -243,6 +243,7 @@ func formatPow2DigitsBacked(poller poll.Poller, x *big.Int, radix int) wtf8.Back
 	var digits []byte
 	for end := len(words); end > 0; {
 		start := (end - 1) / chunkWords * chunkWords
+		//ekuma:bounded-stdlib chunk slice has at most chunkWords <= formatLeafBits/bits.UintSize words
 		digits = chunk.SetBits(words[start:end]).Append(digits[:0], radix)
 		if end < len(words) {
 			//ekuma:bounded-loop zero-pads within one fixed-size chunk of at most width <= formatLeafBits; outer loop polls

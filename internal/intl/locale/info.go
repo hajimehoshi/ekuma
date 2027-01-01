@@ -147,6 +147,7 @@ func CalendarsOf(t Tag) []string {
 	region, override := t.regionPreference()
 	var cals []string
 	//ekuma:bounded-loop iterates over fixed CLDR calendar preference list for a region
+	//ekuma:bounded-stdlib iterates over fixed CLDR calendar preference list for a region
 	for c := range strings.FieldsSeq(regionData(cldr.CalendarPreferences, region, override)) {
 		c = preferredCalendar(c)
 		//ekuma:bounded-stdlib slices.Contains over small CLDR calendar preference list
@@ -166,6 +167,7 @@ func collationsOf(poller poll.Poller, l CLDR) []string {
 		pacer.Steps(poller, localePollWeight)
 		if v, ok := cldr.Collations.Lookup(string(l)); ok {
 			//ekuma:bounded-loop inner loop iterates over fixed CLDR collation list for a locale; outer parent-chain loop polls
+			//ekuma:bounded-stdlib v is a fixed CLDR collation list for a locale
 			for c := range strings.FieldsSeq(v) {
 				//ekuma:bounded-stdlib sorts small CLDR collation list (<= 16 items)
 				if !slices.Contains(types, c) {

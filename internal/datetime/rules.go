@@ -238,6 +238,7 @@ func isZoneName(name string) bool {
 		return false
 	}
 	//ekuma:bounded-loop guarded by len(name) <= maxZoneNameLength (64 bytes)
+	//ekuma:bounded-stdlib guarded by len(name) <= maxZoneNameLength (64 bytes)
 	for c := range strings.SplitSeq(name, "/") {
 		if c == "" || len(c) > maxZoneComponentLength || c[0] == '.' || c[0] == '-' {
 			return false

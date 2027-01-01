@@ -78,6 +78,7 @@ func metazoneOf(id string, sec int64) metazone {
 		return metazone{}
 	}
 	//ekuma:bounded-loop scans fixed CLDR metazone usage intervals for a single time zone
+	//ekuma:bounded-stdlib v is a fixed CLDR metazone usage table entry
 	for u := range strings.SplitSeq(v, ";") {
 		//ekuma:bounded-stdlib u is a CLDR metazone usage entry
 		name, rest, _ := strings.Cut(u, " ")

@@ -363,6 +363,7 @@ func makeDayLarge(ym float64, mn int, dt float64) float64 {
 	}
 	var tvBig big.Int
 	new(big.Float).SetFloat64(tv).Int(&tvBig)
+	//ekuma:bounded-stdlib fixed-width big.Int arithmetic on finite float64 year (<= 1024 bits)
 	if tvBig.Cmp(&hiBound) >= 0 {
 		return math.NaN()
 	}

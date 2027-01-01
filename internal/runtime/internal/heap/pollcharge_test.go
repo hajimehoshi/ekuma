@@ -653,3 +653,38 @@ func TestLeaveSlotsAndTruncateSlotsPoll(t *testing.T) {
 		}
 	})
 }
+
+type comparisonBudgetPoller struct {
+	polls   int
+	charged int
+}
+
+func (p *comparisonBudgetPoller) Poll() {
+	p.polls++
+}
+
+func (p *comparisonBudgetPoller) ChargeAlloc(bytes int) {
+	p.charged += bytes
+}
+
+func TestComparisonBudgetFlush(t *testing.T) {
+	var b heap.ComparisonBudget
+	p := &comparisonBudgetPoller{}
+
+	const subInterval = poll.Interval / 4
+	b.Charge(p, subInterval)
+	if p.polls != 0 || p.charged != 0 {
+		t.Errorf("before Flush: polls=%d charged=%d, want 0, 0", p.polls, p.charged)
+	}
+
+	b.Flush(p)
+	if p.charged != subInterval {
+		t.Errorf("after Flush: charged=%d, want %d", p.charged, subInterval)
+	}
+
+	// Second Flush is a no-op because the budget was reset.
+	b.Flush(p)
+	if p.charged != subInterval {
+		t.Errorf("after second Flush: charged=%d, want %d", p.charged, subInterval)
+	}
+}

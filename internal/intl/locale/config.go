@@ -8,6 +8,7 @@ import "strings"
 func localeFromConfig(config string) string {
 	values := map[string]string{}
 	//ekuma:bounded-loop parses host locale configuration file and checks 3 fixed env keys
+	//ekuma:bounded-stdlib reads host locale config once via sync.Once
 	for line := range strings.SplitSeq(config, "\n") {
 		//ekuma:bounded-stdlib trims host config locale string
 		line = strings.TrimSpace(line)

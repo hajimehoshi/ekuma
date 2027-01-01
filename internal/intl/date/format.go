@@ -647,6 +647,7 @@ func dayPeriodRulesOf(t locale.Tag) []dayPeriodRule {
 		if v, ok := cldr.DayPeriodRules.Lookup(l); ok {
 			var rules []dayPeriodRule
 			//ekuma:bounded-loop walks resolved available CLDR locale subtags and parses fixed CLDR day period rules
+			//ekuma:bounded-stdlib v is a fixed CLDR day-period rule table entry
 			for r := range strings.SplitSeq(v, ";") {
 				//ekuma:bounded-stdlib r is a CLDR day-period rule string
 				f := strings.Fields(r)

@@ -76,6 +76,15 @@ func (b *ComparisonBudget) Charge(poller poll.Poller, n int) {
 	}
 }
 
+// Flush charges accumulated sub-interval work to poller and resets the budget.
+func (b *ComparisonBudget) Flush(poller poll.Poller) {
+	bytes := b.bytes
+	b.bytes = 0
+	if bytes > 0 {
+		poll.Work(poller, bytes)
+	}
+}
+
 // SameValueZero compares two values, checking for interruption during long comparisons.
 func (b *ComparisonBudget) SameValueZero(poller poll.Poller, a, other Value) bool {
 	if a.o == other.o || a.o == nil || other.o == nil || a.o.kind != other.o.kind {
@@ -214,6 +223,7 @@ func CompareBigInts(p poll.Poller, x, y *big.Int) int {
 func compareBigInts[P poll.Mode](p P, x, y *big.Int) int {
 	a, b := x.Bits(), y.Bits()
 	if !poll.Enabled[P]() || len(a) != len(b) || x.Sign() != y.Sign() {
+		//ekuma:bounded-stdlib unpolled mode or O(1) sign/length mismatch
 		return x.Cmp(y)
 	}
 	const wordBytes = bits.UintSize / 8
@@ -222,6 +232,7 @@ func compareBigInts[P poll.Mode](p P, x, y *big.Int) int {
 		if bytes := len(a) * wordBytes; bytes >= poll.WorkThreshold {
 			poll.Work(p, bytes)
 		}
+		//ekuma:bounded-chunk operands <= poll.Interval bytes
 		return x.Cmp(y)
 	}
 	var scanned int

@@ -86,6 +86,7 @@ func (cx *ExecutionContext) fromSignedWords(z []big.Word) heap.Value {
 	}
 	cx.FinishPollAt(int64(len(z)))
 	z = z[:n]
+	//ekuma:bounded-stdlib z[:n] is trimmed to the highest non-zero word so nat.norm is O(1)
 	r := new(big.Int).SetBits(z)
 	if words.negative {
 		r.Neg(r)

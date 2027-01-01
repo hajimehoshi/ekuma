@@ -541,7 +541,9 @@ func checkBoundedOpsPkg(p *checkedPackage, dirs *directiveIndex, chunkAcc *chunk
 			"ToLower": true, "ToUpper": true, "ToValidUTF8": true,
 			"Repeat": true, "Replace": true, "ReplaceAll": true,
 			"Split": true, "SplitN": true, "SplitAfter": true, "SplitAfterN": true,
-			"Fields": true, "FieldsFunc": true, "Join": true, "Clone": true, "Map": true,
+			"SplitSeq": true, "SplitAfterSeq": true, "Lines": true,
+			"Fields": true, "FieldsFunc": true, "FieldsSeq": true, "FieldsFuncSeq": true,
+			"Join": true, "Clone": true, "Map": true,
 			"Trim": true, "TrimSpace": true, "TrimLeft": true, "TrimRight": true,
 			"TrimFunc": true, "TrimLeftFunc": true, "TrimRightFunc": true,
 			"TrimPrefix": true, "TrimSuffix": true,
@@ -553,7 +555,9 @@ func checkBoundedOpsPkg(p *checkedPackage, dirs *directiveIndex, chunkAcc *chunk
 			"Cut": true, "CutPrefix": true, "CutSuffix": true,
 			"HasPrefix": true, "HasSuffix": true, "EqualFold": true,
 			"Repeat": true, "Replace": true, "ReplaceAll": true,
-			"Split": true, "SplitN": true, "Join": true, "Fields": true, "FieldsFunc": true,
+			"Split": true, "SplitN": true, "SplitAfter": true, "SplitAfterN": true,
+			"SplitSeq": true, "SplitAfterSeq": true, "Lines": true,
+			"Join": true, "Fields": true, "FieldsFunc": true, "FieldsSeq": true, "FieldsFuncSeq": true,
 			"ToLower": true, "ToUpper": true, "Equal": true, "Compare": true, "Clone": true,
 			"Trim": true, "TrimSpace": true, "TrimLeft": true, "TrimRight": true,
 			"TrimFunc": true, "TrimLeftFunc": true, "TrimRightFunc": true,
@@ -584,6 +588,7 @@ func checkBoundedOpsPkg(p *checkedPackage, dirs *directiveIndex, chunkAcc *chunk
 			"Lsh": true, "Rsh": true, "Mul": true, "Quo": true, "Rem": true, "QuoRem": true,
 			"Div": true, "Mod": true, "Exp": true, "And": true, "Or": true, "Xor": true, "AndNot": true,
 			"Text": true, "SetString": true,
+			"Cmp": true, "CmpAbs": true, "SetBits": true, "TrailingZeroBits": true,
 		},
 	}
 
@@ -4212,8 +4217,30 @@ func Appendf(b []byte, format string, a ...any) []byte { return b }
 func Itoa(i int) string { return "" }
 func QuoteRune(r rune) string { return "" }
 `,
+		"bytes": `package bytes
+func SplitAfter(s, sep []byte) [][]byte { return nil }
+func SplitAfterN(s, sep []byte, n int) [][]byte { return nil }
+func SplitSeq(s, sep []byte) func(func([]byte) bool) { return nil }
+func SplitAfterSeq(s, sep []byte) func(func([]byte) bool) { return nil }
+func FieldsSeq(s []byte) func(func([]byte) bool) { return nil }
+func FieldsFuncSeq(s []byte, f func(rune) bool) func(func([]byte) bool) { return nil }
+func Lines(s []byte) func(func([]byte) bool) { return nil }
+`,
+		"math/big": `package big
+type Word uint
+type Int struct{}
+func (x *Int) Cmp(y *Int) int { return 0 }
+func (x *Int) CmpAbs(y *Int) int { return 0 }
+func (z *Int) SetBits(abs []Word) *Int { return z }
+func (x *Int) TrailingZeroBits() uint { return 0 }
+`,
 		"strings": `package strings
 func Compare(a, b string) int { return 0 }
+func SplitSeq(s, sep string) func(func(string) bool) { return nil }
+func SplitAfterSeq(s, sep string) func(func(string) bool) { return nil }
+func FieldsSeq(s string) func(func(string) bool) { return nil }
+func FieldsFuncSeq(s string, f func(rune) bool) func(func(string) bool) { return nil }
+func Lines(s string) func(func(string) bool) { return nil }
 `,
 		modulePath + "/internal/wtf8": `package wtf8
 type String string
@@ -4562,4 +4589,38 @@ func f(a, b string, n, m int) bool {
 			t.Errorf("expected 0 errors, got %v", errs)
 		}
 	})
+}
+
+func TestBoundedBigIntAndSeqStdlibCallsUnit(t *testing.T) {
+	t.Parallel()
+
+	cp, dirs := newUnitCheckedPkg(t, modulePath+"/internal/testpkg", `package testpkg
+import (
+	"bytes"
+	"math/big"
+	"strings"
+)
+func f(x, y *big.Int, words []big.Word, s string, b []byte) {
+	_ = x.Cmp(y)
+	_ = x.CmpAbs(y)
+	_ = x.SetBits(words)
+	_ = x.TrailingZeroBits()
+	for range strings.SplitSeq(s, "-") {}
+	for range strings.SplitAfterSeq(s, "-") {}
+	for range strings.FieldsSeq(s) {}
+	for range strings.FieldsFuncSeq(s, func(r rune) bool { return r == ' ' }) {}
+	for range strings.Lines(s) {}
+	_ = bytes.SplitAfter(b, []byte("-"))
+	_ = bytes.SplitAfterN(b, []byte("-"), 2)
+	for range bytes.SplitSeq(b, []byte("-")) {}
+	for range bytes.SplitAfterSeq(b, []byte("-")) {}
+	for range bytes.FieldsSeq(b) {}
+	for range bytes.FieldsFuncSeq(b, func(r rune) bool { return r == ' ' }) {}
+	for range bytes.Lines(b) {}
+}
+`)
+	errs := checkBoundedBulkStdlibCallsPkg(&cp, dirs, nil)
+	if len(errs) != 16 {
+		t.Errorf("expected 16 errors for unannotated big.Int and Seq/SplitAfter calls, got %d: %v", len(errs), errs)
+	}
 }

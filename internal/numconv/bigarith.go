@@ -153,7 +153,7 @@ func LshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 	}
 	pacer.Flush(poller)
 	out[len(out)-1] = carry
-	z.SetBits(out)
+	SetBitsBigInt(poller, z, out)
 	if negative {
 		z.Neg(z)
 	}
@@ -207,7 +207,7 @@ func RshBigInt(poller poll.Poller, z, x *big.Int, n uint) *big.Int {
 	}
 	pacer.Flush(poller)
 	out[len(words)] = big.Word(carry)
-	z.SetBits(out)
+	SetBitsBigInt(poller, z, out)
 	if negative {
 		z.Neg(z)
 	}
@@ -237,6 +237,7 @@ func ExpBigInt(poller poll.Poller, r, a *big.Int, n int64) {
 		}
 	}
 	neg := cur.Sign() < 0
+	//ekuma:bounded-stdlib cur.Bits() is already normalized so nat.norm is O(1)
 	r.SetBits(cur.Bits())
 	if neg {
 		r.Neg(r)
@@ -271,6 +272,7 @@ func cmpAbs(poller poll.Poller, x, y *big.Int) int {
 		if bytes := len(xw) * (bits.UintSize / 8); bytes >= poll.WorkThreshold {
 			poll.Work(poller, bytes)
 		}
+		//ekuma:bounded-stdlib both operands <= arithLeafWords
 		return x.CmpAbs(y)
 	}
 	var pacer poll.Pacer
@@ -322,6 +324,7 @@ func setBigInt(poller poll.Poller, dst, src *big.Int) *big.Int {
 	neg := src.Sign() < 0
 	out := poll.MakeSlice[big.Word](poller, len(sw))
 	poll.Copy(poller, out, sw)
+	//ekuma:bounded-stdlib out is copied from normalized src.Bits() so nat.norm is O(1)
 	dst.SetBits(out)
 	if neg {
 		dst.Neg(dst)
@@ -393,6 +396,7 @@ func addSigned(poller poll.Poller, z, x, y *big.Int, ySign int) *big.Int {
 	}
 	if sx == ySign {
 		words := addAbsWords(poller, x.Bits(), y.Bits())
+		//ekuma:bounded-stdlib addAbsWords returns a normalized word slice so nat.norm is O(1)
 		z.SetBits(words)
 		if sx < 0 {
 			z.Neg(z)
@@ -405,6 +409,7 @@ func addSigned(poller poll.Poller, z, x, y *big.Int, ySign int) *big.Int {
 	}
 	if c > 0 {
 		words := subAbsWords(poller, x.Bits(), y.Bits())
+		//ekuma:bounded-stdlib subAbsWords returns a normalized word slice so nat.norm is O(1)
 		z.SetBits(words)
 		if sx < 0 {
 			z.Neg(z)
@@ -412,6 +417,7 @@ func addSigned(poller poll.Poller, z, x, y *big.Int, ySign int) *big.Int {
 		return z
 	}
 	words := subAbsWords(poller, y.Bits(), x.Bits())
+	//ekuma:bounded-stdlib subAbsWords returns a normalized word slice so nat.norm is O(1)
 	z.SetBits(words)
 	if ySign < 0 {
 		z.Neg(z)
@@ -441,21 +447,41 @@ func subBigInt(poller poll.Poller, z, x, y *big.Int) *big.Int {
 	return addSigned(poller, z, x, y, -y.Sign())
 }
 
+// trimZeroWords strips trailing zero words from words, polling poller for long runs of zeros.
+func trimZeroWords(poller poll.Poller, words []big.Word) []big.Word {
+	i := len(words)
+	var pacer poll.Pacer
+	for i > 0 && words[i-1] == 0 {
+		pacer.Step(poller)
+		i--
+	}
+	pacer.Flush(poller)
+	return words[:i]
+}
+
+// SetBitsBigInt sets z to the non-negative integer of words, trimming trailing zero words with polling.
+func SetBitsBigInt(poller poll.Poller, z *big.Int, words []big.Word) *big.Int {
+	//ekuma:bounded-stdlib trailing zero words trimmed by trimZeroWords so nat.norm is O(1)
+	return z.SetBits(trimZeroWords(poller, words))
+}
+
 // absOf returns the absolute value of x, which shares the magnitude of x.
 func absOf(x *big.Int) *big.Int {
+	//ekuma:bounded-stdlib x.Bits() is already normalized so nat.norm is O(1)
 	return new(big.Int).SetBits(x.Bits())
 }
 
 // lowWords returns the integer of the n lowest words of the non-negative x, which shares them.
-func lowWords(x *big.Int, n int) *big.Int {
+func lowWords(poller poll.Poller, x *big.Int, n int) *big.Int {
 	w := x.Bits()
-	return new(big.Int).SetBits(w[:min(n, len(w))])
+	return SetBitsBigInt(poller, new(big.Int), w[:min(n, len(w))])
 }
 
 // highWords returns the integer of the words of the non-negative x above the n lowest ones,
 // which shares them.
 func highWords(x *big.Int, n int) *big.Int {
 	w := x.Bits()
+	//ekuma:bounded-stdlib suffix of normalized x.Bits() has non-zero top word so nat.norm is O(1)
 	return new(big.Int).SetBits(w[min(n, len(w)):])
 }
 
@@ -479,7 +505,7 @@ func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 		poller.Poll()
 	}
 	k := nx / 2
-	x0, x1 := lowWords(x, k), highWords(x, k)
+	x0, x1 := lowWords(poller, x, k), highWords(x, k)
 	shift := uint(k * bits.UintSize)
 	if ny <= k {
 		// x1 y 2^shift + x0 y.
@@ -488,7 +514,7 @@ func mulAbs(poller poll.Poller, x, y *big.Int) *big.Int {
 		return addBigInt(poller, z, z, mulAbs(poller, x0, y))
 	}
 	// Karatsuba: z2 2^(2 shift) + (z1 - z2 - z0) 2^shift + z0.
-	y0, y1 := lowWords(y, k), highWords(y, k)
+	y0, y1 := lowWords(poller, y, k), highWords(y, k)
 	z0 := mulAbs(poller, x0, y0)
 	z2 := mulAbs(poller, x1, y1)
 	z1 := mulAbs(poller, addBigInt(poller, new(big.Int), x0, x1), addBigInt(poller, new(big.Int), y0, y1))
@@ -586,7 +612,7 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 			LshBigInt(poller, r, r, c)
 		}
 		//ekuma:bounded-alloc loop calls poller.Poll() unconditionally every iteration
-		addBigInt(poller, r, r, new(big.Int).SetBits(xw[lo:hi]))
+		addBigInt(poller, r, r, SetBitsBigInt(poller, new(big.Int), xw[lo:hi]))
 		var q *big.Int
 		if recip == nil {
 			//ekuma:bounded-stdlib divisor <= arithLeafWords and dividend combines a smaller remainder and at most arithLeafWords words
@@ -598,7 +624,7 @@ func quoRemAbs(poller poll.Poller, x, y, recip *big.Int) (*big.Int, *big.Int) {
 		poll.Copy(poller, qw[lo:hi], q.Bits())
 		hi = lo
 	}
-	return new(big.Int).SetBits(qw), r
+	return SetBitsBigInt(poller, new(big.Int), qw), r
 }
 
 // quoRemRecip returns the quotient and the remainder of n / y for the non-negative n below

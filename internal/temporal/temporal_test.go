@@ -977,3 +977,32 @@ func TestParseInvalidErrorBounded(t *testing.T) {
 		})
 	}
 }
+
+func TestIsAnnotationValuePolls(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want bool
+	}{
+		{in: "", want: false},
+		{in: "-", want: false},
+		{in: "-a", want: false},
+		{in: "a-", want: false},
+		{in: "a--b", want: false},
+		{in: "a_b", want: false},
+		{in: "a", want: true},
+		{in: "a1-b2-c3", want: true},
+	} {
+		if got := temporal.IsAnnotationValue(nil, tc.in); got != tc.want {
+			t.Errorf("IsAnnotationValue(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+
+	long := strings.Repeat("a1-", poll.Interval/2) + "z"
+	var polls int
+	if !temporal.IsAnnotationValue(poll.Func(func() { polls++ }), long) {
+		t.Error("IsAnnotationValue(long) = false, want true")
+	}
+	if polls == 0 {
+		t.Error("IsAnnotationValue on long string did not poll")
+	}
+}

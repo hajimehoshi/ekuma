@@ -201,12 +201,12 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 		}
 	}
 	if !signed {
-		return new(big.Int).SetBits(out)
+		return numconv.SetBitsBigInt(cx, new(big.Int), out)
 	}
 	signWord := limits.NarrowInt((width - 1) / bits.UintSize)
 	signBit := big.Word(1) << uint((width-1)%bits.UintSize)
 	if len(out) <= signWord || out[signWord]&signBit == 0 {
-		return new(big.Int).SetBits(out)
+		return numconv.SetBitsBigInt(cx, new(big.Int), out)
 	}
 	// Negative result: -(2^width - out). Passing len(out) <= signWord guarantees len(out) == nWords.
 	carry := uint(1)
@@ -218,7 +218,7 @@ func truncateBigIntBits(cx *engine.ExecutionContext, i *big.Int, width int64, si
 	}
 	cx.FinishPollAt(int64(nWords))
 	out[nWords-1] &= topMask
-	r := new(big.Int).SetBits(out)
+	r := numconv.SetBitsBigInt(cx, new(big.Int), out)
 	return r.Neg(r)
 }
 

@@ -95,6 +95,7 @@ func (cx *ExecutionContext) HostBigInt(x *big.Int, overflow OverflowMode) heap.V
 	}
 	dst := poll.MakeSlice[big.Word](cx, len(words))
 	poll.Copy(cx, dst, words)
+	//ekuma:bounded-stdlib dst is copied from normalized x.Bits() so nat.norm is O(1)
 	z := new(big.Int).SetBits(dst)
 	if x.Sign() < 0 {
 		z.Neg(z)

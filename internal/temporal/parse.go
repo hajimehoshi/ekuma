@@ -662,7 +662,7 @@ func parseGoal(poller poll.Poller, pacer *poll.Pacer, s string, goal goal) (pars
 func ParseISODateTime(poller poll.Poller, s string, goals ...goal) (parseResult, error) {
 	var pacer poll.Pacer
 	defer pacer.Flush(poller)
-	//ekuma:bounded-loop iterates fixed small grammar goal list (at most 5 goals)
+	//ekuma:bounded-loop iterates fixed small grammar goal list (at most 6 goals)
 	for _, g := range goals {
 		r, ok, err := parseGoal(poller, &pacer, s, g)
 		if err != nil {
@@ -744,25 +744,28 @@ func IsOffsetWithoutSubMinutes(s string) bool {
 
 // IsAnnotationValue reports whether s is an AnnotationValue. poller is as for [ParseISODateTime].
 func IsAnnotationValue(poller poll.Poller, s string) bool {
+	if s == "" {
+		return false
+	}
 	var pacer poll.Pacer
 	defer pacer.Flush(poller)
-	p := scanner{
-		poll:  poller,
-		pacer: &pacer,
-	}
-	for part := range strings.SplitSeq(s, "-") {
-		p.step()
-		if part == "" {
-			return false
-		}
-		for i := 0; i < len(part); i++ {
-			p.step()
-			if !isAlpha(part[i]) && !isDigit(part[i]) {
+	partLen := 0
+	for i := range len(s) {
+		pacer.Step(poller)
+		c := s[i]
+		if c == '-' {
+			if partLen == 0 {
 				return false
 			}
+			partLen = 0
+			continue
 		}
+		if !isAlpha(c) && !isDigit(c) {
+			return false
+		}
+		partLen++
 	}
-	return true
+	return partLen > 0
 }
 
 // ParseTemporalDurationString implements ParseTemporalDurationString, without the creation of
