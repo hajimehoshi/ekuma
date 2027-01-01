@@ -692,3 +692,62 @@ func TestIndexMapPreservesCurPeakDuringIncrementalCompaction(t *testing.T) {
 	}
 	runtime.KeepAlive(oldWaiters[:survivors])
 }
+
+func TestGCCyclesElapsedAtWrapAndUnderflow(t *testing.T) {
+	tests := []struct {
+		name      string
+		lastEpoch uint32
+		curEpoch  uint32
+		want      bool
+	}{
+		{
+			name:      "same epoch",
+			lastEpoch: 10,
+			curEpoch:  10,
+			want:      false,
+		},
+		{
+			name:      "one cycle elapsed",
+			lastEpoch: 10,
+			curEpoch:  11,
+			want:      false,
+		},
+		{
+			name:      "two cycles elapsed",
+			lastEpoch: 10,
+			curEpoch:  12,
+			want:      true,
+		},
+		{
+			name:      "stale curEpoch",
+			lastEpoch: 10,
+			curEpoch:  9,
+			want:      false,
+		},
+		{
+			name:      "wraparound one cycle",
+			lastEpoch: math.MaxUint32,
+			curEpoch:  0,
+			want:      false,
+		},
+		{
+			name:      "wraparound two cycles",
+			lastEpoch: math.MaxUint32,
+			curEpoch:  1,
+			want:      true,
+		},
+		{
+			name:      "wraparound stale snapshot",
+			lastEpoch: 0,
+			curEpoch:  math.MaxUint32,
+			want:      false,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := waiterlist.GCCyclesElapsedAt(tc.lastEpoch, tc.curEpoch); got != tc.want {
+				t.Errorf("GCCyclesElapsedAt(%d, %d) = %t, want %t", tc.lastEpoch, tc.curEpoch, got, tc.want)
+			}
+		})
+	}
+}

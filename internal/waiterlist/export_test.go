@@ -40,3 +40,8 @@ func (s *Lists[T]) ListEntriesLen(index int) int {
 	}
 	return l.count
 }
+
+// GCCyclesElapsedAt reports whether at least two GC cycles elapsed between lastEpoch and curEpoch.
+func GCCyclesElapsedAt(lastEpoch, curEpoch uint32) bool {
+	return gcCyclesElapsedAt(lastEpoch, curEpoch)
+}

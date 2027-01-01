@@ -51,6 +51,10 @@ func currentGCEpochLocked() uint32 {
 	return ep
 }
 
+func gcCyclesElapsedAt(lastEpoch, curEpoch uint32) bool {
+	return int32(curEpoch-lastEpoch) >= 2
+}
+
 const (
 	// minFullSweep is half the smallest number of additions at which Add starts a sweep pass.
 	minFullSweep = 32
@@ -290,7 +294,7 @@ func (s *Lists[T]) maybeStartSweep(checkPeriodic bool) {
 	if s.addsSinceSweep < threshold {
 		return
 	}
-	if ep := currentGCEpoch(); ep-s.lastSweepEpoch >= 2 {
+	if ep := currentGCEpoch(); gcCyclesElapsedAt(s.lastSweepEpoch, ep) {
 		s.startSweepPass()
 	} else {
 		s.addsSinceSweep = threshold - minFullSweep

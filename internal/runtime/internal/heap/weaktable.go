@@ -118,7 +118,7 @@ func currentGCEpochLocked() uint32 {
 // gcCyclesElapsedAt reports whether at least two completed GC cycles have elapsed between
 // lastEpoch and curEpoch.
 func gcCyclesElapsedAt(lastEpoch, curEpoch uint32) bool {
-	return curEpoch-lastEpoch >= 2
+	return int32(curEpoch-lastEpoch) >= 2
 }
 
 // gcCyclesElapsed reports whether at least two completed GC cycles have elapsed since lastEpoch,

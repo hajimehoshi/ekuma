@@ -100,7 +100,7 @@ func (l *WeakList[T]) AddWith(p poll.Poller, v *T, keep func(*T, int) bool) int 
 	l.addsSinceSweep++
 	if cap(l.slots) > weakListMinShrink &&
 		(l.active <= cap(l.slots)/4 || l.addsSinceSweep >= max(weakListMinShrink, len(l.slots)/4)) {
-		if ep := currentGCEpoch(); ep-l.sweepEpoch >= 2 {
+		if ep := currentGCEpoch(); int32(ep-l.sweepEpoch) >= 2 {
 			l.sweep(p, ep, keep)
 		}
 	}
@@ -115,7 +115,7 @@ func (l *WeakList[T]) AddWith(p poll.Poller, v *T, keep func(*T, int) bool) int 
 	}
 	if len(l.slots) == cap(l.slots) {
 		if cap(l.slots) > 0 {
-			if ep := currentGCEpoch(); ep-l.sweepEpoch >= 2 {
+			if ep := currentGCEpoch(); int32(ep-l.sweepEpoch) >= 2 {
 				l.sweep(p, ep, keep)
 			}
 		}
@@ -200,7 +200,7 @@ func (l *WeakList[T]) HasLive(p poll.Poller, keep func(*T, int) bool) bool {
 		return false
 	}
 	ep := currentGCEpoch()
-	if ep-l.sweepEpoch >= 2 || (cap(l.slots) > weakListMinShrink && l.active <= cap(l.slots)/4) {
+	if int32(ep-l.sweepEpoch) >= 2 || (cap(l.slots) > weakListMinShrink && l.active <= cap(l.slots)/4) {
 		l.sweep(p, ep, keep)
 	}
 	return l.active > 0
