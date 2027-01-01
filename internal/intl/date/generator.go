@@ -6,6 +6,7 @@ package date
 import (
 	"math/bits"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -414,7 +415,11 @@ func (g *generator) bestAppending(req *skeleton, mask int, usesJ bool, opts matc
 			if format == "" {
 				format = "{0} ├{2}: {1}┤"
 			}
-			result = substituteMessage(format, result, tmp, pattern{{lit: g.fieldNames[top]}})
+			name := g.fieldNames[top]
+			if name == "" {
+				name = "F" + strconv.Itoa(top)
+			}
+			result = substituteMessage(format, result, tmp, pattern{{lit: name}})
 		}
 		last = info.missing
 	}

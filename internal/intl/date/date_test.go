@@ -1564,6 +1564,21 @@ func TestStyleNumbersOverrides(t *testing.T) {
 	}
 }
 
+func TestAppendFractionalSecondFallbackName(t *testing.T) {
+	f := date.NewFormat("en-US", "gregory", "h12", "latn", date.Components{
+		Hour:                   "numeric",
+		FractionalSecondDigits: 3,
+		TimeZoneName:           "short",
+	})
+	fm := date.NewFormatter(f, "latn", temporal.UTC)
+	ts := time.Date(1970, 1, 1, 0, 0, 0, 789e6, time.UTC).UnixMilli()
+	got := join(fm.Format(ts, false))
+	want := "12 AM UTC ├F14: 789┤"
+	if got != want {
+		t.Errorf("Format = %q, want %q", got, want)
+	}
+}
+
 func BenchmarkDateFormatGMT(b *testing.B) {
 	epoch := time.Date(2024, 7, 1, 12, 0, 0, 0, time.UTC).UnixMilli()
 	ny := zone(b, "America/New_York")
