@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/hajimehoshi/ekuma/internal/builtin"
+	"github.com/hajimehoshi/ekuma/internal/builtin/intl"
+	"github.com/hajimehoshi/ekuma/internal/poll"
 	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 	"github.com/hajimehoshi/ekuma/internal/runtime/value"
 	"github.com/hajimehoshi/ekuma/internal/wtf8"
@@ -107,5 +109,47 @@ func TestIntlLocaleKeywordMergePolls(t *testing.T) {
 	})
 	if _, err := cx.HostCall(runFn, value.Undefined, nil); !errors.Is(err, cause) {
 		t.Errorf("interrupted Intl.Locale error = %v, want %v", err, cause)
+	}
+}
+
+func TestASCIILowerResidualWorkPolls(t *testing.T) {
+	t.Parallel()
+
+	const chunk = 1024
+	const iters = poll.Interval/chunk + 8
+	cases := []struct {
+		name  string
+		input string
+	}{
+		{
+			name:  "non-ASCII early exit",
+			input: strings.Repeat("a", chunk-1) + "\u00e9",
+		},
+		{
+			name:  "all lowercase ASCII",
+			input: strings.Repeat("a", chunk),
+		},
+		{
+			name:  "uppercase ASCII",
+			input: "A" + strings.Repeat("a", chunk-1),
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cause := errors.New("ascii-lower-stop")
+			cx, _ := engine.NewExecutionContext(nil)
+			runFn := cx.NewFunction("run", func(cx *engine.ExecutionContext, _ value.Value, _ []value.Value) value.Value {
+				cx.Interrupt(cause)
+				for range iters {
+					_, _ = intl.ASCIILowerForTest(cx, tc.input)
+				}
+				return value.Undefined
+			})
+			if _, err := cx.HostCall(runFn, value.Undefined, nil); !errors.Is(err, cause) {
+				t.Errorf("repeated sub-interval asciiLower(%s) error = %v, want %v", tc.name, err, cause)
+			}
+		})
 	}
 }

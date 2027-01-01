@@ -6,7 +6,14 @@ package intl
 import (
 	"github.com/hajimehoshi/ekuma/internal/intl/locale"
 	"github.com/hajimehoshi/ekuma/internal/limits"
+	"github.com/hajimehoshi/ekuma/internal/runtime/engine"
 )
+
+// ASCIILowerForTest exposes asciiLower for tests.
+func ASCIILowerForTest(cx *engine.ExecutionContext, s string) (string, bool) {
+	bs, ok := asciiLower(cx, s)
+	return bs.Str, ok
+}
 
 // SetMaxStringLengthForTest overrides the string length limit for testing and returns a
 // function that restores the previous limit.

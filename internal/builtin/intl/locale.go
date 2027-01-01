@@ -23,6 +23,7 @@ type localeData struct {
 }
 
 func newLocaleData(cx *engine.ExecutionContext, t locale.Tag) *localeData {
+	t = t.Canonicalize(cx)
 	checkStringLength(cx, t.StringLen(cx))
 	str := t.String(cx)
 	// Canonicalization and options can drop most of the input. Rebuild the
@@ -61,6 +62,7 @@ func asciiLower(cx *engine.ExecutionContext, s string) (wtf8.BackedString, bool)
 		for j := i; j < end; j++ {
 			c := s[j]
 			if c >= 0x80 {
+				poll.Work(cx, j-i+1)
 				return wtf8.BackedString{}, false
 			}
 			if firstUpper < 0 && 'A' <= c && c <= 'Z' {
@@ -69,6 +71,8 @@ func asciiLower(cx *engine.ExecutionContext, s string) (wtf8.BackedString, bool)
 		}
 		if end < len(s) {
 			cx.Poll()
+		} else {
+			poll.Work(cx, end-i)
 		}
 		i = end
 	}
@@ -111,6 +115,8 @@ func asciiLower(cx *engine.ExecutionContext, s string) (wtf8.BackedString, bool)
 		}
 		if end < len(s) {
 			cx.Poll()
+		} else {
+			poll.Work(cx, end-i)
 		}
 		i = end
 	}
@@ -305,7 +311,7 @@ func newLocale(cx *engine.ExecutionContext, this value.Value, args []value.Value
 		}
 		pacer.Flush(cx)
 	}
-	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t.Canonicalize(cx))))
+	return value.ObjectValue(cx.NewIntlObject(proto, newLocaleData(cx, t)))
 }
 
 // localeFromTag returns a new Intl.Locale for t.
