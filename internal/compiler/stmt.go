@@ -100,6 +100,7 @@ func (f *fn) initBinding(n ast.Node, name string, src int32) {
 
 func (f *fn) varDecl(n *ast.VarDecl) {
 	for i := range n.Decls {
+		f.maybePollCheckpoint()
 		d := &n.Decls[i]
 		id, isID := d.Target.(*ast.Identifier)
 		if isID && f.isArgsAlias(id.Name) {
@@ -1312,6 +1313,7 @@ func (f *fn) switchStmt(s *ast.SwitchStmt, labels []string) {
 			def = i
 			continue
 		}
+		f.maybePollCheckpoint()
 		mark := f.top
 		if k, isNum := numberLit(cs.Test); isNum {
 			jumps[i] = f.emit(bytecode.OpJumpNotSNeK, 0, d, f.constNum(k))
@@ -1329,6 +1331,7 @@ func (f *fn) switchStmt(s *ast.SwitchStmt, labels []string) {
 		} else {
 			f.patch(jumps[i])
 		}
+		f.maybePollCheckpoint()
 		f.stmts(s.Cases[i].Body)
 	}
 	if miss >= 0 {

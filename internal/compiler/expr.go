@@ -282,6 +282,7 @@ func (f *fn) exprNew(e ast.Expr) int32 {
 func (f *fn) cond(n *ast.CondExpr, dst int32, fresh bool) {
 	var ends []int
 	for {
+		f.maybePollCheckpoint()
 		if fresh {
 			if t, ok := n.Test.(*ast.Identifier); ok {
 				// Reading a local variable twice is reading it once, so x ? x : y is x || y.
@@ -333,6 +334,7 @@ func (f *fn) effect(e ast.Expr) {
 	case *ast.SequenceExpr:
 		for _, x := range e.Exprs {
 			f.c.step()
+			f.maybePollCheckpoint()
 			f.effect(x)
 		}
 	case *ast.Identifier:
@@ -439,6 +441,7 @@ func (f *fn) exprInto(e ast.Expr, dst int32, fresh bool) {
 	case *ast.SequenceExpr:
 		for i, x := range e.Exprs {
 			f.c.step()
+			f.maybePollCheckpoint()
 			if i < len(e.Exprs)-1 {
 				f.effect(x)
 			} else {
@@ -551,6 +554,7 @@ func (f *fn) binaryChain(n *ast.BinaryExpr, dst int32) {
 	leftMark := min(mark, acc)
 	for i, b := range slices.Backward(links) {
 		f.c.step()
+		f.maybePollCheckpoint()
 		out := acc
 		if i == 0 {
 			out = dst
@@ -861,6 +865,7 @@ func (f *fn) logical(n *ast.LogicalExpr, dst int32) {
 	}
 	f.expr(cur, dst)
 	for _, l := range slices.Backward(links) {
+		f.maybePollCheckpoint()
 
 		var skip int
 		switch l.Op {
@@ -1039,6 +1044,7 @@ func (f *fn) jumpIfFalse(e ast.Expr) jumps {
 			}
 			no := f.jumpIfFalse(cur)
 			for _, right := range slices.Backward(rights) {
+				f.maybePollCheckpoint()
 				no = no.join(f.c.poll, f.jumpIfFalse(right))
 			}
 			return no
@@ -1056,8 +1062,10 @@ func (f *fn) jumpIfFalse(e ast.Expr) jumps {
 			}
 			yes := f.jumpIfTrue(cur)
 			for i := len(rights) - 1; i >= 1; i-- {
+				f.maybePollCheckpoint()
 				yes = yes.join(f.c.poll, f.jumpIfTrue(rights[i]))
 			}
+			f.maybePollCheckpoint()
 			no := f.jumpIfFalse(rights[0])
 			f.patchJumps(yes)
 			return no
@@ -1117,8 +1125,10 @@ func (f *fn) loopBack(e ast.Expr, top int32) {
 			}
 			no := f.jumpIfFalse(cur)
 			for i := len(rights) - 1; i >= 1; i-- {
+				f.maybePollCheckpoint()
 				no = no.join(f.c.poll, f.jumpIfFalse(rights[i]))
 			}
+			f.maybePollCheckpoint()
 			f.loopBack(rights[0], top)
 			f.patchJumps(no)
 			return
@@ -1136,6 +1146,7 @@ func (f *fn) loopBack(e ast.Expr, top int32) {
 			}
 			f.loopBack(cur, top)
 			for _, right := range slices.Backward(rights) {
+				f.maybePollCheckpoint()
 				f.loopBack(right, top)
 			}
 			return
@@ -1186,6 +1197,7 @@ func (f *fn) jumpIfTrue(e ast.Expr) jumps {
 			}
 			yes := f.jumpIfTrue(cur)
 			for _, right := range slices.Backward(rights) {
+				f.maybePollCheckpoint()
 				yes = yes.join(f.c.poll, f.jumpIfTrue(right))
 			}
 			return yes
@@ -1203,8 +1215,10 @@ func (f *fn) jumpIfTrue(e ast.Expr) jumps {
 			}
 			no := f.jumpIfFalse(cur)
 			for i := len(rights) - 1; i >= 1; i-- {
+				f.maybePollCheckpoint()
 				no = no.join(f.c.poll, f.jumpIfFalse(rights[i]))
 			}
+			f.maybePollCheckpoint()
 			yes := f.jumpIfTrue(rights[0])
 			f.patchJumps(no)
 			return yes
@@ -1682,6 +1696,7 @@ func (f *fn) postfixChain(n ast.Expr, dst int32) {
 	}
 	for i := len(links) - 2; i >= 0; i-- {
 		f.c.step()
+		f.maybePollCheckpoint()
 		out := acc
 		if i == 0 {
 			out = dst

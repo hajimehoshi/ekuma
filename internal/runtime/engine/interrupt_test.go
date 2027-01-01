@@ -1396,3 +1396,93 @@ func TestFinalizationRegistryRegisterAllocCharging(t *testing.T) {
 		t.Errorf("FinalizationRegistry.Register interrupt = %v, want cause %v", caught, cause)
 	}
 }
+
+func TestInterruptStraightLineExecQuiet(t *testing.T) {
+	cx := newTestContext(t)
+	engine.SetExecTier(cx, engine.ExecTierQuiet)
+	cause := errors.New("quiet-straightline-stop")
+	stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+		cx.Interrupt(cause)
+		return heap.Undefined
+	})
+	if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
+		t.Fatal(err)
+	}
+	doneKey := cx.Intern("done")
+	src := "var x = 0n, done = false; stop();\n" + strings.Repeat("x = x + 1n;\n", 6000) + "done = true;\n"
+	if _, err := runScript(cx, "quiet-straightline", src); !errors.Is(err, cause) {
+		t.Errorf("execQuiet straight-line error = %v, want %v", err, cause)
+	}
+	v, ok := heap.DiagnosticDataProperty(cx.GlobalObject().Object(), doneKey)
+	if !ok || !v.IsBool() || heap.ToBoolean(v) {
+		t.Errorf("done = %v (ok=%v), want false", v, ok)
+	}
+}
+
+func TestInterruptStraightLineExpressionsAndDeadBranch(t *testing.T) {
+	repeatJoin := func(s, sep string, n int) string {
+		var b strings.Builder
+		b.Grow((len(s) + len(sep)) * n)
+		for i := range n {
+			if i > 0 {
+				b.WriteString(sep)
+			}
+			b.WriteString(s)
+		}
+		return b.String()
+	}
+
+	switchCases := "var done = false; stop(); switch (-1) { " + strings.Repeat("case 1: break; ", 5000) + "} done = true;"
+
+	var deadBranch strings.Builder
+	deadBranch.WriteString("var x = 0, done = false; stop(); while (true) { ")
+	for range 4 {
+		deadBranch.WriteString(strings.Repeat("x = x + 1; ", 1500))
+		deadBranch.WriteString("if (false) continue; ")
+	}
+	deadBranch.WriteString("break; } done = true;")
+
+	testCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "SequenceExpr",
+			src:  "var x = 0, done = false; stop(); (" + repeatJoin("x++", ",", 5000) + "); done = true;",
+		},
+		{
+			name: "BinaryChain",
+			src:  "var o = {a: 1}, x = 1, done = false; stop(); x = " + repeatJoin("o.a", "+", 2500) + "; done = true;",
+		},
+		{
+			name: "SwitchCases",
+			src:  switchCases,
+		},
+		{
+			name: "DeadBranchBackwardJump",
+			src:  deadBranch.String(),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			cx := newTestContext(t)
+			cause := errors.New("expr-stop-" + tc.name)
+			stop := cx.NewFunction("stop", func(cx *engine.ExecutionContext, _ heap.Value, _ []heap.Value) heap.Value {
+				cx.Interrupt(cause)
+				return heap.Undefined
+			})
+			if err := cx.HostSet(cx.GlobalObject(), cx.HostString("stop", engine.PanicOnOverflow), stop); err != nil {
+				t.Fatal(err)
+			}
+			doneKey := cx.Intern("done")
+			if _, err := runScript(cx, tc.name, tc.src); !errors.Is(err, cause) {
+				t.Errorf("%s error = %v, want %v", tc.name, err, cause)
+			}
+			v, ok := heap.DiagnosticDataProperty(cx.GlobalObject().Object(), doneKey)
+			if !ok || !v.IsBool() || heap.ToBoolean(v) {
+				t.Errorf("%s: done = %v (ok=%v), want false", tc.name, v, ok)
+			}
+		})
+	}
+}

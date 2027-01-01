@@ -298,7 +298,7 @@ type fn struct {
 	// firstEmptyObject is the instruction index plus one of the first object literal with no slot hint.
 	firstEmptyObject int32
 
-	// lastPollPC is the PC of the last emitted backward jump or straight-line poll checkpoint.
+	// lastPollPC is the PC of the last emitted straight-line poll checkpoint.
 	lastPollPC int
 
 	upvals []*binding
@@ -1371,9 +1371,6 @@ func (f *fn) jump() int {
 }
 
 func (f *fn) jumpTo(pc int32) {
-	if pc <= f.pc() {
-		f.lastPollPC = int(f.pc()) + 1
-	}
 	f.emit(bytecode.OpJump, pc, 0, 0)
 }
 

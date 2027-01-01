@@ -298,3 +298,123 @@ func TestSealLoopLongIdentPolling(t *testing.T) {
 		t.Error("expected polls during sealLoop with long variable names")
 	}
 }
+
+func TestStraightLinePollCheckpoints(t *testing.T) {
+	countCheckpoints := func(f *bytecode.Func) int {
+		var n int
+		for pc, instr := range f.Code {
+			if instr.Op == bytecode.OpJump && int(instr.A) == pc+1 {
+				n++
+			}
+		}
+		return n
+	}
+
+	repeatJoin := func(s, sep string, n int) string {
+		var b strings.Builder
+		b.Grow((len(s) + len(sep)) * n)
+		for i := range n {
+			if i > 0 {
+				b.WriteString(sep)
+			}
+			b.WriteString(s)
+		}
+		return b.String()
+	}
+
+	var varDecls strings.Builder
+	varDecls.WriteString("function f() { var ")
+	for i := range 5000 {
+		if i > 0 {
+			varDecls.WriteByte(',')
+		}
+		fmt.Fprintf(&varDecls, "v%d = %d", i, i)
+	}
+	varDecls.WriteString("; return v0; }")
+
+	var switchCases strings.Builder
+	switchCases.WriteString("function f(x) { switch (x) { ")
+	for i := range 5000 {
+		fmt.Fprintf(&switchCases, "case %d: ", i)
+	}
+	switchCases.WriteString("return 1; } return 0; }")
+
+	// Dead-branch backward jumps (if (false) continue;) every ~2500 instructions
+	// must not suppress straight-line poll checkpoints on the fallthrough path.
+	var deadBranch strings.Builder
+	deadBranch.WriteString("function f(x, cond) { while (cond) { ")
+	for range 4 {
+		deadBranch.WriteString(strings.Repeat("x = x + 1; ", 1500))
+		deadBranch.WriteString("if (false) continue; ")
+	}
+	deadBranch.WriteString("break; } return x; }")
+
+	testCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "SequenceExprValue",
+			src:  "function f(x) { return (" + repeatJoin("x++", ",", 5000) + "); }",
+		},
+		{
+			name: "SequenceExprEffect",
+			src:  "function f(x) { (" + repeatJoin("x++", ",", 5000) + "); return x; }",
+		},
+		{
+			name: "BinaryChain",
+			src:  "function f(x) { return " + repeatJoin("x.a", "+", 2500) + "; }",
+		},
+		{
+			name: "LogicalValue",
+			src:  "function f(x) { return " + repeatJoin("x.a", "&&", 2500) + "; }",
+		},
+		{
+			name: "LogicalCond",
+			src:  "function f(x) { if (" + repeatJoin("x.a", "&&", 2500) + ") return 1; return 0; }",
+		},
+		{
+			name: "CondExpr",
+			src:  "function f(x) { return " + strings.Repeat("x ? 1 : ", 2500) + "0; }",
+		},
+		{
+			name: "VarDecl",
+			src:  varDecls.String(),
+		},
+		{
+			name: "SwitchCases",
+			src:  switchCases.String(),
+		},
+		{
+			name: "MemberChain",
+			src:  "function f(o, x) { return o" + strings.Repeat("[x + 1]", 2500) + "; }",
+		},
+		{
+			name: "DeadBranchBackwardJump",
+			src:  deadBranch.String(),
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := parser.ParseScript(wtf8.String(tc.src), parser.Options{})
+			if err != nil {
+				t.Fatalf("ParseScript: %v", err)
+			}
+			s, err := compiler.CompileScript(nil, prog, tc.name+".js")
+			if err != nil {
+				t.Fatalf("CompileScript: %v", err)
+			}
+			f := findFunc(s, "f")
+			if f == nil {
+				t.Fatal("function f not found")
+			}
+			if len(f.Code) < 4096 {
+				t.Fatalf("code length = %d, want >= 4096 to exercise straight-line checkpoints", len(f.Code))
+			}
+			if got := countCheckpoints(f); got == 0 {
+				t.Errorf("%s: emitted 0 straight-line poll checkpoints across %d instructions", tc.name, len(f.Code))
+			}
+		})
+	}
+}
