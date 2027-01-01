@@ -1212,6 +1212,13 @@ func ElemsStorageOversized(count, room int) bool {
 	return room > minShrinkElems && count <= room/4
 }
 
+// PollerShrinkOversizedElems shrinks the dense element storage of o when it is oversized.
+func PollerShrinkOversizedElems(p *Poller, o *Object) {
+	if o.elemsOversized() {
+		p.reallocElems(o)
+	}
+}
+
 // reallocElems moves the elements of o to new storage with room for as many elements again.
 func (p *Poller) reallocElems(o *Object) {
 	if o.isPackedInts() {

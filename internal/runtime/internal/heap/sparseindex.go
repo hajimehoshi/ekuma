@@ -309,8 +309,8 @@ func (t *sparseIndexTree[K]) collect(p poll.Poller) []K {
 // sparseIndexCacheSlots is the maximum LRU capacity of sparseIndexCache and largeIndexCache.
 const sparseIndexCacheSlots = 64
 
-// maxIndexCacheTotal bounds the total number of cached large-index entries retained across
-// multiple shapes in largeIndexCache.
+// maxIndexCacheTotal bounds the total number of cached index entries retained across
+// non-largest shapes in sparseIndexCache and largeIndexCache.
 const maxIndexCacheTotal = 1 << 18
 
 type sparseIndexEntry struct {
@@ -451,11 +451,28 @@ func (c *sparseIndexCache) insert(s *Shape, tree sparseIndexTree[uint32]) *spars
 	c.byID[s.id] = int(id)
 	c.count++
 	c.total += tree.length
-	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
-	for c.count > 1 && c.total > maxIndexCacheTotal {
-		c.unlinkAndFree(c.tail)
+	if c.count > 1 && c.total > maxIndexCacheTotal {
+		c.evictExcess()
 	}
 	return &c.entries[id-1]
+}
+
+func (c *sparseIndexCache) maxEntryLen() int {
+	var best int
+	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+	for id := c.head; id != 0; id = c.entries[id-1].next {
+		if n := c.entries[id-1].tree.length; n > best {
+			best = n
+		}
+	}
+	return best
+}
+
+func (c *sparseIndexCache) evictExcess() {
+	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+	for c.count > 1 && c.total-c.maxEntryLen() > maxIndexCacheTotal {
+		c.unlinkAndFree(c.tail)
+	}
 }
 
 func (c *sparseIndexCache) sweepStale() {
@@ -643,10 +660,7 @@ func sparseIndexCacheAdd[P poll.Mode](c *sparseIndexCache, p P, old *Shape, oldC
 	e.count = s.count
 	if c.count > 1 && c.total > maxIndexCacheTotal {
 		c.moveToFront(int32(id))
-		//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
-		for c.count > 1 && c.total > maxIndexCacheTotal {
-			c.unlinkAndFree(c.tail)
-		}
+		c.evictExcess()
 	}
 }
 
@@ -846,11 +860,28 @@ func (c *largeIndexCache) insert(s *Shape, tree sparseIndexTree[int64]) *largeIn
 	c.byID[s.id] = int(id)
 	c.count++
 	c.total += tree.length
-	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
-	for c.count > 1 && c.total > maxIndexCacheTotal {
-		c.unlinkAndFree(c.tail)
+	if c.count > 1 && c.total > maxIndexCacheTotal {
+		c.evictExcess()
 	}
 	return &c.entries[id-1]
+}
+
+func (c *largeIndexCache) maxEntryLen() int {
+	var best int
+	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+	for id := c.head; id != 0; id = c.entries[id-1].next {
+		if n := c.entries[id-1].tree.length; n > best {
+			best = n
+		}
+	}
+	return best
+}
+
+func (c *largeIndexCache) evictExcess() {
+	//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
+	for c.count > 1 && c.total-c.maxEntryLen() > maxIndexCacheTotal {
+		c.unlinkAndFree(c.tail)
+	}
 }
 
 func (c *largeIndexCache) sweepStale() {
@@ -986,10 +1017,7 @@ func largeIndexCacheAdd[P poll.Mode](c *largeIndexCache, p P, old *Shape, oldCou
 	e.count = s.count
 	if c.count > 1 && c.total > maxIndexCacheTotal {
 		c.moveToFront(int32(id))
-		//ekuma:bounded-loop bounded by sparseIndexCacheSlots (64)
-		for c.count > 1 && c.total > maxIndexCacheTotal {
-			c.unlinkAndFree(c.tail)
-		}
+		c.evictExcess()
 	}
 }
 
@@ -1075,21 +1103,30 @@ func RealmMaybeSparsifyElems(r *RealmPart, o *Object) {
 }
 
 func (r *RealmPart) maybeSparsifyElems(o *Object) {
+	r.Space.maybeSparsifyElemsBy(o, 1)
+}
+
+func (sp *Space) maybeSparsifyElemsBy(o *Object, delta uint32) bool {
 	n := o.elemsLen
-	if n >= minSparsifyElems {
-		m := o.ensureMeta()
-		m.deleteTick++
-		mask := uint32(1)<<(bits.Len(uint(n))-5) - 1
-		if m.deleteTick&mask == 0 && r.sparsifyElems(o) {
-			m.deleteTick = 0
-		}
+	if n < minSparsifyElems {
+		return false
 	}
+	m := o.ensureMeta()
+	shift := bits.Len(uint(n)) - 6
+	step := uint32(1) << shift
+	prev := m.deleteTick
+	m.deleteTick += delta
+	if (delta >= step || m.deleteTick>>shift != prev>>shift) && sp.sparsifyElems(o) {
+		m.deleteTick = 0
+		return true
+	}
+	return false
 }
 
 // sparsifyElems moves the non-hole elements of o into o's shape and releases dense elements when
 // o is not exotic and at most one in sparsifyFactor of the slots of dense elements holds an
 // element. It reports whether it sparsified o.
-func (r *RealmPart) sparsifyElems(o *Object) bool {
+func (sp *Space) sparsifyElems(o *Object) bool {
 	if o.flags&objExotic != 0 {
 		return false
 	}
@@ -1097,32 +1134,36 @@ func (r *RealmPart) sparsifyElems(o *Object) bool {
 	threshold := len(elems) / sparsifyFactor
 	live := 0
 	for i, e := range elems {
-		PollerPollAtIndex(&r.Space.Poller, int64(i))
+		PollerPollAtIndex(&sp.Poller, int64(i))
 		if !e.IsHole() {
 			live++
 			if live > threshold {
-				PollerFinishPollAt(&r.Space.Poller, int64(i+1))
+				PollerFinishPollAt(&sp.Poller, int64(i+1))
 				return false
 			}
 		}
 	}
-	PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
+	PollerFinishPollAt(&sp.Poller, int64(len(elems)))
 	elems = o.detachElems()
 	if live > 0 {
-		o.flags |= objSparse
-		if live > PrivateShapeThreshold && !o.shape.private {
-			ObjectMakePrivate(o)
-		}
-		for idx, e := range elems {
-			PollerPollAtIndex(&r.Space.Poller, int64(idx))
-			if !e.IsHole() {
-				SpaceAdd(r.Space, o, RealmIndexName(r, uint32(idx)), e, FlagsData)
-			}
-		}
-		PollerFinishPollAt(&r.Space.Poller, int64(len(elems)))
+		sp.populateSparseElems(o, elems, live)
 	}
 	o.leaveElems(elems)
 	return true
+}
+
+func (sp *Space) populateSparseElems(o *Object, elems []Value, live int) {
+	o.flags |= objSparse
+	if live > PrivateShapeThreshold && !o.shape.private {
+		ObjectMakePrivate(o)
+	}
+	for idx, e := range elems {
+		PollerPollAtIndex(&sp.Poller, int64(idx))
+		if !e.IsHole() {
+			SpaceAdd(sp, o, spaceIndexName(sp, &sp.Poller, uint32(idx)), e, FlagsData)
+		}
+	}
+	PollerFinishPollAt(&sp.Poller, int64(len(elems)))
 }
 
 // RealmAddIndex creates the data property with the array index i on o, which has no such own property.

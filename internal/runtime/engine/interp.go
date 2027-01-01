@@ -1875,7 +1875,7 @@ func (ag *agent) exec(stop int) (result heap.Value, status execStatus) {
 		case bytecode.OpNewArrayK:
 			regs[i.A] = heap.RawObjectValue(heap.RealmNewArrayOfConstants(ag.active.realmPart, fp.Consts()[i.B:i.B+i.C]))
 		case bytecode.OpArrayPush:
-			ag.active.arrayAppend(heap.ValueRawObject(regs[i.A]), regs[i.B], heap.Undefined)
+			ag.active.arrayAppend(heap.ValueRawObject(regs[i.A]), regs[i.B], heap.Undefined, nil)
 			regs = ag.reload(regs, curFr.base, fp)
 		case bytecode.OpArrayHole:
 			ag.active.arrayHole(heap.ValueRawObject(regs[i.A]))

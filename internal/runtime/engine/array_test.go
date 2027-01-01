@@ -1093,3 +1093,162 @@ func TestDenseArrayLimitConsistency(t *testing.T) {
 		t.Errorf("dense array limit consistency = %v, want true", v)
 	}
 }
+
+func TestIteratorRestPlainArrayClosesOnDenseLimit(t *testing.T) {
+	prev := heap.SetMaxValueSliceLen(64)
+	defer heap.SetMaxValueSliceLen(prev)
+
+	cx := newTestContext(t)
+	v, err := runScript(cx, "iter-rest-plain-close", `
+		const iterProto = Object.getPrototypeOf([][Symbol.iterator]());
+		let closed = false;
+		let threwRange = false;
+		iterProto.return = function() {
+			closed = true;
+			return { done: true, value: undefined };
+		};
+		try {
+			// Holey plain array > dense limit forces iteratorRest's plain-array loop.
+			const a = new Array(80);
+			a[0] = "first";
+			a[79] = "last";
+			try {
+				const [, ...rest] = a;
+				void rest;
+			} catch (e) {
+				threwRange = e instanceof RangeError;
+			}
+		} finally {
+			delete iterProto.return;
+		}
+		threwRange && closed;
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	if !v.IsBool() || !heap.ToBoolean(v) {
+		t.Errorf("iteratorRest plain-array dense-limit close = %v, want true", v)
+	}
+}
+
+func TestArraySpreadCapAndShrink(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "spread-cap-shrink", `
+		const custom = new Array(10000).fill("a");
+		custom[Symbol.iterator] = function* () {
+			yield "x";
+			yield "y";
+		};
+		const rCustom = [...custom];
+
+		const shrinking = new Array(10000).fill("b");
+		delete shrinking[1];
+		Object.defineProperty(Array.prototype, 1, {
+			configurable: true,
+			get() {
+				shrinking.length = 2;
+				return "s";
+			},
+		});
+		let rShrinking;
+		try {
+			rShrinking = [...shrinking];
+		} finally {
+			delete Array.prototype[1];
+		}
+		({ rCustom, rShrinking });
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	get := func(name wtf8.String) *heap.Object {
+		return cx.Get(v.Object(), heap.NamedKey(cx.Intern(name))).Object()
+	}
+	for _, tc := range []struct {
+		name string
+		obj  *heap.Object
+	}{
+		{
+			name: "custom",
+			obj:  get("rCustom"),
+		},
+		{
+			name: "shrinking",
+			obj:  get("rShrinking"),
+		},
+	} {
+		if got := heap.ObjectLength(tc.obj); got != 2 {
+			t.Errorf("%s length = %d, want 2", tc.name, got)
+		}
+		if room := heap.ObjectElemRoom(tc.obj); room > 64 {
+			t.Errorf("%s ObjectElemRoom = %d, want <= 64", tc.name, room)
+		}
+	}
+}
+
+func TestHoleySliceSpliceTruncateReleaseBacking(t *testing.T) {
+	cx := newTestContext(t)
+	v, err := runScript(cx, "holey-storage-release", `
+		function makeHalfHoley() {
+			const a = new Array(8192);
+			for (let i = 0; i < 8192; i++) a[i] = "v" + i;
+			for (let i = 0; i < 4096; i++) delete a[i];
+			return a;
+		}
+
+		const sAllHole = makeHalfHoley().slice(0, 4096);
+		const aSparse = makeHalfHoley();
+		aSparse[10] = "k10";
+		aSparse[3000] = "k3000";
+		const sSparse = aSparse.slice(0, 4096);
+
+		const remDense = makeHalfHoley();
+		remDense.splice(4096, 4096);
+
+		const remHolesSrc = makeHalfHoley();
+		const removedHoles = remHolesSrc.splice(0, 4096);
+
+		const truncated = makeHalfHoley();
+		truncated.length = 4096;
+
+		({ sAllHole, sSparse, remDense, removedHoles, truncated });
+	`)
+	if err != nil {
+		t.Fatalf("runScript: %v", err)
+	}
+	get := func(name wtf8.String) *heap.Object {
+		return cx.Get(v.Object(), heap.NamedKey(cx.Intern(name))).Object()
+	}
+	for _, tc := range []struct {
+		name string
+		obj  *heap.Object
+	}{
+		{
+			name: "sAllHole",
+			obj:  get("sAllHole"),
+		},
+		{
+			name: "sSparse",
+			obj:  get("sSparse"),
+		},
+		{
+			name: "remDense",
+			obj:  get("remDense"),
+		},
+		{
+			name: "removedHoles",
+			obj:  get("removedHoles"),
+		},
+		{
+			name: "truncated",
+			obj:  get("truncated"),
+		},
+	} {
+		if got := heap.ObjectLength(tc.obj); got != 4096 {
+			t.Errorf("%s length = %d, want 4096", tc.name, got)
+		}
+		if room := heap.ObjectElemRoom(tc.obj); room != 0 {
+			t.Errorf("%s ObjectElemRoom = %d, want 0", tc.name, room)
+		}
+	}
+}

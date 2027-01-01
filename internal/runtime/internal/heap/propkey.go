@@ -69,15 +69,19 @@ func RealmIndexName(r *RealmPart, i uint32) *Object {
 }
 
 func realmIndexName[P poll.Mode](r *RealmPart, p P, i uint32) *Object {
+	return spaceIndexName(r.Space, p, i)
+}
+
+func spaceIndexName[P poll.Mode](sp *Space, p P, i uint32) *Object {
 	if i < 10 {
 		return Character(byte('0' + i)).o
 	}
 	var buf [10]byte
 	s := wtf8.FromASCII(string(strconv.AppendUint(buf[:0], uint64(i), 10)))
-	if o := r.strings.interned.get(s); o != nil {
+	if o := sp.strings.interned.get(s); o != nil {
 		return o
 	}
-	return stringTableAdd(&r.strings, p, wtf8.CloneMode(p, s))
+	return stringTableAdd(&sp.strings, p, wtf8.CloneMode(p, s))
 }
 
 // SpaceIndexKey returns the interned key for the index i, or nil when the key is not interned,

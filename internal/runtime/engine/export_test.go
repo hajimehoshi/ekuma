@@ -693,7 +693,7 @@ func ArrayLiteralStep(cx *ExecutionContext, a heap.Value, kind string, v heap.Va
 	ok := cx.protect(func() {
 		switch kind {
 		case "element":
-			cx.arrayAppend(heap.ValueRawObject(a), v, heap.Undefined)
+			cx.arrayAppend(heap.ValueRawObject(a), v, heap.Undefined, nil)
 		case "hole":
 			cx.arrayHole(heap.ValueRawObject(a))
 		case "spread":

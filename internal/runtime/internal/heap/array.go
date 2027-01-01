@@ -1074,12 +1074,29 @@ func PollerTruncateElements(p *Poller, o *Object, n uint32) {
 	if int64(n) < int64(o.elemsLen) {
 		o.ownElems()
 		elems := o.valueElems()
+		oldLen := len(elems)
 		tail := elems[n:]
-		//ekuma:bounded-narrow guarded by uint64(n) < uint64(len(...)) (an int)
-		o.elemsLen = int(n)
-		oversized := o.elemsOversized()
+		pinned := o.pinned&pinnedElems != 0
+		//ekuma:bounded-narrow guarded by int64(n) < int64(o.elemsLen) (an int)
+		newLen := int(n)
+		o.elemsLen = newLen
 		o.length = n
-		if oversized {
+		if newLen >= minSparsifyElems {
+			removed := oldLen - newLen
+			var sparsified bool
+			if o.elemsOversized() || removed >= newLen/sparsifyFactor {
+				sparsified = o.shape.space.sparsifyElems(o)
+			} else if o.meta() != nil {
+				sparsified = o.shape.space.maybeSparsifyElemsBy(o, uint32(removed))
+			}
+			if sparsified {
+				if pinned {
+					Clear(p, tail)
+				}
+				return
+			}
+		}
+		if o.elemsOversized() {
 			// The tail goes away with the storage.
 			p.reallocElems(o)
 		} else if len(tail) == 1 {

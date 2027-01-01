@@ -958,3 +958,97 @@ func TestRealmShiftSparseElementsChargesTableAlloc(t *testing.T) {
 		t.Errorf("RealmShiftSparseElements polls = %d for n=%d (> AllocLimit), want >= 1", polls, n)
 	}
 }
+
+func TestSparseIndexCachePrototypeNoThrash(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping large sparse index cache test in short mode")
+	}
+	r := heap.NewTestArrayRealm()
+	sp := r.Space
+
+	// Build a prototype with 1 sparse index and a receiver with > maxIndexCacheTotal (1<<18)
+	// sparse indices. Alternating lookups along the prototype chain must not evict the large
+	// receiver entry.
+	proto := heap.NewObject(heap.RealmObjectShape(r))
+	heap.SpaceAdd(sp, proto, heap.RealmIndexName(r, 999999), heap.Number(1), heap.FlagsData)
+
+	recv := heap.NewObject(heap.RealmShapeFor(r, proto))
+	heap.ObjectMakePrivate(recv)
+	const n = (1 << 18) + 16
+	for i := range uint32(n) {
+		heap.SpaceAdd(sp, recv, heap.RealmIndexName(r, 1000000+i*2), heap.Number(float64(i)), heap.FlagsData)
+	}
+
+	// Populate both cache entries once.
+	if _, ok := heap.SpaceSparsePrevLE(sp, recv, 1000000+uint32(n)*2); !ok {
+		t.Fatal("expected sparse index on receiver")
+	}
+	if _, ok := heap.SpaceSparsePrevLE(sp, proto, 999999); !ok {
+		t.Fatal("expected sparse index on prototype")
+	}
+	if !heap.SparseIndexCacheHasShapeForTest(sp, heap.ObjectShape(recv)) {
+		t.Error("large receiver shape was evicted by 1-element prototype")
+	}
+	if !heap.SparseIndexCacheHasShapeForTest(sp, heap.ObjectShape(proto)) {
+		t.Error("prototype shape was not cached alongside large receiver")
+	}
+
+	// Alternating queries must hit the cache with zero polls (no rebuilds).
+	heap.PollerResetAllocDebt(&sp.Poller)
+	heap.PollerStartPollWatchdog(&sp.Poller, 0, nil)
+	for i := range 100 {
+		if _, ok := heap.SpaceSparsePrevLE(sp, recv, 1000000+uint32(i)*2); !ok {
+			t.Fatalf("receiver lookup %d missed", i)
+		}
+		if _, ok := heap.SpaceSparsePrevLE(sp, proto, 999999); !ok {
+			t.Fatalf("prototype lookup %d missed", i)
+		}
+	}
+	polls, _ := heap.PollerStopPollWatchdog(&sp.Poller)
+	if polls != 0 {
+		t.Errorf("polls = %d for 100 alternating receiver/prototype lookups, want 0", polls)
+	}
+}
+
+func TestHoleyTruncateAndSparsifyPowerOfTwo(t *testing.T) {
+	makeHoleyBoxed := func(r *heap.RealmPart, total, liveFrom, liveTo int) *heap.Object {
+		elems := make([]heap.Value, total)
+		for i := range elems {
+			elems[i] = heap.Hole
+		}
+		for i := liveFrom; i < liveTo; i++ {
+			elems[i] = r.NewString("x")
+		}
+		return r.NewArray(elems)
+	}
+
+	t.Run("truncate_releases_all_hole_prefix", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		a := makeHoleyBoxed(r, 8192, 4096, 8192)
+		heap.PollerTruncateElements(&r.Space.Poller, a, 4096)
+		if heap.ObjectLength(a) != 4096 {
+			t.Errorf("truncated length = %d, want 4096", heap.ObjectLength(a))
+		}
+		if room := heap.ObjectElemRoom(a); room != 0 {
+			t.Errorf("truncated all-hole array ObjectElemRoom = %d, want 0", room)
+		}
+	})
+
+	t.Run("delete_power_of_two_sparsifies", func(t *testing.T) {
+		r := heap.NewTestArrayRealm()
+		// Exact power of two: n = 2048, threshold = 2048 / 16 = 128.
+		// Start with 127 live elements (< threshold) and delete until sparsified.
+		a := makeHoleyBoxed(r, 2048, 0, 127)
+		for i := range uint32(127) {
+			if heap.ObjectElemRoom(a) == 0 {
+				break
+			}
+			if !heap.RealmDeleteElement(r, a, i) {
+				t.Fatalf("RealmDeleteElement(%d) returned false", i)
+			}
+		}
+		if room := heap.ObjectElemRoom(a); room != 0 {
+			t.Errorf("power-of-two array ObjectElemRoom after deleting live elements = %d, want 0", room)
+		}
+	})
+}

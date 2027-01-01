@@ -376,7 +376,7 @@ func (cx *ExecutionContext) iteratorRest(it, next heap.Value) *heap.Object {
 			if !ok {
 				v = cx.plainArrayIteratorIndex(o, j)
 			}
-			cx.arrayAppend(a, v, heap.Undefined)
+			cx.arrayAppend(a, v, heap.Number(float64(j+1)), o)
 		}
 		cx.FinishPollAt(steps)
 		return a
@@ -392,7 +392,7 @@ func (cx *ExecutionContext) iteratorRest(it, next heap.Value) *heap.Object {
 			if !ok {
 				break
 			}
-			cx.arrayAppend(a, v, it)
+			cx.arrayAppend(a, v, it, nil)
 		}
 		cx.FinishPollAt(i - 1)
 	}
@@ -630,10 +630,14 @@ func (cx *ExecutionContext) stringIterationPlain() bool {
 
 // arrayAppend defines v at the next index of the array o that an array literal, a spread or a
 // rest element builds, whose length is the number of its elements.
-func (cx *ExecutionContext) arrayAppend(o *heap.Object, v, closeIt heap.Value) {
+func (cx *ExecutionContext) arrayAppend(o *heap.Object, v, closeIt heap.Value, closePlain *heap.Object) {
 	if heap.ObjectPushElement(o, v) {
 		return
 	}
+	cx.arrayAppendSlow(o, v, closeIt, closePlain)
+}
+
+func (cx *ExecutionContext) arrayAppendSlow(o *heap.Object, v, closeIt heap.Value, closePlain *heap.Object) {
 	appendSlow := func() {
 		if heap.ObjectLength(o) <= heap.MaxArrayIndex {
 			// The elements do not fit in boxed heap.
@@ -646,6 +650,13 @@ func (cx *ExecutionContext) arrayAppend(o *heap.Object, v, closeIt heap.Value) {
 			cx.ThrowTypeError("too many array elements")
 		}
 		cx.CreateDataPropertyOrThrow(o, heap.NamedKey(cx.Intern(numconv.NumberToString(float64(next)))), v)
+	}
+	if closePlain != nil {
+		if !cx.protect(appendSlow) {
+			cx.closePlainArrayIterator(closePlain, uint32(closeIt.Number()), true)
+			panic(errThrow)
+		}
+		return
 	}
 	if !closeIt.IsUndefined() {
 		cx.IfAbruptCloseIterator(closeIt, appendSlow)
@@ -664,6 +675,7 @@ func (cx *ExecutionContext) arrayHole(o *heap.Object) {
 // appendIterable appends the values that iterating v yields to the array o.
 // When limit >= 0, it throws a RangeError if the resulting length would exceed limit.
 func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit int) {
+	var reserved bool
 	if s := heap.ValueRawObject(v); s != nil && heap.ObjectKind(s) == heap.KindArray {
 		if heap.PollerInterrupted(&cx.space.Poller) {
 			cx.Poll()
@@ -675,17 +687,24 @@ func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit i
 				cx.ThrowRangeError("too many arguments")
 			}
 		} else if limit < 0 || int64(heap.ObjectElemCount(o))+int64(heap.ObjectElemCount(s)) <= int64(limit) {
+			var overflowed bool
 			if plain && heap.ObjectKind(o) == heap.KindArray && heap.ObjectAllowsDirectElementChanges(o) {
 				switch cx.Quiet().AppendElementsOf(o, int64(heap.ObjectLength(o)), s) {
 				case heap.FastOK:
 					return
 				case heap.FastOverflow:
+					overflowed = true
 					if cx.arrayIterHasNoReturn() {
 						cx.ThrowRangeError("invalid array length")
 					}
 				}
 			}
-			heap.RealmReserveElementsForIteration(cx.realmPart, o, s)
+			maxReserve := InitialArrayLikeCap(int64(heap.ObjectElemCount(s)))
+			if plain && !overflowed && (heap.ObjectElementsPlain(s) || (!heap.ObjectIsSparse(s) && heap.ObjectHolesAreAbsent(s))) {
+				maxReserve = heap.ObjectElemCount(s)
+			}
+			heap.RealmReserveElementsForIteration(cx.realmPart, o, maxReserve)
+			reserved = true
 		}
 	} else if v.IsString() && heap.ObjectKind(o) == heap.KindArray && heap.ObjectAllowsDirectElementChanges(o) && cx.stringIterationPlain() {
 		if heap.PollerInterrupted(&cx.space.Poller) {
@@ -706,9 +725,12 @@ func (cx *ExecutionContext) appendIterable(o *heap.Object, v heap.Value, limit i
 		if limit >= 0 && heap.ObjectElemCount(o) >= limit {
 			cx.ThrowRangeError("too many arguments")
 		}
-		cx.arrayAppend(o, e, heap.Undefined)
+		cx.arrayAppend(o, e, heap.Undefined, nil)
 		return true
 	})
+	if reserved {
+		heap.PollerShrinkOversizedElems(&cx.space.Poller, o)
+	}
 }
 
 // forIn is a for-in iterator object together with the state of its loop, so that creating

@@ -592,12 +592,42 @@ func RealmCopyElementRange(r *RealmPart, o *Object, start, end int64) (*Object, 
 		if len(elems) <= MaxInlineObjectValues {
 			return r.NewArrayCopy(elems), true
 		}
+		if len(elems) >= minSparsifyElems {
+			return r.newArrayFromHoleyValues(elems, false), true
+		}
 		return newArray(r.shapes.array, appendSlice(&r.Poller, nil, elems)), true
 	}
 	if len(elems) <= MaxInlineObjectValues {
 		return r.NewArrayCopy(elems), true
 	}
 	return r.NewArray(appendSlice(&r.Poller, nil, elems)), true
+}
+
+// newArrayFromHoleyValues builds a new array from elems (len >= minSparsifyElems), keeping
+// all-hole or ultra-sparse slices out of dense backing storage.
+func (r *RealmPart) newArrayFromHoleyValues(elems []Value, packDense bool) *Object {
+	threshold := len(elems) / sparsifyFactor
+	live := 0
+	for i, e := range elems {
+		PollerPollAtIndex(&r.Poller, int64(i))
+		if !e.IsHole() {
+			live++
+			if live > threshold {
+				PollerFinishPollAt(&r.Poller, int64(i+1))
+				if packDense {
+					return r.NewArray(appendSlice(&r.Poller, nil, elems))
+				}
+				return newArray(r.shapes.array, appendSlice(&r.Poller, nil, elems))
+			}
+		}
+	}
+	PollerFinishPollAt(&r.Poller, int64(len(elems)))
+	a := newArray(r.shapes.array, nil)
+	a.length = uint32(len(elems))
+	if live > 0 {
+		r.Space.populateSparseElems(a, elems, live)
+	}
+	return a
 }
 
 // RealmCopyElementsReversed is quiet.Context.CopyElementsReversed.
@@ -850,6 +880,8 @@ func RealmSpliceElements(r *RealmPart, o *Object, length, start, del int64, item
 		removed = r.NewArray(nil)
 	case del <= MaxInlineObjectValues:
 		removed = r.NewArrayCopy(elems[start : start+del])
+	case del >= minSparsifyElems:
+		removed = r.newArrayFromHoleyValues(elems[start:start+del], true)
 	default:
 		removed = r.NewArray(appendSlice(&r.Poller, nil, elems[start:start+del]))
 	}
@@ -933,20 +965,29 @@ func (r *RealmPart) spliceBoxed(o *Object, start, del int, items []Value) {
 		o.elemsLen = newLen
 	}
 	o.length = uint32(newLen)
+	if del > 0 && o.elemsLen >= minSparsifyElems {
+		if o.elemsOversized() || del >= o.elemsLen/sparsifyFactor {
+			if r.Space.sparsifyElems(o) {
+				return
+			}
+		} else if o.meta() != nil && r.Space.maybeSparsifyElemsBy(o, uint32(del)) {
+			return
+		}
+	}
 	if o.elemsOversized() {
 		r.reallocElems(o)
 	}
 }
 
-// RealmReserveElementsForIteration gives dst room to collect the elements of src, unless the elements
-// of dst are packed.
-func RealmReserveElementsForIteration(r *RealmPart, dst, src *Object) {
-	if dst.isPacked() {
+// RealmReserveElementsForIteration gives dst room to collect up to count elements, unless the
+// elements of dst are packed.
+func RealmReserveElementsForIteration(r *RealmPart, dst *Object, count int) {
+	if dst.isPacked() || count <= 0 {
 		// Appending grows the numeric storage or unpacks it according to the values read.
 		return
 	}
 	// The elements cannot use room past MaxValueSliceLen.
-	if n := valueRoom(ObjectElemCount(dst), ObjectElemCount(dst)+ObjectElemCount(src)) - ObjectElemCount(dst); n > 0 {
+	if n := valueRoom(ObjectElemCount(dst), ObjectElemCount(dst)+count) - ObjectElemCount(dst); n > 0 {
 		dst.reserveElems(n)
 	}
 }
